@@ -19,6 +19,7 @@ This changelog is maintained in English. Interface translations are maintained i
 
 #### Fixed
 
+- Update cookie to 0.18.3 and url to 2.5.9 to address RUSTSEC-2026-0594 and RUSTSEC-2026-0592.
 - The open Windows tray menu refreshes Discord, output and moderation status every 1.5 seconds. Older status responses no longer overwrite newer ones.
 - After the control panel reconnects, late messages from the previous connection can no longer replace the current history or settings.
 - Tab or moving focus away cancels capture of the Panic and Skip shortcuts. New shortcuts require a modifier unless they use F1–F24. Existing shortcuts are kept, and the panel identifies any that could not be registered at startup.
