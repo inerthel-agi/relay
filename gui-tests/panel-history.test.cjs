@@ -4,6 +4,32 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const panelSource = require("./test-source.cjs").panelSource();
+
+test("only the current panel socket can update history or schedule a reconnect", () => {
+  const messages = [];
+  let reconnects = 0;
+  class Socket extends EventTarget { close() {} }
+  const context = vm.createContext({
+    WebSocket: Socket, socket: undefined, bootstrap: { wsUrl: "ws://localhost" },
+    window: { clearTimeout() {} }, reconnectTimer: undefined, reconnectDelayMs: 2000,
+    handleServerMessage: event => messages.push(event.data), scheduleReconnect: () => reconnects++,
+  });
+  vm.runInContext(panelSource.slice(panelSource.indexOf("function connectPanelSocket"), panelSource.indexOf("function applyBootstrap")), context);
+  context.connectPanelSocket();
+  const old = context.socket;
+  context.connectPanelSocket();
+  old.dispatchEvent(new MessageEvent("message", { data: "old" }));
+  old.dispatchEvent(new Event("open"));
+  old.dispatchEvent(new Event("close"));
+  assert.equal(context.reconnectDelayMs, 2000);
+  assert.equal(reconnects, 0);
+  context.socket.dispatchEvent(new MessageEvent("message", { data: "current" }));
+  context.socket.dispatchEvent(new Event("open"));
+  context.socket.dispatchEvent(new Event("close"));
+  assert.deepEqual(messages, ["current"]);
+  assert.equal(context.reconnectDelayMs, 1000);
+  assert.equal(reconnects, 1);
+});
 const thumbnailSource = panelSource.slice(
   panelSource.indexOf("function isVideoThumbnail"),
   panelSource.indexOf("function replaceHistory"),

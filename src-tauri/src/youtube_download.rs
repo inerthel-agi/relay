@@ -315,7 +315,7 @@ fn expand_archive(archive: &Path, destination: &Path) -> Result<(), String> {
         .env("RELAY_ARCHIVE_PATH", archive)
         .env("RELAY_EXTRACT_DIR", destination)
         .args(["-NoProfile", "-NonInteractive", "-Command",
-            "Expand-Archive -LiteralPath $env:RELAY_ARCHIVE_PATH -DestinationPath $env:RELAY_EXTRACT_DIR -Force -ErrorAction Stop"])
+            "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:RELAY_ARCHIVE_PATH, $env:RELAY_EXTRACT_DIR)"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
