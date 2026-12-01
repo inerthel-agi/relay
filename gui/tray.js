@@ -250,20 +250,37 @@ function renderAttention(status) {
   button.hidden = !attentionPage;
 }
 
+let refreshGeneration = 0;
+let refreshTimer;
+
 async function refreshTray() {
   applyTrayLanguage();
+  await refreshTrayStatus(true);
+}
+
+async function refreshTrayStatus(readStartup = false) {
+  const generation = ++refreshGeneration;
+  window.clearTimeout(refreshTimer);
   try {
     const [status, startupEnabled] = await Promise.all([
       invoke("get_runtime_status"),
-      invoke("get_start_with_windows").catch(() => false),
+      readStartup ? invoke("get_start_with_windows").catch(() => undefined) : undefined,
     ]);
+    if (generation !== refreshGeneration) return;
     render(status);
-    elements.startup.setAttribute("aria-checked", String(startupEnabled));
+    if (startupEnabled !== undefined) elements.startup.setAttribute("aria-checked", String(startupEnabled));
   } catch {
+    if (generation !== refreshGeneration) return;
     elements.indicator.classList.remove("is-online");
     elements.indicator.classList.add("is-error");
     elements.serverStatus.textContent = translate("unavailable");
     elements.serverDetail.textContent = translate("notResponding");
+  } finally {
+    if (generation === refreshGeneration && !document.hidden) {
+      refreshTimer = window.setTimeout(() => {
+        if (!document.hidden) void refreshTrayStatus();
+      }, 1500);
+    }
   }
 }
 

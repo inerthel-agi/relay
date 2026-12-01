@@ -1927,9 +1927,11 @@ function connectPanelSocket() {
   socket = nextSocket;
   previousSocket?.close();
   nextSocket.addEventListener("open", () => {
-    reconnectDelayMs = 1000;
+    if (socket === nextSocket) reconnectDelayMs = 1000;
   });
-  nextSocket.addEventListener("message", handleServerMessage);
+  nextSocket.addEventListener("message", (event) => {
+    if (socket === nextSocket) handleServerMessage(event);
+  });
   nextSocket.addEventListener("close", () => {
     if (socket === nextSocket) {
       scheduleReconnect();
