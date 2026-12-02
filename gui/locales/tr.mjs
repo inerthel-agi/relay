@@ -1263,7 +1263,7 @@ export default {
   "notificationSoundCustom": "Kendi ses dosyam",
   "listenNotificationSound": "Dinle",
   "voiceScanEnabled": "Sesleri yayınlamadan önce dinle",
-  "voiceScanEnabledHelp": "Discord sesli mesajlarını, ses dosyalarını ve videoların sesini bu bilgisayarda yazıya döker, ardından metinde kişisel veri ve filtrelenen kelimeleri arar. Ekran kartı kullanılmaz. Mesajların yapay zekâ kontrolü açıksa, seçtiğin yapay zekâ bir üyenin sesinin metnini de okur, sesin kendisini asla. Kontrol edilemeyen bir ses onayını bekler.",
+  "voiceScanEnabledHelp": "Discord sesli mesajlarını, ses dosyalarını ve videoların sesini bu bilgisayarda yazıya döker, ardından metinde kişisel veri ve filtrelenen kelimeleri arar. Varsa ekran kartını, yoksa işlemciyi kullanır. Mesajların yapay zekâ kontrolü açıksa, seçtiğin yapay zekâ bir üyenin sesinin metnini de okur, sesin kendisini asla. Kontrol edilemeyen bir ses onayını bekler.",
   "voiceScanReady": "Hazır: sesler bu bilgisayarda kontrol ediliyor.",
   "voiceScanNoFfmpeg": "Bu bilgisayarda Whisper içeren FFmpeg 8 bulunamadı. Tam sürümü kur, örneğin winget install Gyan.FFmpeg ile.",
   "voiceScanNoModel": "Ses modeli henüz indirilmedi.",

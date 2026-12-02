@@ -103,6 +103,29 @@ fn reads_the_duration_ffmpeg_prints() {
 }
 
 #[test]
+fn a_failed_graphics_card_run_is_retried_on_the_processor_while_time_is_left() {
+    let mut runs = Vec::new();
+    let result = graphics_card_then_processor(Instant::now() + Duration::from_secs(60), |gpu| {
+        runs.push(gpu);
+        if gpu {
+            bail!("driver crashed")
+        } else {
+            Ok("text")
+        }
+    });
+    assert_eq!((result.unwrap(), runs), ("text", vec![true, false]));
+
+    let mut runs = Vec::new();
+    let result: Result<()> = graphics_card_then_processor(Instant::now(), |gpu| {
+        runs.push(gpu);
+        bail!("timed out")
+    });
+    assert!(result.is_err());
+    assert_eq!(runs, [true]);
+    assert!(whisper_filter("m.bin", false).contains(":use_gpu=false:"));
+}
+
+#[test]
 fn removes_partial_transcript_when_transcription_exits_early() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join(TRANSCRIPT_FILE);

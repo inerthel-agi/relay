@@ -13,6 +13,18 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+## [1.5.5] - 2026-12-02
+
+### English
+
+#### Fixed
+
+- The voice check transcribes audio files and video sound much faster: about 1 s instead of 4.5 s for a short clip, and 2 s instead of 30 s for a 4-minute song. It now uses the graphics card when available (a brief load of under 40 % on an RTX 5070 Ti) and otherwise at most four processor threads, so it slows down less while a game or the stream encoder runs. If the graphics card fails, the sound is transcribed again on the processor instead of waiting for review.
+- Closing the control panel frees its memory a few seconds later, unless something typed in it is not saved yet; a Windows startup launch frees it too. Relay keeps running in the tray. Reopening rebuilds the panel on its last page, at the same place and size, in about a second, also when it was closed minimized or maximized.
+- A large audio file on a slow connection keeps its title and artwork and is downloaded once: Relay waits up to 45 seconds for it, like a video, instead of 12.
+- Relay deletes the 181 MB voice model left by earlier versions; the voice check uses the 60 MB one.
+- The control panel opens on the last page you used again. It always opened on Overview, because showing the first page replaced the saved one before it was read.
+
 ## [1.5.4] - 2026-12-01
 
 ### English
@@ -693,7 +705,8 @@ The music jukebox uses much less of the daily YouTube Data API quota, so more Di
 - Separate media, audio, TTS, and notification outputs.
 - Local moderation, playback controls, history, personalization, and multilingual interface.
 
-[Unreleased]: https://github.com/inerthel-agi/relay/compare/v1.5.4...HEAD
+[Unreleased]: https://github.com/inerthel-agi/relay/compare/v1.5.5...HEAD
+[1.5.5]: https://github.com/inerthel-agi/relay/compare/v1.5.4...v1.5.5
 [1.5.4]: https://github.com/inerthel-agi/relay/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/inerthel-agi/relay/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/inerthel-agi/relay/compare/v1.5.0...v1.5.2

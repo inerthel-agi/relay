@@ -311,7 +311,7 @@ const audioPlaybackTargets = new Map();
 let currentAudioPlayback;
 let nowPlayingArtworkRequest = 0;
 const artworkCache = new Map();
-let currentAppVersion = "1.5.4";
+let currentAppVersion = "1.5.5";
 let bundledChangelogMarkdown = "";
 let latestUpdate;
 let updateUiState = { kind: "idle" };
@@ -2680,6 +2680,15 @@ window.__TAURI__.event?.listen("relay-open-page", ({ payload }) => {
   if (pageMetadata[payload]) showPage(payload, { moveFocus: true });
 });
 
+// Relay frees the closed panel's memory, but not while something typed here
+// is unsaved: an invalid value, a draft, or a key or password not yet stored.
+window.__TAURI__.event?.listen("relay-panel-release", () => {
+  const unsaved = dirtyForms.size > 0
+    || document.querySelector('[data-state="unsaved"]') !== null
+    || [...document.querySelectorAll('input[type="password"]')].some((input) => input.value !== "");
+  if (!unsaved) void invoke("release_main_window");
+});
+
 $("#setup-invite-button")?.addEventListener("click", () => {
   if (bootstrap?.inviteUrl) void invoke("open_help_link", { link: bootstrap.inviteUrl });
 });
@@ -3042,6 +3051,8 @@ applyTheme();
 applyDesign();
 applySidebarLayout();
 applyPersonalization();
+// Read before the first page is shown: showing it stores it as the last page.
+const lastPage = readStorage("relay-last-page");
 showPage(currentPage);
 
 try {
@@ -3051,10 +3062,13 @@ try {
     renderChangelog();
   }).catch(() => renderChangelog());
   applyBootstrap(await invoke("get_bootstrap"));
-  const lastPage = readStorage("relay-last-page");
   const setup = setupStatus();
   const setupComplete = ["bot", "channel"].every((step) => setup[step]);
-  if (setupComplete && lastPage && pageMetadata[lastPage] && lastPage !== currentPage) showPage(lastPage);
+  // A panel rebuilt after a close opens the page a tray shortcut asked for,
+  // or returns to its last page even while the setup is unfinished.
+  const trayPage = window.__RELAY_OPEN_PAGE__;
+  if (trayPage && pageMetadata[trayPage]) showPage(trayPage, { moveFocus: true });
+  else if ((setupComplete || window.__RELAY_PANEL_REBUILT__) && lastPage && pageMetadata[lastPage] && lastPage !== currentPage) showPage(lastPage);
   moduleControls = initializeModules({ invoke, t, getBootstrap: () => bootstrap });
   connectPanelSocket();
   document.addEventListener("visibilitychange", () => {

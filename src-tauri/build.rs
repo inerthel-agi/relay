@@ -73,6 +73,7 @@ fn main() {
             "set_notification_sound",
             "preview_notification_sound",
             "tray_open_control_panel",
+            "release_main_window",
             "tray_toggle_media_widget_lock",
             "tray_toggle_notification_widget",
             "tray_toggle_notification_widget_lock",

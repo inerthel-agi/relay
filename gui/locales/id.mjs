@@ -1263,7 +1263,7 @@ export default {
   "notificationSoundCustom": "File audio saya",
   "listenNotificationSound": "Dengarkan",
   "voiceScanEnabled": "Dengarkan suara sebelum diputar",
-  "voiceScanEnabledHelp": "Mentranskripsi pesan suara Discord, file audio, dan suara video di PC ini, lalu memeriksa data pribadi dan kata yang difilter dalam teksnya. Kartu grafis tidak dipakai. Jika pemeriksaan pesan oleh AI aktif, AI pilihanmu juga membaca teks suara anggota, tidak pernah suaranya. Suara yang tidak bisa diperiksa menunggu tinjauanmu.",
+  "voiceScanEnabledHelp": "Mentranskripsi pesan suara Discord, file audio, dan suara video di PC ini, lalu memeriksa data pribadi dan kata yang difilter dalam teksnya. Memakai kartu grafis jika ada, jika tidak memakai prosesor. Jika pemeriksaan pesan oleh AI aktif, AI pilihanmu juga membaca teks suara anggota, tidak pernah suaranya. Suara yang tidak bisa diperiksa menunggu tinjauanmu.",
   "voiceScanReady": "Siap: suara diperiksa di PC ini.",
   "voiceScanNoFfmpeg": "FFmpeg 8 dengan Whisper tidak ditemukan di PC ini. Pasang versi lengkap, misalnya dengan winget install Gyan.FFmpeg.",
   "voiceScanNoModel": "Model suara belum diunduh.",

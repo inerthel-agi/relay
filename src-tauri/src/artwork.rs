@@ -68,7 +68,9 @@ pub struct AudioMetadata {
 }
 
 pub async fn extract(url: &str) -> Result<AudioMetadata> {
-    let audio = download_bounded(url, MAX_AUDIO_BYTES).await?;
+    // A video's 45 s, not 12 s: a large audio file on a slow line would lose
+    // its title and artwork, then be downloaded again for the voice check.
+    let audio = download_video_bounded(url, MAX_AUDIO_BYTES).await?;
 
     tauri::async_runtime::spawn_blocking(move || extract_from_bytes(audio))
         .await

@@ -35,8 +35,19 @@ static DOWNLOAD: Mutex<()> = Mutex::const_new(());
 /// model, a sound too long or unreadable).
 pub const HOLD_UNCHECKED: &str = "voice_unchecked";
 
+/// Whisper models earlier versions downloaded and this one never reads.
+const OLD_MODEL_FILES: [&str; 2] = ["ggml-small-q5_1.bin", "ggml-small-q5_1.bin.part"];
+
 pub fn model_directory(data_directory: &Path) -> PathBuf {
     data_directory.join("whisper")
+}
+
+/// Frees the disk space of models left by earlier versions (181 MB for small).
+pub fn remove_old_models(data_directory: &Path) {
+    let directory = model_directory(data_directory);
+    for file in OLD_MODEL_FILES {
+        let _ = std::fs::remove_file(directory.join(file));
+    }
 }
 
 fn model_ready(directory: &Path) -> bool {
