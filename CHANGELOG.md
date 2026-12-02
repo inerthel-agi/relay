@@ -13,6 +13,60 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+## [1.5.6] - 2026-12-02
+
+### English
+
+#### Changed
+
+- Images, GIFs and videos now show their sender in a card glued under the media, at its width, as Discord shows a message: the profile picture, the name, the server tag and the time sent, then the message. The image is no longer covered, and nothing floats beside it. Audio files and voice messages show the same name, server tag and time inside their card. Under a narrow media, the server tag and time move to the next line instead of cutting the name.
+- When "Show media message" is on for OBS or the widget, the text of a message with an image, a video or an audio file goes on its media card instead of a separate notification. With the option off, the text stays a notification as before.
+- The media message shows under the first media of a Discord message only, no longer under each of its images, videos or GIFs.
+
+#### Added
+
+- Media → Display → Time on media and notifications: show the time a message was sent in 24-hour (14:30, the default) or 12-hour (2:30 PM) format, on media cards and on text notifications.
+- Relay now posts a warning in each compromised-account trap channel, in the interface language: writing there gets the author kicked, banned or timed out, following the chosen action. It updates the same message when the action or the language changes, and needs Send Messages in that channel. The Discord permission check now asks for it.
+- Settings → Design → Afterglow: a violet night under a pink and peach sunset, or warm cream in light mode. The sunset gradient marks the main button, the open page and the line under the top bar; OBS cards draw the name on it. Pick the pink accent color to match it.
+- The server owner and administrators are never sanctioned by the trap channel: their message is only removed, like the roles the trap ignores.
+- Relay now keeps a log file, `relay.log` in its settings folder, with errors, crashes and errors of the OBS pages. Help → Still stuck? → Open log folder opens it; the last logged error is shown there and added to the copied diagnostic. The log never contains tokens, message text or user names.
+
+#### Fixed
+
+- A frozen OBS page that keeps its connection open no longer blocks the other OBS output: Relay gives up sending to it after 5 seconds and frees its place.
+- When the local server restarts on the same port and Windows still holds the port for a moment, Relay tries again a few times instead of staying offline.
+- Two Discord connections can no longer start at once (Relay starting while Connect is clicked), which relayed every message twice.
+- A damaged settings file no longer stops Relay from starting: it is kept aside as `config.broken-<time>.json`, and the last saved copy, or the default settings, are used instead. A damaged settings file from an old version is skipped too.
+- A slow Discord reply to an edited message can no longer hold up the other media.
+- A YouTube track whose player never starts no longer holds images and stickers for the whole length of the track: the page gives up after 20 seconds.
+- `/relay clear` no longer stops when a message was deleted by someone else during the purge; when it stops for another reason, it says how many messages it deleted.
+- A media item that a failed check never finished no longer holds the rest of its Discord message forever: it is dropped after 5 minutes.
+- Music no longer stops a few seconds after the outputs are resumed from a long pause: paused time does not count as playing time.
+- FFmpeg is stopped when Relay can no longer watch it, and the voice check status no longer waits forever on a broken FFmpeg.
+- OBS pages waiting for Relay on a new port try less and less often (up to every 10 seconds) instead of every second.
+- Cover art kept for audio cards is capped at 50 MB.
+- An error in one part of the local server or of the media widget no longer leaves every later OBS page connection, or the widget, broken until Relay restarts.
+- A Discord request that never answers (deleting a blocked message, a timeout, a warning, a music card update) now gives up after 30 seconds instead of holding that action forever.
+- `/relay clear`, `nuke`, `lock` and the other `/relay` commands no longer show "The application did not respond" when they take more than 3 seconds: Discord shows that Relay is working, then the result.
+- Opening a large video of the media library in the Reactions preview no longer freezes every Relay window.
+- Long music titles on Discord cards end with "…" when they are cut.
+- When `/relay lock` fails half-way and the permissions cannot all be put back, Relay says so and asks to run `/relay lock` again, which restores them.
+- When `/relay nuke` cannot delete the old channel, Relay says it now uses the new one and that the old one must be deleted by hand; if the setting cannot be saved, the new channel is removed again.
+- During an OpenAI outage or with a refused key, the free image check no longer makes every image wait 10 seconds: images go to review at once until the provider is back. A provider that never answers now pauses AI checks like other failures.
+- Word filters with many custom patterns no longer slow down every message: each pattern is prepared once.
+- Videos from the media library are read from disk only for the part OBS asks for, instead of the whole file each time.
+- The media library repairs what a crash left in its folder when Relay starts.
+- After an update, the old installer no longer stays in the temporary folder; an unfinished voice model download is removed too. Clicking Install twice no longer starts two downloads.
+- The moderation log in the panel is no longer rebuilt every 3 seconds when nothing changed, so a text selection in it stays.
+- Discord mentions show the member's name (`@name`, or `@Anonymous` when it matches the word filter) instead of `<@123456789>`, on notifications and media captions. Custom emojis in a media caption show as `:name:`.
+
+#### Release and documentation
+
+- The README requires OBS 31 or later to show the outputs as designed, and lists what is missing with OBS 28 to 30. It also covers the log file, the design, the time format, the trap action and the trap channel limits.
+- The user guide describes the sender card under media, the time format, the trap channel and its warning, the Afterglow design and its matching accent color, and two new troubleshooting entries: a missing trap warning, and the log file.
+- The contributing guide explains how to build and verify a signed release.
+- The website shows the 1.5.6 changes, with panel screenshots taken in 1.5.6, an Afterglow tab, and counts 15 designs.
+
 ## [1.5.5] - 2026-12-02
 
 ### English

@@ -672,11 +672,24 @@ async fn nuke_selected_channel(
     let replacement_id = replacement.id;
     let old_id = channel.id;
 
-    core.update_config(|config| {
-        replace_configured_channel_id(config, old_id, replacement_id);
-    })
-    .await?;
-    channel.delete(http).await?;
+    if let Err(error) = core
+        .update_config(|config| {
+            replace_configured_channel_id(config, old_id, replacement_id);
+        })
+        .await
+    {
+        // Relay still uses the old channel: the new one would be an orphan.
+        let _ = replacement.delete(http).await;
+        return Err(error.context("the new channel was removed again"));
+    }
+    if let Err(error) = channel.delete(http).await {
+        crate::app_log::warn(format_args!(
+            "Nuke: the old channel was not deleted: {error}"
+        ));
+        bail!(
+            "Relay now uses <#{replacement_id}>, but <#{old_id}> could not be deleted ({error}). Delete it by hand."
+        );
+    }
     Ok(format!(
         "Recreated <#{old_id}> as <#{replacement_id}>. Its message history was deleted."
     ))
@@ -754,18 +767,42 @@ async fn clear_channel_messages(
             channel_id.delete_messages(http, &recent).await?;
             deleted += recent.len();
         } else if let Some(message_id) = recent.first() {
-            channel_id.delete_message(http, message_id).await?;
-            deleted += 1;
+            deleted += delete_one(http, channel_id, *message_id, deleted).await?;
         }
         for message_id in old {
-            channel_id.delete_message(http, message_id).await?;
-            deleted += 1;
+            deleted += delete_one(http, channel_id, message_id, deleted).await?;
         }
         if messages.len() < usize::from(page_limit) {
             break;
         }
     }
     Ok(deleted)
+}
+
+/// Deletes one message: 1 when deleted, 0 when it was already gone (someone
+/// removed it during the purge, which must not stop the rest). Any other
+/// failure stops the purge and says how far it got.
+async fn delete_one(
+    http: &Http,
+    channel_id: ChannelId,
+    message_id: MessageId,
+    deleted_so_far: usize,
+) -> Result<usize> {
+    match channel_id.delete_message(http, message_id).await {
+        Ok(()) => Ok(1),
+        Err(error) if is_unknown_message(&error) => Ok(0),
+        Err(error) => Err(error)
+            .with_context(|| format!("the purge stopped after deleting {deleted_so_far} messages")),
+    }
+}
+
+/// Discord error 10008: the message does not exist (any more).
+pub(super) fn is_unknown_message(error: &serenity::Error) -> bool {
+    matches!(
+        error,
+        serenity::Error::Http(serenity::http::HttpError::UnsuccessfulRequest(response))
+            if response.error.code == 10_008
+    )
 }
 
 pub(super) fn clear_candidate(message_id: MessageId, protected: Option<u64>) -> bool {
@@ -1059,10 +1096,27 @@ async fn toggle_channel_lock(
             .create_permission(http, PermissionOverwrite { allow, deny, kind })
             .await
         {
-            if restore_channel_permissions(http, &snapshot).await.is_ok() {
-                let _ = core
-                    .update_config(|rollback| rollback.channel_lock = None)
-                    .await;
+            // The saved permissions stay in `channel_lock` until they are back:
+            // the next `/relay lock` then restores them instead of locking.
+            match restore_channel_permissions(http, &snapshot).await {
+                Ok(()) => {
+                    if let Err(save_error) = core
+                        .update_config(|rollback| rollback.channel_lock = None)
+                        .await
+                    {
+                        crate::app_log::warn(format_args!(
+                            "Channel lock rolled back, but the setting was not cleared: {save_error:#}"
+                        ));
+                    }
+                }
+                Err(restore_error) => {
+                    crate::app_log::error(format_args!(
+                        "Channel lock failed half-way and its rollback failed: {restore_error:#}"
+                    ));
+                    bail!(
+                        "Discord refused the channel lock ({error}) and some permissions could not be restored yet. Run /relay lock again to restore them."
+                    );
+                }
             }
             bail!("Discord refused the channel lock: {error}");
         }

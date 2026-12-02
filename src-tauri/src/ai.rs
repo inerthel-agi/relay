@@ -274,6 +274,20 @@ impl AiGate {
         }
     }
 
+    /// Whether the circuit breaker lets a request to `provider` go now. For the
+    /// free image filter: it obeys a pause or a refused key, not the paid caps.
+    pub fn available(&self, provider: AiProvider, now: u64) -> Result<(), AiError> {
+        if let Some((stopped_provider, error)) = self.stopped
+            && stopped_provider == provider
+        {
+            return Err(error);
+        }
+        if now < self.paused_until {
+            return Err(AiError::Paused);
+        }
+        Ok(())
+    }
+
     /// A new key was saved: give the provider another chance. Caps are kept.
     pub fn reset(&mut self) {
         self.failures = 0;

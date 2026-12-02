@@ -1,9 +1,9 @@
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     io::Cursor,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -158,12 +158,42 @@ impl ForbiddenConcept {
 }
 
 fn compile_filter_regex(pattern: &str) -> Result<Regex> {
-    RegexBuilder::new(pattern)
+    cached_regex(pattern, false).context("Invalid filter regular expression")
+}
+
+/// Filter and allowlist patterns are checked several times per message: each
+/// is compiled once, then reused. `literal` patterns match their text as is.
+/// The cache is cleared when it grows past the number of patterns a
+/// configuration can hold, so edited patterns do not pile up.
+fn cached_regex(pattern: &str, literal: bool) -> std::result::Result<Regex, regex::Error> {
+    const CACHE_LIMIT: usize = 512;
+    type Compiled = std::result::Result<Regex, regex::Error>;
+    static CACHE: LazyLock<Mutex<HashMap<(String, bool), Compiled>>> =
+        LazyLock::new(Default::default);
+    let key = (pattern.to_owned(), literal);
+    if let Some(cached) = CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+    {
+        return cached.clone();
+    }
+    let source = if literal {
+        regex::escape(pattern)
+    } else {
+        pattern.to_owned()
+    };
+    let compiled = RegexBuilder::new(&source)
         .case_insensitive(true)
         .size_limit(REGEX_SIZE_LIMIT)
         .dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
-        .build()
-        .context("Invalid filter regular expression")
+        .build();
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, compiled.clone());
+    compiled
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -953,6 +983,7 @@ async fn scan_first_frame_async(
     let Ok(Ok(permit)) =
         tokio::time::timeout(IMAGE_SCAN_TIMEOUT, semaphore.clone().acquire_owned()).await
     else {
+        crate::app_log::warn("Image scan: no scan slot free in time, the image goes to review.");
         return None;
     };
     let bytes = bytes.to_vec();
@@ -968,7 +999,15 @@ async fn scan_first_frame_async(
     .await
     {
         Ok(Ok(scan)) => Some(scan),
-        _ => None,
+        // The decode keeps its slot until it really ends, so stuck decodes
+        // cannot pile up; the image goes to review, never through unchecked.
+        Ok(Err(_)) => None,
+        Err(_) => {
+            crate::app_log::warn(
+                "Image scan: the decode did not finish in time, the image goes to review.",
+            );
+            None
+        }
     }
 }
 
@@ -1006,6 +1045,10 @@ fn scan_semaphore() -> &'static Arc<tokio::sync::Semaphore> {
     SEMAPHORE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(IMAGE_SCAN_CONCURRENCY)))
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a client with a constant configuration, built once at first use"
+)]
 fn image_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -1364,12 +1407,7 @@ fn mask_allowlisted_values(text: &str, allowlist: &[String]) -> String {
         if value.chars().count() < 3 {
             continue;
         }
-        let Ok(regex) = RegexBuilder::new(&regex::escape(value))
-            .case_insensitive(true)
-            .size_limit(REGEX_SIZE_LIMIT)
-            .dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
-            .build()
-        else {
+        let Ok(regex) = cached_regex(value, true) else {
             continue;
         };
         masked = regex.replace_all(&masked, " ").into_owned();
@@ -1377,6 +1415,10 @@ fn mask_allowlisted_values(text: &str, allowlist: &[String]) -> String {
     masked
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex patterns, compiled once and covered by tests"
+)]
 fn deobfuscate_contact_text(text: &str) -> String {
     static AT: OnceLock<Regex> = OnceLock::new();
     static DOT: OnceLock<Regex> = OnceLock::new();
@@ -1392,6 +1434,10 @@ fn deobfuscate_contact_text(text: &str) -> String {
     dot.replace_all(&text, ".").into_owned()
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex pattern, compiled once and covered by tests"
+)]
 fn contains_email(text: &str) -> bool {
     static EMAIL: OnceLock<Regex> = OnceLock::new();
     let email = EMAIL.get_or_init(|| {
@@ -1438,6 +1484,10 @@ fn numeric_candidates(text: &str) -> Vec<(String, String)> {
 /// and amounts look like that. Link queries are skipped: their tokens hold
 /// long digit runs (`contains_sensitive_url` checks query values). A full
 /// date followed by an hour ("01/11/2026 20h") is not a number either.
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex pattern, compiled once and covered by tests"
+)]
 fn contains_phone(text: &str) -> bool {
     static DATE_AND_HOUR: OnceLock<Regex> = OnceLock::new();
     let date_and_hour = DATE_AND_HOUR.get_or_init(|| {
@@ -1462,6 +1512,10 @@ fn contains_phone(text: &str) -> bool {
         })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex pattern, compiled once and covered by tests"
+)]
 fn url_matcher() -> &'static Regex {
     static URL: OnceLock<Regex> = OnceLock::new();
     URL.get_or_init(|| {
@@ -1582,6 +1636,10 @@ fn postal_address_signal(text: &str, words: &[String]) -> AddressSignal {
     AddressSignal::None
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex pattern, compiled once and covered by tests"
+)]
 fn contains_valid_iban(text: &str) -> bool {
     static IBAN: OnceLock<Regex> = OnceLock::new();
     let regex = IBAN.get_or_init(|| {
@@ -1684,6 +1742,10 @@ fn luhn_valid(digits: &str) -> bool {
     sum % 10 == 0
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex pattern, compiled once and covered by tests"
+)]
 fn contains_license_plate(text: &str) -> bool {
     static PLATE: OnceLock<Regex> = OnceLock::new();
     let regex = PLATE.get_or_init(|| {
@@ -1876,6 +1938,10 @@ fn has_address_prefix(words: &[String]) -> bool {
     })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex pattern, compiled once and covered by tests"
+)]
 fn contains_ip_address(text: &str) -> bool {
     static IPV4: OnceLock<Regex> = OnceLock::new();
     let ipv4 = IPV4.get_or_init(|| {
@@ -2269,10 +2335,10 @@ pub fn log_decision(report: &PrivacyReport, action: PrivacyAction) {
         PrivacyAction::Review => "REVIEW",
         PrivacyAction::Block => "BLOCKED",
     };
-    eprintln!(
+    crate::app_log::info(format_args!(
         "Privacy Risk: {} Detected: {detected} Action: {action}",
         report.classification.log_code()
-    );
+    ));
 }
 
 /// Text filters remain active even when the optional image metadata/OCR scan

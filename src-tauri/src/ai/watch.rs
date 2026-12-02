@@ -155,9 +155,17 @@ impl Watched<'_> {
         }
         let provider = self.config.ai.provider?;
         let text = prepare_text(self.text, self.config).ok()?;
-        let advice = tokio::time::timeout(self.deadline, ask(provider, build(&text)))
-            .await
-            .ok()?;
+        let Ok(advice) = tokio::time::timeout(self.deadline, ask(provider, build(&text))).await
+        else {
+            // The call was cancelled before it could count its own failure:
+            // without this, a provider that never answers never opens the breaker.
+            super::gate().record(
+                provider,
+                &Err::<(), _>(super::AiError::Timeout),
+                crate::clock::now_ms(),
+            );
+            return None;
+        };
         holds(&advice).then_some(advice)
     }
 }

@@ -43,6 +43,7 @@ fn creates_and_round_trips_default_config() {
         show_author: false,
         show_media_text_obs: true,
         show_media_text_widget: true,
+        clock_12h: true,
         moderation_enabled: true,
         moderation_allow_images: true,
         moderation_allow_videos: false,
@@ -227,7 +228,15 @@ fn accepts_every_panel_language_and_design() {
         );
     }
     for design in [
-        "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled",
+        "midnight",
+        "ember",
+        "dawn",
+        "cloud",
+        "titanium",
+        "aether",
+        "orbital",
+        "oled",
+        "afterglow",
     ] {
         let preferences = InterfacePreferences {
             design: design.into(),
@@ -1261,4 +1270,40 @@ fn a_file_chosen_before_sound_choices_stays_the_notification_sound() {
     assert_eq!(chat.notification_sound(), NotificationSound::Chat);
     ConfigStore::new(path.clone()).save(&chat).unwrap();
     assert_eq!(load_three_times(&path), chat);
+}
+
+#[test]
+fn a_damaged_settings_file_is_set_aside_and_the_last_saved_copy_used() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let store = ConfigStore::new(path.clone());
+    let saved = AppConfig {
+        port: 4601,
+        ..AppConfig::default()
+    };
+    store.save(&saved).unwrap();
+
+    fs::write(&path, b"{ \"port\": 46").unwrap();
+    assert_eq!(store.load().unwrap().port, 4601);
+    let set_aside = fs::read_dir(directory.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("config.broken-")
+        })
+        .count();
+    assert_eq!(set_aside, 1);
+
+    // No usable copy either: Relay still starts, with the defaults.
+    fs::remove_file(path.with_extension("backup.json")).unwrap();
+    fs::write(&path, b"not json").unwrap();
+    assert_eq!(store.load().unwrap().port, AppConfig::default().port);
+    // The recovered settings are saved again.
+    assert_eq!(
+        ConfigStore::new(path).load().unwrap().port,
+        AppConfig::default().port
+    );
 }

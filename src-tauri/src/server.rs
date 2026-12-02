@@ -53,6 +53,7 @@ struct OverlayConfig {
     show_author: bool,
     show_media_text_obs: bool,
     show_media_text_widget: bool,
+    clock_12h: bool,
     widget_sound_enabled: bool,
     notification_sound_enabled: bool,
     notification_sound_obs_enabled: bool,
@@ -88,6 +89,7 @@ impl From<&AppConfig> for OverlayConfig {
             show_author: config.show_author,
             show_media_text_obs: config.show_media_text_obs,
             show_media_text_widget: config.show_media_text_widget,
+            clock_12h: config.clock_12h,
             widget_sound_enabled: config.widget_sound_enabled,
             notification_sound_enabled: config.notification_sound_enabled,
             notification_sound_obs_enabled: config.notification_sound_obs_enabled,
@@ -259,7 +261,15 @@ enum OutputClientMessage {
     NotificationState(Box<NotificationStateReport>),
     MediaClock(MediaClockReport),
     StageClock(StageClockReport),
+    /// An uncaught error of the page, written to `relay.log`.
+    ClientError(String),
 }
+
+/// Page errors logged per connection: a page failing in a loop cannot fill the log.
+const CLIENT_ERRORS_PER_CONNECTION: u32 = 20;
+
+/// Largest message a page may send (a notification state with its card is a few KB).
+const MAX_PAGE_MESSAGE_BYTES: usize = 256 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,9 +304,7 @@ pub async fn start_server(core: Arc<AppCore>) -> Result<()> {
     // server so a failed bind leaves the current server (and its clients) intact.
     let listener = if running_port == Some(port) {
         stop_server(&core).await;
-        TcpListener::bind((HOST, port))
-            .await
-            .with_context(|| format!("failed to bind {HOST}:{port}"))?
+        bind_after_stop(port).await?
     } else {
         let listener = TcpListener::bind((HOST, port))
             .await
@@ -400,6 +408,7 @@ pub async fn start_server(core: Arc<AppCore>) -> Result<()> {
             })
             .await;
         if let Err(error) = result {
+            crate::app_log::error(format_args!("Local server stopped: {error}"));
             status_core.server_status.write().await.error = Some(error.to_string());
         }
         status_core.server_status.write().await.connected = false;
@@ -411,6 +420,27 @@ pub async fn start_server(core: Arc<AppCore>) -> Result<()> {
         port,
     });
     Ok(())
+}
+
+/// The server just stopped on this port: Windows may hold it for a moment, and
+/// a failed bind here leaves no server at all, so it is tried a few times.
+async fn bind_after_stop(port: u16) -> Result<TcpListener> {
+    let mut attempt = 1;
+    loop {
+        match TcpListener::bind((HOST, port)).await {
+            Ok(listener) => return Ok(listener),
+            Err(error) if attempt < 5 => {
+                crate::app_log::warn(format_args!(
+                    "Local server: port {port} busy after restart (attempt {attempt}): {error}"
+                ));
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to bind {HOST}:{port}"));
+            }
+        }
+    }
 }
 
 pub async fn stop_server(core: &Arc<AppCore>) {
@@ -429,7 +459,6 @@ pub async fn stop_server(core: &Arc<AppCore>) {
 }
 
 mod http_routes;
-mod library_routes;
 mod reaction_routes;
 use http_routes::*;
 
@@ -465,9 +494,17 @@ async fn websocket(
         _ => return StatusCode::BAD_REQUEST.into_response(),
     };
     let plays_music = output_plays_music(role, query.source.as_deref(), output);
-    upgrade.on_upgrade(move |socket| handle_socket(socket, state, output, plays_music))
+    // Pages send small JSON reports; the library default (64 MiB) would let one
+    // message hold that much memory.
+    upgrade
+        .max_message_size(MAX_PAGE_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, state, output, plays_music))
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "music pages establish the clock, so a dispatched playback always has one"
+)]
 async fn handle_socket(
     socket: WebSocket,
     state: RelayServerState,
@@ -599,13 +636,14 @@ async fn handle_socket(
     };
     // The track this page could not play, counted once.
     let mut failed_music: Option<String> = None;
+    let mut client_errors_logged = 0;
     if plays_music {
         music_players(&state).connected += 1;
     }
     loop {
         tokio::select! {
             _ = shutdown_rx.recv() => {
-                let _ = sender.send(Message::Close(None)).await;
+                let _ = send_message(&mut sender, Message::Close(None)).await;
                 break;
             }
             event = relay_rx.recv() => {
@@ -655,11 +693,11 @@ async fn handle_socket(
                 match incoming {
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     Some(Ok(Message::Ping(payload))) => {
-                        if sender.send(Message::Pong(payload)).await.is_err() { break; }
+                        if send_message(&mut sender, Message::Pong(payload)).await.is_err() { break; }
                     }
                     Some(Ok(Message::Text(text))) if is_output => {
                         let Ok(message) = serde_json::from_str(text.as_str()) else {
-                            let _ = sender.send(Message::Close(None)).await;
+                            let _ = send_message(&mut sender, Message::Close(None)).await;
                             break;
                         };
                         match message {
@@ -707,8 +745,9 @@ async fn handle_socket(
                                         .await;
                                 }
                             }
-                            OutputClientMessage::MediaClock(clock) if tracked_clock_source.is_some() => {
-                                let source = tracked_clock_source.expect("tracked clock source");
+                            OutputClientMessage::MediaClock(clock)
+                                if let Some(source) = tracked_clock_source =>
+                            {
                                 if clock.busy {
                                     let granted = try_acquire_output_lease(
                                         &state,
@@ -767,14 +806,25 @@ async fn handle_socket(
                                     }
                                 }
                             }
+                            OutputClientMessage::ClientError(text) => {
+                                if client_errors_logged < CLIENT_ERRORS_PER_CONNECTION {
+                                    client_errors_logged += 1;
+                                    let page = output.map_or_else(
+                                        || "unknown page".to_owned(),
+                                        |output| format!("{:?} {:?}", output.source, output.client),
+                                    );
+                                    let text: String = text.chars().take(300).collect();
+                                    crate::app_log::warn(format_args!("Output page error ({page}): {text}"));
+                                }
+                            }
                             _ => {
-                                let _ = sender.send(Message::Close(None)).await;
+                                let _ = send_message(&mut sender, Message::Close(None)).await;
                                 break;
                             }
                         }
                     }
                     Some(Ok(_)) => {
-                        let _ = sender.send(Message::Close(None)).await;
+                        let _ = send_message(&mut sender, Message::Close(None)).await;
                         break;
                     }
                 }
@@ -799,12 +849,41 @@ async fn handle_socket(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "server events are plain data that always serialize"
+)]
 async fn send_json<T: serde::Serialize>(
     sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
     value: &T,
 ) -> Result<(), axum::Error> {
     let serialized = serde_json::to_string(value).expect("serializable server event");
-    sender.send(Message::Text(serialized.into())).await
+    send_message(sender, Message::Text(serialized.into())).await
+}
+
+/// A page that stops reading (a frozen OBS source whose socket stays open)
+/// must not hold its connection, and the output leases it took, forever:
+/// the send fails after a while so the connection ends and releases them.
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn send_message<S>(sender: &mut S, message: Message) -> Result<(), axum::Error>
+where
+    S: futures_util::Sink<Message, Error = axum::Error> + Unpin,
+{
+    send_within(sender, message, SEND_TIMEOUT).await
+}
+
+async fn send_within<S>(
+    sender: &mut S,
+    message: Message,
+    limit: Duration,
+) -> Result<(), axum::Error>
+where
+    S: futures_util::Sink<Message, Error = axum::Error> + Unpin,
+{
+    tokio::time::timeout(limit, sender.send(message))
+        .await
+        .unwrap_or_else(|_| Err(axum::Error::new("websocket send timed out")))
 }
 
 fn output_connection(role: &str, query: &AccessQuery) -> Option<OutputConnection> {
@@ -865,7 +944,7 @@ fn music_players(state: &RelayServerState) -> std::sync::MutexGuard<'_, MusicPla
     state
         .music_players
         .lock()
-        .expect("music players mutex poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn output_is_notification(output: Option<OutputConnection>) -> bool {
@@ -938,7 +1017,7 @@ fn try_acquire_output_lease(
     let mut counts = state
         .media_clock_counts
         .lock()
-        .expect("media clock mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let blocked = match source {
         OutputSource::Visual => counts.audio_busy > 0,
         OutputSource::Audio => counts.video_busy > 0,
@@ -965,7 +1044,7 @@ fn release_output_lease(state: &RelayServerState, source: OutputSource, reported
     let mut counts = state
         .media_clock_counts
         .lock()
-        .expect("media clock mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match source {
         OutputSource::Visual => adjust_count(&mut counts.video_busy, -1),
         OutputSource::Audio => adjust_count(&mut counts.audio_busy, -1),
@@ -980,7 +1059,7 @@ fn media_clock_state(state: &RelayServerState) -> MediaClockState {
     let counts = state
         .media_clock_counts
         .lock()
-        .expect("media clock mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     MediaClockState {
         video_busy: counts.video_busy > 0,
         audio_busy: counts.audio_busy > 0,
@@ -1000,7 +1079,7 @@ fn stage_clock_state(state: &RelayServerState) -> StageClockState {
     let counts = state
         .stage_clock_counts
         .lock()
-        .expect("stage clock mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     StageClockState {
         media_busy: counts.media_busy > 0,
         music_busy: counts.music_busy,
@@ -1028,7 +1107,7 @@ fn mark_music_clock(state: &RelayServerState, playback_id: &str) -> u64 {
     let mut clock = state
         .music_clock
         .lock()
-        .expect("music clock mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     mark_music_anchor(&mut clock, playback_id)
 }
 
@@ -1063,6 +1142,10 @@ fn music_play_message(
     music_play_payload(playback, Some(started_at_ms))
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "music events are plain data that always serialize"
+)]
 fn music_play_payload(
     playback: MusicPlaybackEvent,
     started_at_ms: Option<u64>,
@@ -1079,7 +1162,7 @@ fn current_music_clock(state: &RelayServerState, playback_id: &str) -> Option<u6
     let clock = state
         .music_clock
         .lock()
-        .expect("music clock mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     current_music_anchor(&clock, playback_id)
 }
 
@@ -1143,7 +1226,7 @@ fn set_stage_music_busy(state: &RelayServerState, busy: bool) {
         let mut counts = state
             .stage_clock_counts
             .lock()
-            .expect("stage clock mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if counts.music_busy == busy {
             false
         } else {
@@ -1165,7 +1248,7 @@ fn apply_stage_clock_report(
     let mut counts = state
         .stage_clock_counts
         .lock()
-        .expect("stage clock mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if busy {
         if *reported_lane == Some(lane) {
             return true;

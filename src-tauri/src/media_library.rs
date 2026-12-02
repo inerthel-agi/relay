@@ -6,7 +6,7 @@
 
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
@@ -160,7 +160,10 @@ impl MediaLibrary {
         let index_path = root.join(INDEX_FILE_NAME);
         let (items, load_error) = match fs::create_dir_all(&assets_path) {
             Ok(()) => match load_manifest(&index_path, &assets_path) {
-                Ok(items) => (items, None),
+                Ok(items) => {
+                    reconcile_assets(&assets_path, &items);
+                    (items, None)
+                }
                 Err(error) => (Vec::new(), Some(error)),
             },
             Err(_) => (Vec::new(), Some(MediaLibraryError::Io)),
@@ -218,6 +221,33 @@ impl MediaLibrary {
             item,
             bytes,
         })
+    }
+
+    /// Reads the part of an asset that `range` picks from its size, or all
+    /// of it: video playback asks for many ranges, and reading the whole file
+    /// for each one held up to 50 MB in memory per request.
+    pub fn read_asset_part(
+        &self,
+        id: &str,
+        range: impl FnOnce(usize) -> Option<(usize, usize)>,
+    ) -> Result<AssetPart, MediaLibraryError> {
+        let item = self.get(id)?;
+        let path = self.asset_path(&item);
+        let limit = maximum_bytes(item.kind, &item.content_type);
+        let metadata = fs::metadata(&path).map_err(|_| MediaLibraryError::AssetUnavailable)?;
+        if metadata.len() != item.size_bytes || metadata.len() > limit as u64 {
+            return Err(MediaLibraryError::AssetUnavailable);
+        }
+        let total = item.size_bytes as usize;
+        let part = range(total).filter(|(start, end)| start <= end && *end < total);
+        let (start, length) = part.map_or((0, total), |(start, end)| (start, end - start + 1));
+        let mut file = File::open(&path).map_err(|_| MediaLibraryError::AssetUnavailable)?;
+        file.seek(SeekFrom::Start(start as u64))
+            .map_err(|_| MediaLibraryError::AssetUnavailable)?;
+        let mut bytes = vec![0; length];
+        file.read_exact(&mut bytes)
+            .map_err(|_| MediaLibraryError::AssetUnavailable)?;
+        Ok((item, part.map(|(start, end)| (start, end, total)), bytes))
     }
 
     /// Copies and validates a local file into the library.
@@ -382,6 +412,49 @@ fn read_managed_asset(path: &Path, item: &MediaLibraryItem) -> Result<Vec<u8>, M
     }
     Ok(bytes)
 }
+
+/// Repairs what a crash left in the assets folder, once the index loaded: an
+/// asset moved aside for a deletion the index never recorded comes back, and
+/// other leftovers of Relay (moved-aside, partial or unindexed copies) go.
+/// Files whose name is not a library id are never touched.
+fn reconcile_assets(assets_path: &Path, items: &[MediaLibraryItem]) {
+    let Ok(entries) = fs::read_dir(assets_path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let (Some(stem), Some(extension)) = (
+            path.file_stem().and_then(|stem| stem.to_str()),
+            path.extension().and_then(|extension| extension.to_str()),
+        ) else {
+            continue;
+        };
+        if !is_valid_id(stem) {
+            continue;
+        }
+        let item = items.iter().find(|item| item.id == stem);
+        let repaired = match (extension, item) {
+            ("delete", Some(item)) => {
+                let asset = assets_path.join(format!("{}.{}", item.id, item.extension));
+                if asset.exists() {
+                    fs::remove_file(&path)
+                } else {
+                    fs::rename(&path, &asset)
+                }
+            }
+            (_, Some(item)) if extension == item.extension => continue,
+            // Moved aside and no longer indexed, partial, or never indexed.
+            _ => fs::remove_file(&path),
+        };
+        if repaired.is_err() {
+            crate::app_log::warn("Media library: a leftover file could not be cleaned.");
+        }
+    }
+}
+
+/// An asset read for one HTTP request: its item, the part served as
+/// `(start, end, total)` when a range was asked, and those bytes.
+pub type AssetPart = (MediaLibraryItem, Option<(usize, usize, usize)>, Vec<u8>);
 
 pub fn is_valid_id(id: &str) -> bool {
     id.len() == MEDIA_LIBRARY_ID_LENGTH

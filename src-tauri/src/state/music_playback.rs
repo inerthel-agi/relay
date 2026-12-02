@@ -343,17 +343,19 @@ impl AppCore {
 
     /// Clear current music and the entire pending queue (force-clear / overlay clear).
     pub async fn clear_all_music(&self) -> Option<MusicPlaybackEvent> {
-        let (cards, stopped) = {
+        // Tickets drained under the `music` lock (order music → tickets, as
+        // everywhere): a track queued meanwhile keeps both its entry and its ticket.
+        let (cards, stopped, tickets) = {
             let mut music = self.music.lock().await;
-            (music.active_message_ids(), music.clear_all())
+            let tickets = self
+                .music_stage_tickets
+                .lock()
+                .await
+                .drain()
+                .map(|(_, ticket)| ticket)
+                .collect::<Vec<_>>();
+            (music.active_message_ids(), music.clear_all(), tickets)
         };
-        let tickets = self
-            .music_stage_tickets
-            .lock()
-            .await
-            .drain()
-            .map(|(_, ticket)| ticket)
-            .collect::<Vec<_>>();
         for ticket in tickets {
             self.cancel_stage_output(ticket).await;
         }
@@ -421,12 +423,19 @@ impl AppCore {
         started_at_ms: u64,
     ) -> bool {
         let length = music_length_seconds(playback);
+        // Time spent paused from now on does not count as playing time.
+        let paused_before = self.stage_scheduler.paused_ms_total();
         loop {
             let current = self.current_music().await;
             if current.is_none_or(|current| current.playback_id != playback.playback_id) {
                 return false;
             }
             let now = crate::clock::now_ms();
+            let started_at_ms = started_at_ms.saturating_add(
+                self.stage_scheduler
+                    .paused_ms_total()
+                    .saturating_sub(paused_before),
+            );
             if music_overdue(started_at_ms, length, now, self.outputs_paused()) {
                 return self
                     .stop_music_if_current(&playback.playback_id)
@@ -494,9 +503,9 @@ impl AppCore {
             .is_err()
         {
             // Soft-fail: missing Manage Messages (or already deleted) must not break playback.
-            eprintln!(
+            crate::app_log::warn(format_args!(
                 "relay: failed to delete now-playing message {message_id} in channel {channel_id}"
-            );
+            ));
         }
     }
 

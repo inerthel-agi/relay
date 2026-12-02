@@ -205,3 +205,42 @@ fn rejects_invalid_ids_before_touching_disk() {
         Err(MediaLibraryError::InvalidId)
     ));
 }
+
+#[tokio::test]
+async fn reopening_repairs_what_a_crash_left_in_the_assets_folder() {
+    let directory = tempdir().expect("temporary directory");
+    let library = Arc::new(MediaLibrary::open(directory.path()).expect("open library"));
+    let item = library
+        .import_bytes(
+            "kept.png".into(),
+            MediaKind::Image,
+            "image/png".into(),
+            png_bytes(),
+            None,
+            None,
+        )
+        .await
+        .expect("import media");
+    let assets = directory.path().join("assets");
+    let asset = assets.join(format!("{}.png", item.id));
+    // A deletion that crashed before the index was saved: the asset is aside.
+    fs::rename(&asset, assets.join(format!("{}.delete", item.id))).expect("move aside");
+    // Leftovers: a partial write, an unindexed copy, and a file Relay does not own.
+    let stray = "0".repeat(item.id.len());
+    fs::write(assets.join(format!("{stray}.tmp")), b"partial").expect("tmp");
+    fs::write(assets.join(format!("{stray}.png")), b"orphan").expect("orphan");
+    fs::write(assets.join("notes.txt"), b"keep me").expect("foreign file");
+
+    let reopened = MediaLibrary::open(directory.path()).expect("reopen library");
+    assert_eq!(
+        reopened.read_asset(&item.id).expect("asset back").bytes,
+        png_bytes()
+    );
+    assert!(!assets.join(format!("{}.delete", item.id)).exists());
+    assert!(!assets.join(format!("{stray}.tmp")).exists());
+    assert!(!assets.join(format!("{stray}.png")).exists());
+    assert_eq!(
+        fs::read(assets.join("notes.txt")).expect("foreign file"),
+        b"keep me"
+    );
+}

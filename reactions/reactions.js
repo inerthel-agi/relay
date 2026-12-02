@@ -68,11 +68,15 @@ function socketUrl(host, client) {
 const reconnect = RelayConnection.reconnect(connect, (host) => socketUrl(host, "probe"));
 // Reloads a page kept open across a Relay restart (often an update).
 const reloadAfterRelayRestart = RelayConnection.reloadOnRestart();
+RelayConnection.reportErrors((message) => {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+});
 function connect() {
   socket = new WebSocket(socketUrl(location.host, widget ? "widget" : "obs"));
   socket.addEventListener("open", reconnect.opened);
   socket.addEventListener("message", event => {
     let message; try { message = JSON.parse(event.data); } catch { return; }
+    if (!message || typeof message !== "object") return;
     if (message.type === "reaction") play(message.payload);
     if (message.type === "config") { if (reloadAfterRelayRestart(message.payload?.relaySession)) return; config = message.payload; reconnect.setPort(config.port); sound.muted = widget && !audioOnly && !config.widgetSoundEnabled; position(); }
     if (message.type === "clear") finish(true);

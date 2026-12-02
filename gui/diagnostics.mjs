@@ -103,6 +103,9 @@ export function buildDiagnosticReport({ version, bootstrap = {}, interfaceState 
     "Setup checklist",
     ...Object.entries(setup).filter(([, value]) => value !== null).map(([step, value]) => `  ${step}: ${value ? "done" : "to do"}`),
     "",
+    "Log file (relay.log)",
+    `  last error: ${sanitizeDiagnosticText(bootstrap.lastLoggedError) || "none"}`,
+    "",
     "Recent panel errors",
     ...(recentErrors.length
       ? recentErrors.map(({ at, message }) => `  ${new Date(at).toISOString()} ${sanitizeDiagnosticText(message)}`)

@@ -134,7 +134,11 @@ pub async fn delete_library_media(core: State<'_, Arc<AppCore>>, id: String) -> 
 #[tauri::command]
 pub async fn play_library_media(core: State<'_, Arc<AppCore>>, id: String) -> Result<(), String> {
     let library = Arc::clone(&core.inner().media_library);
-    let asset = library.read_asset(&id).map_err(super::display_error)?;
+    // Up to 50 MB read from disk: not on an async worker.
+    let asset = tokio::task::spawn_blocking(move || library.read_asset(&id))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(super::display_error)?;
     let config = core.inner().config.read().await.clone();
     media_library::validate_media_bytes(
         &asset.item.name,
@@ -153,15 +157,17 @@ pub async fn play_library_media(core: State<'_, Arc<AppCore>>, id: String) -> Re
     Ok(())
 }
 
+/// Async, with the read off the runtime: a synchronous command runs on the main
+/// thread, and reading a large file there froze every Relay window.
 #[tauri::command]
-pub fn preview_library_asset(
+pub async fn preview_library_asset(
     core: State<'_, Arc<AppCore>>,
     id: String,
 ) -> Result<MediaLibraryPreview, String> {
-    let asset = core
-        .inner()
-        .media_library
-        .read_asset(&id)
+    let library = core.inner().media_library.clone();
+    let asset = tokio::task::spawn_blocking(move || library.read_asset(&id))
+        .await
+        .map_err(|error| error.to_string())?
         .map_err(super::display_error)?;
     Ok(preview(asset))
 }
@@ -188,6 +194,7 @@ fn library_event(item: MediaLibraryItem, url: String) -> MediaEvent {
     let timestamp = crate::clock::now_ms();
     MediaEvent {
         kind: item.kind,
+        guild_tag: None,
         url: url.clone(),
         proxy_url: url,
         filename: item.name,

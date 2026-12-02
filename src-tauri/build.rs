@@ -33,6 +33,7 @@ fn main() {
             "download_voice_model",
             "get_bootstrap",
             "get_runtime_status",
+            "open_log_folder",
             "refresh_channels",
             "set_interface_preferences",
             "set_output_geometry",

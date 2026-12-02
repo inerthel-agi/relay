@@ -56,7 +56,7 @@ const RelayConnection = {
    * Relay moved to another port. OBS Browser Sources never retry a failed page
    * load, so the new server is probed before navigating to it.
    */
-  moveToPort(port, probeUrl, isUnloading = () => false) {
+  moveToPort(port, probeUrl, isUnloading = () => false, delay = 1000) {
     if (isUnloading()) return;
     const nextUrl = new URL(window.location.href);
     nextUrl.port = String(port);
@@ -74,8 +74,39 @@ const RelayConnection = {
     probe.addEventListener("close", () => {
       window.clearTimeout(probeWatchdog);
       if (!ready && !isUnloading()) {
-        window.setTimeout(() => RelayConnection.moveToPort(port, probeUrl, isUnloading), 1000);
+        // Same backoff as reconnect: a new port that never comes up is probed
+        // less and less often, not every second for hours.
+        window.setTimeout(
+          () => RelayConnection.moveToPort(port, probeUrl, isUnloading, Math.min(delay * 2, 10000)),
+          delay,
+        );
       }
+    });
+  },
+
+  /**
+   * Sends this page's uncaught errors to Relay's log file (relay.log), at most
+   * one every 10 s. `send` posts a message on the page's current socket.
+   */
+  reportErrors(send) {
+    if (typeof window.addEventListener !== "function") return;
+    let lastSent = 0;
+    const report = (text) => {
+      const now = Date.now();
+      if (now - lastSent < 10000) return;
+      lastSent = now;
+      try {
+        send({ type: "clientError", payload: String(text).slice(0, 300) });
+      } catch { /* No socket yet: the error is lost, the page keeps running. */ }
+    };
+    window.addEventListener("error", (event) => {
+      let where = "";
+      // The path only: the page URL can carry its secret in the query.
+      try { where = event.filename ? ` (${new URL(event.filename).pathname}:${event.lineno})` : ""; } catch { /* Not a URL. */ }
+      report(`${event.message || "error"}${where}`);
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      report(`unhandled rejection: ${event.reason?.message || event.reason}`);
     });
   },
 

@@ -93,3 +93,10 @@ test("Titanium, Aether, Orbital and Oled resolve and keep OBS-safe tokens", () =
   assert.match(tokens("oled", "dark")["--out-line"], /^color-mix\(in srgb, #1d2026 65%, var\(--accent\)\)$/);
   assert.equal(tokens("oled", "light")["--out-surface"], "#ffffff");
 });
+
+test("Afterglow resolves and draws its name tag on the sunset gradient", () => {
+  assert.deepEqual(resolveOutputTheme({ design: "afterglow", theme: "dark" }), { style: "afterglow", background: "dark" });
+  assert.equal(tokens("afterglow", "dark")["--out-surface"], "#1d1426");
+  assert.equal(tokens("afterglow", "dark")["--out-name-bg"], "linear-gradient(120deg, #ffb18a, #f47dae 52%, #b18adb)");
+  assert.equal(tokens("afterglow", "light")["--out-surface"], "#fff6f0");
+});

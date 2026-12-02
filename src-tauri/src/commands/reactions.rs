@@ -121,6 +121,7 @@ pub async fn save_reactions(
     {
         let schema_error = rollback_discord_schema(&core, &previous, discord_schema_synced).await;
         if let Some(error) = schema_error {
+            crate::app_log::error(format_args!("Reaction settings rollback: {error}"));
             core.bot_status.write().await.error = Some(error.clone());
             return Err(format!(
                 "Unable to save reactions and restore the previous runtime state: {error}"

@@ -1,6 +1,6 @@
 [package]
 name = "relay"
-version = "1.5.5"
+version = "1.5.6"
 description = "Local Discord media relay for OBS"
 authors = ["inerthel <contact@inerthel.com>"]
 edition = "2024"

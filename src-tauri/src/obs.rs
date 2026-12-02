@@ -181,14 +181,15 @@ impl ObsClient {
             .with_context(|| format!("OBS refused {request_type}."))
     }
 
+    /// Bounded like every other step: a frozen OBS must not hold the panel.
     async fn close(mut self) {
-        let _ = self
+        let close = self
             .socket
             .close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
                 code: CloseCode::Normal,
                 reason: "".into(),
-            }))
-            .await;
+            }));
+        let _ = tokio::time::timeout(STEP_TIMEOUT, close).await;
     }
 }
 

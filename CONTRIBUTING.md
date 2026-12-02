@@ -53,6 +53,14 @@ For a Windows, Discord, OBS, widget, OCR, FFmpeg, or updater change, follow the 
 5. Use a Conventional Commit message, for example `fix(privacy): preserve blocked media gate`.
 6. Open a pull request with the problem, validation evidence, risks, and any remaining manual tests.
 
+## Signed release
+
+`scripts/build-signed-release.ps1` builds the NSIS installer and the portable executable, signs the installer with the updater key (`%USERPROFILE%\.tauri\relay-updater.key` by default, or `-KeyPath`), and checks the signature against the key pinned in `src-tauri/src/updater.rs`. It asks for the key password and never stores it. Only the maintainer runs it.
+
+```powershell
+.\scripts\build-signed-release.ps1
+```
+
 ## Areas needing care
 
 | Area | Review focus |

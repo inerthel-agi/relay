@@ -42,6 +42,7 @@ impl WordPack {
     }
 
     /// Concepts built once per pack; each word becomes a canonical value.
+    #[expect(clippy::expect_used, reason = "every pack is listed in ALL")]
     pub fn concepts(self) -> &'static [ForbiddenConcept] {
         static CACHE: OnceLock<Vec<Vec<ForbiddenConcept>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| {

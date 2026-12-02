@@ -525,7 +525,7 @@ export function initializeModerationUi({
     renderPresetState(config);
     renderAi(config?.ai || {});
     // Log explanations quote current settings: redraw them when the config changes.
-    renderLog();
+    renderLog(true);
     renderStateBadges();
   }
 
@@ -732,8 +732,15 @@ export function initializeModerationUi({
     $("#moderation-raid-state").hidden = !overview.raidActive;
   }
 
-  function renderLog() {
+  // Refreshed every 3 s: the list is rebuilt only when it changed, so a text
+  // selection survives and an open tab costs nothing while nothing happens.
+  let renderedLog;
+  // `force`: the settings or the language changed, which the explanations quote.
+  function renderLog(force = false) {
     const entries = filterLogEntries(overview.entries || [], logFilter.value);
+    const signature = JSON.stringify([logFilter.value, entries.slice(0, 200), overview.authorNames || {}]);
+    if (!force && signature === renderedLog) return;
+    renderedLog = signature;
     logEmpty.hidden = entries.length > 0;
     logList.replaceChildren(...entries.slice(0, 200).map((entry) => {
       const item = document.createElement("li");
@@ -769,7 +776,9 @@ export function initializeModerationUi({
   async function refresh() {
     try {
       overview = await invoke("moderation_overview");
-    } catch {
+    } catch (error) {
+      // The last summary stays on screen; the next refresh tries again.
+      console.error("Moderation overview unavailable", error);
       return;
     }
     renderSummary();
@@ -1188,7 +1197,7 @@ export function initializeModerationUi({
     pendingTextCount: () => (overview.pendingTexts || []).length,
     applyLanguage: () => {
       renderOwnPresets();
-      renderLog();
+      renderLog(true);
       renderAiModel();
       renderAiKeys();
       renderStateBadges();

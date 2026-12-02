@@ -260,6 +260,10 @@ pub fn media_plan(kind: crate::model::MediaKind) -> Result<(), NotSentCause> {
 
 /// Text actually sent: Discord markup and identifiers removed, link queries
 /// dropped, markers neutralized. Refused when it may hold personal data.
+#[expect(
+    clippy::unwrap_used,
+    reason = "constant regex patterns, compiled once and covered by tests"
+)]
 pub fn prepare_text(text: &str, config: &AppConfig) -> Result<String, NotSentCause> {
     static RULES: LazyLock<[(Regex, &'static str); 6]> = LazyLock::new(|| {
         [

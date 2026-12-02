@@ -45,6 +45,8 @@ use crate::{
 pub const HISTORY_LIMIT: usize = 50;
 pub const MODERATION_QUEUE_LIMIT: usize = 50;
 pub const ARTWORK_CACHE_LIMIT: usize = 50;
+/// Fifty large embedded covers could otherwise hold hundreds of MB.
+pub const ARTWORK_CACHE_BYTE_LIMIT: usize = 50 * 1024 * 1024;
 pub const MEDIA_AUDIO_CACHE_LIMIT: usize = 50;
 pub const MEDIA_AUDIO_CACHE_BYTE_LIMIT: usize = 200 * 1024 * 1024;
 pub const PROCESSED_EMBED_LIMIT: usize = 500;
@@ -127,6 +129,9 @@ pub struct AppCore {
     pub relay_tx: broadcast::Sender<RelayEvent>,
     pub stage_scheduler: StageScheduler,
     pub bot_runtime: Mutex<Option<BotRuntime>>,
+    /// Held for a whole `start_bot`: two starts at once (launch and the panel's
+    /// Connect) would otherwise leave two gateway connections relaying twice.
+    pub bot_start: Mutex<()>,
     pub custom_command_sync: Mutex<()>,
     pub custom_command_confirmations: Mutex<CustomCommandConfirmations>,
     pub server_runtime: Mutex<Option<ServerRuntime>>,
@@ -209,6 +214,7 @@ impl AppCore {
             relay_tx,
             stage_scheduler,
             bot_runtime: Mutex::new(None),
+            bot_start: Mutex::new(()),
             custom_command_sync: Mutex::new(()),
             custom_command_confirmations: Mutex::new(CustomCommandConfirmations::default()),
             server_runtime: Mutex::new(None),
@@ -627,6 +633,7 @@ impl AppCore {
         };
         let media = MediaEvent {
             kind: media_kind,
+            guild_tag: None,
             url: sticker.url.clone(),
             proxy_url: sticker.url.clone(),
             filename: sticker.name.clone(),
@@ -1035,10 +1042,10 @@ impl AppCore {
                     .await;
                 media.content_type = "video/mp4".into();
                 media.cached_media_id = Some(cache_id);
-                eprintln!("[media] Codec: HEVC Action: TRANSCODED_LOCAL");
+                crate::app_log::info("[media] Codec: HEVC Action: TRANSCODED_LOCAL");
             }
             VideoCompatibility::HevcFallback => {
-                eprintln!("[media] Codec: HEVC Action: SOURCE_FALLBACK");
+                crate::app_log::info("[media] Codec: HEVC Action: SOURCE_FALLBACK");
             }
         }
     }

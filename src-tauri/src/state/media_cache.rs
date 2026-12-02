@@ -9,7 +9,11 @@ impl AppCore {
             content_type: artwork.content_type,
             bytes: Bytes::from(artwork.bytes),
         });
-        cache.truncate(ARTWORK_CACHE_LIMIT);
+        while cache.len() > ARTWORK_CACHE_LIMIT
+            || cache.iter().map(|item| item.bytes.len()).sum::<usize>() > ARTWORK_CACHE_BYTE_LIMIT
+        {
+            cache.pop_back();
+        }
     }
 
     pub(super) async fn cached_artwork_bytes(&self, id: &str) -> Option<Vec<u8>> {

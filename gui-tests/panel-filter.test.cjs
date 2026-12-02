@@ -9,8 +9,8 @@ async function filters() {
 }
 
 test("automatic filter words accept completed comma-separated values", async () => {
-  const { filterWordsAreSaveable, filterWordsToConcepts } = await filters();
-  assert.equal(filterWordsAreSaveable("fdp, hitler"), true);
+  const { refusedFilterWords, filterWordsToConcepts } = await filters();
+  assert.deepEqual([...refusedFilterWords("fdp, hitler")], []);
   assert.deepEqual(
     JSON.parse(JSON.stringify(filterWordsToConcepts("fdp, hitler", []))),
     [
@@ -31,10 +31,10 @@ test("private lists preserve values without logging or comma splitting", async (
 });
 
 test("automatic filter words wait for incomplete values", async () => {
-  const { filterWordsAreSaveable } = await filters();
-  assert.equal(filterWordsAreSaveable("f"), false);
-  assert.equal(filterWordsAreSaveable("123"), false);
-  assert.equal(filterWordsAreSaveable(""), true);
+  const { refusedFilterWords } = await filters();
+  assert.equal(refusedFilterWords("f").length, 1);
+  assert.equal(refusedFilterWords("123").length, 1);
+  assert.equal(refusedFilterWords("").length, 0);
   assert.match(panelSource, /privacyConceptsElement\.addEventListener\("input", schedulePrivacyFilterSave\)/);
 });
 

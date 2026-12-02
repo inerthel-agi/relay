@@ -85,7 +85,7 @@ impl ModerationLog {
                 let _ = pending.try_recv();
                 let snapshot = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if Self::persist(&path, &snapshot).is_err() {
-                    eprintln!("Could not save the moderation log.");
+                    crate::app_log::error("Could not save the moderation log.");
                 }
             }
         });

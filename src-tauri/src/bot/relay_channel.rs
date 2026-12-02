@@ -27,7 +27,8 @@ pub(super) async fn route_relay_message(
     let Some(feeds) = config.channel_feeds(&message.channel_id.to_string()) else {
         return;
     };
-    let plan = RelayMessagePlan::new(message, feeds);
+    let text_on_media = config.show_media_text_obs || config.show_media_text_widget;
+    let plan = RelayMessagePlan::new(message, feeds, text_on_media);
     if !apply_moderation_gate(core, message, role_ids, staff, &plan.lanes, config) {
         return;
     }
@@ -42,7 +43,11 @@ pub(super) async fn route_relay_message(
         } else {
             None
         };
-        relay_channel_message(core, http, message, config, role_ids, staff, &plan).await;
+        // On the heap: about 24 KB, too large to copy through every gateway handler.
+        Box::pin(relay_channel_message(
+            core, http, message, config, role_ids, staff, &plan,
+        ))
+        .await;
     } else {
         former_message_channel(core, http, message, config, role_ids).await;
     }
@@ -54,14 +59,20 @@ pub(super) struct RelayMessagePlan {
     /// Moderation lanes the message is checked against, the notification first.
     pub(super) lanes: Vec<crate::moderation::Lane>,
     /// Notification text. `None` for media-only messages, commands, system
-    /// messages, messages holding only GIF links and former media channels.
+    /// messages, messages holding only GIF links, former media channels, and
+    /// messages with a supported attachment when media cards show the text.
     pub(super) notification_text: Option<String>,
     /// Supported attachments as (index in the message, kind): Discord order, at most three.
     pub(super) attachments: Vec<(usize, MediaKind)>,
 }
 
 impl RelayMessagePlan {
-    pub(super) fn new(message: &Message, feeds: crate::config::ChannelFeeds) -> Self {
+    /// `text_on_media`: an output shows the message text under its media.
+    pub(super) fn new(
+        message: &Message,
+        feeds: crate::config::ChannelFeeds,
+        text_on_media: bool,
+    ) -> Self {
         use crate::moderation::Lane;
         if !feeds.media {
             return Self {
@@ -69,12 +80,7 @@ impl RelayMessagePlan {
                 ..Self::default()
             };
         }
-        let notification_text = if feeds.notifications {
-            notification_text(message)
-        } else {
-            None
-        };
-        let attachments = message
+        let attachments: Vec<_> = message
             .attachments
             .iter()
             .enumerate()
@@ -83,6 +89,13 @@ impl RelayMessagePlan {
             })
             .take(3)
             .collect();
+        // Shown under the media instead, so it never floats elsewhere on screen.
+        let text_follows_media = text_on_media && !attachments.is_empty();
+        let notification_text = if feeds.notifications && !text_follows_media {
+            notification_text(message)
+        } else {
+            None
+        };
         // Links can still bring a GIF embed with a later update.
         let may_carry_media = !message.attachments.is_empty()
             || !message.sticker_items.is_empty()
@@ -116,6 +129,24 @@ pub(super) fn notification_text(message: &Message) -> Option<String> {
     let text = without_gif_links(&message.content, &message.embeds);
     let text = text.trim();
     (!text.is_empty() && !looks_like_command(text)).then(|| text.to_owned())
+}
+
+/// User mentions (`<@id>`, `<@!id>`) shown as `@username`, through the same
+/// word filter as author names. Mentions Discord did not resolve stay as typed.
+pub(super) fn with_mention_names(content: &str, mentions: &[User], config: &AppConfig) -> String {
+    mentions.iter().fold(content.to_owned(), |text, user| {
+        let name = crate::moderation::anonymous_author(
+            AuthorIdentity {
+                username: user.name.clone(),
+                display_avatar_url: String::new(),
+            },
+            config,
+        )
+        .username;
+        let label = format!("@{name}");
+        text.replace(&format!("<@{}>", user.id), &label)
+            .replace(&format!("<@!{}>", user.id), &label)
+    })
 }
 
 /// A slash command typed as text, such as `/relay status`.
@@ -160,11 +191,15 @@ async fn relay_channel_message(
     }
     let scoped_config =
         crate::moderation::scope_config(role_config, crate::moderation::Lane::Media);
-    // The notification already shows the text: media cards do not repeat it.
+    // A notification already shows the text: media cards do not repeat it.
     let media_text = if plan.notification_text.is_some() {
         None
     } else {
-        prepare_media_text(&message.content)
+        prepare_media_text(&with_mention_names(
+            &message.content,
+            &message.mentions,
+            config,
+        ))
     };
     let timestamp = message_timestamp(message);
     let message_id = message.id.to_string();
@@ -281,8 +316,10 @@ async fn relay_channel_message(
             artist: audio_metadata
                 .as_ref()
                 .and_then(|metadata| metadata.artist.clone()),
-            text: media_text.clone(),
+            // Under the first media only: the next ones do not repeat it.
+            text: if index == 0 { media_text.clone() } else { None },
             author: message_author(message, config),
+            guild_tag: guild_tag_from_user(&message.author),
             timestamp: message.timestamp.unix_timestamp().max(0) as u64 * 1_000,
             message_id: message.id.to_string(),
         };
@@ -410,8 +447,11 @@ pub(super) async fn publish_notification(
     text: &str,
     stickers: Vec<VisualSegment>,
 ) {
-    let text =
-        prepare_notification_text(text, config.notification_character_limit).unwrap_or_default();
+    let text = prepare_notification_text(
+        &with_mention_names(text, &message.mentions, config),
+        config.notification_character_limit,
+    )
+    .unwrap_or_default();
     let segments = if text.is_empty() {
         if stickers.is_empty() {
             core.cancel_stage_output(ticket).await;
@@ -519,6 +559,10 @@ pub(super) fn sticker_visual_segment(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the cursor only advances by whole characters or emoji tokens"
+)]
 pub(super) fn parse_visual_segments(content: &str) -> Option<Vec<VisualSegment>> {
     let mut segments = Vec::new();
     let mut text = String::new();
@@ -670,16 +714,22 @@ pub(super) fn prepare_notification_text(content: &str, character_limit: u32) -> 
 }
 
 pub(super) fn prepare_media_text(content: &str) -> Option<String> {
-    let printable = content
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect::<String>();
+    let mut printable = String::with_capacity(content.len());
+    let mut cursor = 0;
+    while let Some(character) = content[cursor..].chars().next() {
+        // The caption is plain text: a custom emoji shows as its `:name:`.
+        if let Some((consumed, name, ..)) = parse_custom_emoji(&content[cursor..]) {
+            printable.push_str(&name);
+            cursor += consumed;
+            continue;
+        }
+        printable.push(if character.is_control() {
+            ' '
+        } else {
+            character
+        });
+        cursor += character.len_utf8();
+    }
     let normalized = printable
         .split_whitespace()
         .filter(|segment| !segment.starts_with("https://") && !segment.starts_with("http://"))

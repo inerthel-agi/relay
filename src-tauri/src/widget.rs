@@ -373,7 +373,9 @@ fn watch_geometry(window: &WebviewWindow, core: Arc<AppCore>) {
             remember_size(&window);
             let size = *size;
             let previous = {
-                let mut last = last_size.lock().expect("widget size lock poisoned");
+                let mut last = last_size
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let previous = *last;
                 *last = size;
                 previous
@@ -403,7 +405,7 @@ fn remember(window: &WebviewWindow, position: PhysicalPosition<i32>) -> Option<P
     let size = window.outer_size().unwrap_or_default();
     LAST_PLACEMENTS
         .lock()
-        .expect("widget placement lock poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(window.label().to_owned(), (position, size))
 }
 
@@ -548,8 +550,7 @@ fn resolved_geometry(
     let scale = monitor.scale_factor();
     let max_width = area.size.width as f64 / scale;
     let max_height = area.size.height as f64 / scale;
-    let position = if has_saved_monitor {
-        let (x, y) = saved.expect("saved monitor requires a saved position");
+    let position = if let Some((x, y)) = saved.filter(|_| has_saved_monitor) {
         PhysicalPosition::new(x, y)
     } else {
         let physical_width = (width.min(max_width) * scale).round() as i32;

@@ -5,6 +5,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -74,8 +75,40 @@ pub async fn check_for_updates() -> Result<UpdateStatus, String> {
     })
 }
 
+/// Set while an update downloads: a second click must not start a second
+/// download and a second installer.
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+struct InstallingGuard;
+
+impl Drop for InstallingGuard {
+    fn drop(&mut self) {
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Removes the installers of earlier updates from the temp folder: a launched
+/// installer is never deleted by the Relay that started it, which exits. One
+/// still running is locked and simply stays until the next launch.
+pub fn remove_old_installers() {
+    let Ok(entries) = fs::read_dir(env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("Relay_") && name.ends_with("_update.exe") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn download_and_install_update(app: AppHandle) -> Result<(), String> {
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("An update is already being installed.".into());
+    }
+    let _installing = InstallingGuard;
     let release = fetch_latest_release().await.map_err(display_error)?;
     let latest_version = release_version(&release.tag_name).map_err(display_error)?;
     if !is_newer_version(latest_version, CURRENT_VERSION).map_err(display_error)? {
@@ -398,6 +431,7 @@ fn expected_digest(asset: &GitHubAsset) -> anyhow::Result<&str> {
     Ok(digest)
 }
 
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 fn file_sha256(path: &Path) -> anyhow::Result<String> {
     let mut file = File::open(path).context("unable to read the installer for SHA-256")?;
     let mut hasher = Sha256::new();

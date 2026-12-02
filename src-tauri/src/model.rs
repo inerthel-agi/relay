@@ -50,6 +50,9 @@ pub struct MediaEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub author: AuthorIdentity,
+    /// Discord server tag of the author, shown beside the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guild_tag: Option<GuildTagIdentity>,
     pub timestamp: u64,
     pub message_id: String,
 }
@@ -317,7 +320,7 @@ pub struct ServerStatus {
 }
 
 /// Panel designs; outputs mirror the active one when their style is "auto".
-pub const INTERFACE_DESIGNS: [&str; 14] = [
+pub const INTERFACE_DESIGNS: [&str; 15] = [
     "graphite",
     "paper",
     "neo-brutalism",
@@ -332,6 +335,7 @@ pub const INTERFACE_DESIGNS: [&str; 14] = [
     "aether",
     "orbital",
     "oled",
+    "afterglow",
 ];
 /// Output-only style that draws outlined text without a card.
 pub const SUBTITLE_OUTPUT_STYLE: &str = "subtitle";

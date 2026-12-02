@@ -350,107 +350,152 @@ html.youtube-video-sized #youtube-player {
   }
 }
 
-.overlay__author {
+/* Discord-style message glued under the image or video: avatar, then the
+   name, server tag and time above the text. */
+.overlay__credit {
   position: absolute;
-  right: auto;
-  bottom: 1.5rem;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 0.7rem;
+  align-items: flex-start;
+  box-sizing: border-box;
+  padding: 0.7rem 0.95rem;
   border: var(--out-border) solid var(--out-line);
-  border-radius: var(--out-radius-pill);
+  border-top: 0;
+  border-radius: 0 0 var(--out-radius) var(--out-radius);
   color: var(--out-ink);
   background-color: var(--out-surface);
   background-image: var(--out-surface-image);
   background-size: var(--out-surface-size);
   box-shadow: var(--out-shadow);
+  font-family: var(--out-font);
   opacity: 0;
-  font-family: var(--out-font-title);
-  font-size: calc(14px * var(--font-scale));
-  font-stretch: var(--out-font-stretch);
-  font-weight: 600;
-  letter-spacing: var(--out-name-spacing);
-  text-transform: var(--out-name-transform);
-  transform: translateY(8px) scale(var(--content-scale));
+  pointer-events: none;
+  transform: scale(var(--content-scale));
   transform-origin: left top;
-  transition: opacity 240ms ease 80ms, transform 240ms ease 80ms;
-  box-sizing: border-box;
+  transition: opacity 240ms ease 80ms;
 }
 
-.overlay__author.is-visible {
+/* Shown and hidden with its media. */
+.overlay__media.is-visible ~ .overlay__credit {
   opacity: 1;
-  transform: translateY(0) scale(var(--content-scale));
 }
 
-.overlay__author[hidden] {
+.overlay__credit[hidden],
+.overlay__avatar[hidden],
+.overlay__author[hidden],
+.overlay__caption[hidden],
+.overlay__tag[hidden],
+.overlay__tag-badge[hidden],
+.overlay__time[hidden] {
   display: none;
 }
 
+/* Discord's avatar size. */
 .overlay__avatar {
-  width: 24px;
-  height: 24px;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  box-sizing: border-box;
+  border: var(--out-avatar-border) solid var(--out-line);
   border-radius: var(--out-avatar-radius);
   object-fit: cover;
-  flex: none;
+  background: #050505;
 }
 
+.overlay__credit-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 0.15rem;
+}
+
+/* The media keeps its top corners rounded; the card closes the bottom. */
+.overlay__media.has-credit {
+  border-radius: var(--out-radius) var(--out-radius) 0 0;
+}
+
+/* The message, on up to three lines. */
 .overlay__caption {
-  position: absolute;
-  bottom: 1.5rem;
-  left: 1.5rem;
   display: -webkit-box;
-  width: fit-content;
-  max-width: min(62ch, calc(100% - 18rem));
-  /* Three lines at any text size, plus padding and border. */
-  max-height: calc(4.2em + 20px);
   margin: 0;
   overflow: hidden;
-  padding: 8px 10px;
-  box-sizing: border-box;
-  border: var(--out-border) solid var(--out-line);
-  border-radius: var(--out-radius-pill);
-  color: var(--out-ink);
-  background-color: var(--out-surface);
-  background-image: var(--out-surface-image);
-  background-size: var(--out-surface-size);
-  box-shadow: var(--out-shadow);
-  opacity: 0;
-  font-family: var(--out-font);
-  font-size: calc(14px * var(--font-scale));
-  font-weight: 500;
-  line-height: 1.4;
   overflow-wrap: anywhere;
-  transform: translateY(8px) scale(var(--content-scale));
-  transform-origin: left top;
-  transition: opacity 240ms ease 80ms, transform 240ms ease 80ms;
+  font-family: var(--out-font);
+  font-size: calc(0.95rem * var(--font-scale));
+  font-weight: 500;
+  line-height: 1.3;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
 
-.overlay__caption.is-visible {
-  opacity: 1;
-  transform: translateY(0) scale(var(--content-scale));
+/* Name, server tag and time on one line, as in Discord. Under a narrow media
+   the tag and time go to the next line instead of cutting the name. */
+.overlay__author {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 0.15rem 0.4rem;
+  font-size: calc(0.95rem * var(--font-scale));
+  line-height: 1.3;
 }
 
-.overlay__caption[hidden] {
-  display: none;
+.overlay__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--out-ink);
+  font-family: var(--out-font-title);
+  font-stretch: var(--out-font-stretch);
+  font-weight: 700;
+  letter-spacing: var(--out-name-spacing);
+  text-overflow: ellipsis;
+  text-transform: var(--out-name-transform);
+  white-space: nowrap;
 }
 
-@media (max-width: 640px) {
-  .overlay__caption {
-    bottom: 4.75rem;
-    left: 1rem;
-    max-width: min(34ch, calc(100% - 2rem));
-    transform-origin: left bottom;
-  }
+/* Same as the notification card's server tag. */
+.overlay__tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border: 1px solid color-mix(in srgb, var(--out-ink) 12%, transparent);
+  border-radius: 4px;
+  color: var(--out-muted);
+  background: color-mix(in srgb, var(--out-ink) 10%, transparent);
+  font-size: 0.68em;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+.overlay__tag-badge {
+  width: 1.2em;
+  height: 1.2em;
+  object-fit: contain;
+}
+
+.overlay__time {
+  flex: none;
+  color: var(--out-muted);
+  font-size: 0.75em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Subtitle has no card: the server tag carries its own solid outline. */
+:root[data-output-style="subtitle"] .overlay__tag {
+  border-color: var(--out-stroke-color);
+  color: var(--out-ink);
+  background: var(--out-stroke-color);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .overlay__media,
   .audio-card,
-  .overlay__author,
-  .overlay__caption,
+  .overlay__credit,
   .youtube-credit {
     transition-duration: 1ms;
     transition-delay: 0ms;
@@ -461,37 +506,26 @@ html.youtube-video-sized #youtube-player {
   }
 }
 
-.overlay__author #author-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* Same name, server tag and time as under images and videos. */
 .audio-card__author {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 8px;
+  gap: 6px;
   color: var(--out-muted);
-  font-size: calc(12px * var(--font-scale));
+  font-size: calc(13px * var(--font-scale));
 }
 .audio-card__author[hidden] { display: none; }
-.audio-card__author img {
+.audio-card__author > img {
   width: 24px;
   height: 24px;
   border-radius: 50%;
   object-fit: cover;
   flex: none;
 }
-.audio-card__author span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* Subtitle style: outlined text instead of pills (0px elsewhere). */
-.overlay__author,
-.overlay__caption,
+.overlay__credit,
 .youtube-credit__copy {
   -webkit-text-stroke: var(--out-stroke) var(--out-stroke-color);
   paint-order: stroke fill;

@@ -259,6 +259,10 @@ fn publish_start(core: &Arc<AppCore>, playback: ReactionPlayback) {
     });
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "an accepted reaction at position 0 is the active one, under the same lock"
+)]
 pub async fn trigger(
     core: &Arc<AppCore>,
     id: &str,

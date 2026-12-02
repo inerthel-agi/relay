@@ -156,6 +156,7 @@ pub async fn run(core: Arc<AppCore>, http: Arc<Http>) {
             .zip(&mut scans)
         {
             if let Err(error) = sweep(&core, &http, kind, scan).await {
+                crate::app_log::warn(format_args!("Channel cleanup: {error}"));
                 core.bot_status.write().await.error = Some(error.into());
             }
         }

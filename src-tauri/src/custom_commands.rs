@@ -586,6 +586,10 @@ impl CustomCommandConfirmations {
         token
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the entry was looked up just before, with the same exclusive borrow"
+    )]
     fn take_for(
         &mut self,
         token: &str,
@@ -1583,12 +1587,12 @@ fn audit_reason(reason: &str) -> Option<&str> {
 }
 
 fn log_custom_outcome(definition: &CustomCommandDefinition, outcome: &str) {
-    eprintln!(
+    crate::app_log::info(format_args!(
         "Custom command: {} Action: {} Outcome: {}",
         definition.name,
         definition.action.code(),
         outcome
-    );
+    ));
 }
 
 fn validate_text_parameter(parameter: &TextParameter, label: &str) -> Result<()> {

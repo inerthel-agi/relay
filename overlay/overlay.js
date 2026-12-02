@@ -20,14 +20,36 @@ const youtubeCreditProgressFillElement = document.querySelector("#youtube-credit
 const audioAuthorElement = document.querySelector("#audio-author");
 const audioAuthorAvatarElement = document.querySelector("#audio-author-avatar");
 const audioAuthorNameElement = document.querySelector("#audio-author-name");
+const creditElement = document.querySelector("#media-credit");
 const authorElement = document.querySelector("#author");
-const authorAvatarElement = document.querySelector("#author-avatar");
 const authorNameElement = document.querySelector("#author-name");
 const mediaTextElement = document.querySelector("#media-text");
+// Avatar, name, server tag and time: under images and videos, and in the audio card.
+const mediaIdentity = {
+  root: authorElement,
+  avatar: document.querySelector("#author-avatar"),
+  name: authorNameElement,
+  tag: document.querySelector("#author-tag"),
+  badge: document.querySelector("#author-tag-badge"),
+  tagName: document.querySelector("#author-tag-name"),
+  time: document.querySelector("#author-time"),
+};
+const audioIdentity = {
+  root: audioAuthorElement,
+  avatar: audioAuthorAvatarElement,
+  name: audioAuthorNameElement,
+  tag: document.querySelector("#audio-author-tag"),
+  badge: document.querySelector("#audio-author-tag-badge"),
+  tagName: document.querySelector("#audio-author-tag-name"),
+  time: document.querySelector("#audio-author-time"),
+};
 const widgetParameters = new URLSearchParams(window.location.search);
 const relaySecret = RelayConnection.secret(widgetParameters);
 // Reloads a page kept open across a Relay restart (often an update).
 const reloadAfterRelayRestart = RelayConnection.reloadOnRestart();
+RelayConnection.reportErrors((message) => {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+});
 const isWidgetWindow = widgetParameters.get("widget") === "1";
 const isPreview = widgetParameters.get("preview") === "1";
 document.documentElement.classList.toggle("overlay-preview", isPreview);
@@ -134,6 +156,7 @@ let config = {
   showAuthor: true,
   showMediaTextObs: false,
   showMediaTextWidget: false,
+  clock12h: false,
   widgetSoundEnabled: false,
   mediaObsGeometry: {},
   mediaWidgetGeometry: {},
@@ -429,6 +452,24 @@ function scheduleYoutubePlaybackSync() {
   }, YOUTUBE_SYNC_INTERVAL_MS);
 }
 
+// A player that never starts (blocked embed, frozen iframe, stuck buffering)
+// would hold the media stage for the whole track: this page ends it as failed.
+const YOUTUBE_START_TIMEOUT_MS = 20000;
+let youtubeStartTimer;
+
+function armYoutubeStartWatchdog(playbackId, generation) {
+  window.clearTimeout(youtubeStartTimer);
+  youtubeStartTimer = window.setTimeout(() => {
+    youtubeStartTimer = undefined;
+    if (finishYoutubePlayback(playbackId, generation, false)) playDeferredYoutubeOrNextMedia();
+  }, YOUTUBE_START_TIMEOUT_MS);
+}
+
+function clearYoutubeStartWatchdog() {
+  window.clearTimeout(youtubeStartTimer);
+  youtubeStartTimer = undefined;
+}
+
 function loadYoutubePendingPlayback() {
   if (
     !youtubePlayerReady
@@ -452,6 +493,7 @@ function loadYoutubePendingPlayback() {
   };
   if (Number.isFinite(end) && end > options.startSeconds) options.endSeconds = end;
   showYoutubeCredit(pending);
+  armYoutubeStartWatchdog(pending.playbackId, pending.generation);
   youtubePlayer.loadVideoById(options);
   if (typeof youtubePlayer.playVideo === "function") youtubePlayer.playVideo();
   scheduleYoutubePlaybackSync();
@@ -490,6 +532,7 @@ function disableYoutubeCaptions() {
 }
 
 function unloadYoutubePlayer() {
+  clearYoutubeStartWatchdog();
   clearYoutubePlaybackSync();
   hideYoutubeCredit();
   if (youtubePlayer) {
@@ -591,7 +634,10 @@ function createYoutubePlayer() {
       },
       onStateChange: (event) => {
         if (!isCurrentPlayer()) return;
+        // Playing or paused: the player works, the start watchdog can stop.
+        if (event.data === (window.YT?.PlayerState?.PAUSED ?? 2)) clearYoutubeStartWatchdog();
         if (event.data === (window.YT?.PlayerState?.PLAYING ?? 1)) {
+          clearYoutubeStartWatchdog();
           allowYoutubeAutoplay();
           disableYoutubeCaptions();
           applyYoutubeAudioSettings();
@@ -618,6 +664,8 @@ function createYoutubePlayer() {
     },
   });
   youtubePlayer = createdPlayer;
+  // Covers an iframe that never reports ready.
+  if (playbackId) armYoutubeStartWatchdog(playbackId, generation);
 }
 
 /** `completed` is false when this page could not play the track (embed or API failure). */
@@ -906,37 +954,56 @@ function updateAudioTransport(playbackElement = audioElement) {
 
 function setAuthor(media) {
   const audio = media?.kind === "audio";
-  if (audioAuthorElement) {
-    audioAuthorElement.hidden = !audio || !config.showAuthor || !media?.author;
-    if (!audioAuthorElement.hidden) {
-      audioAuthorNameElement.textContent = media.author.username;
-      audioAuthorAvatarElement.onerror = () => {
-        audioAuthorAvatarElement.onerror = null;
-        audioAuthorAvatarElement.src = FALLBACK_AVATAR;
-      };
-      audioAuthorAvatarElement.src = media.author.displayAvatarUrl || FALLBACK_AVATAR;
-    } else {
-      audioAuthorNameElement.textContent = "";
-      audioAuthorAvatarElement.onerror = null;
-      audioAuthorAvatarElement.removeAttribute("src");
-    }
-  }
-  if (!audio && config.showAuthor && media?.author) {
-    authorAvatarElement.onerror = () => {
-      authorAvatarElement.onerror = null;
-      authorAvatarElement.src = FALLBACK_AVATAR;
+  const shown = config.showAuthor && Boolean(media?.author);
+  // Audio shows it inside its card, the other media in the card under them.
+  if (audioAuthorElement) setIdentity(audioIdentity, audio && shown ? media : undefined);
+  setIdentity(mediaIdentity, !audio && shown ? media : undefined);
+  syncMediaCredit();
+}
+
+/** Discord-style identity: avatar, name, server tag and time sent. */
+function setIdentity(parts, media) {
+  parts.root.hidden = !media;
+  parts.avatar.hidden = !media;
+  parts.name.textContent = media ? media.author.username : "";
+  if (media) {
+    parts.avatar.onerror = () => {
+      parts.avatar.onerror = null;
+      parts.avatar.src = FALLBACK_AVATAR;
     };
-    authorAvatarElement.src = media.author.displayAvatarUrl || FALLBACK_AVATAR;
-    authorNameElement.textContent = media.author.username;
-    authorElement.hidden = false;
+    parts.avatar.src = media.author.displayAvatarUrl || FALLBACK_AVATAR;
   } else {
-    authorElement.hidden = true;
-    authorNameElement.textContent = "";
-    authorAvatarElement.onerror = null;
-    authorAvatarElement.removeAttribute("src");
+    parts.avatar.onerror = null;
+    parts.avatar.removeAttribute("src");
   }
-  if (authorElement.hidden) authorElement.classList.remove("is-visible");
-  else if (activeVisual?.classList.contains("is-visible")) authorElement.classList.add("is-visible");
+  const tag = media && typeof media.guildTag?.name === "string" ? media.guildTag.name.trim() : "";
+  parts.tagName.textContent = tag;
+  parts.tag.hidden = !tag;
+  const badge = tag && typeof media.guildTag.badgeUrl === "string" ? media.guildTag.badgeUrl : "";
+  parts.badge.hidden = !badge;
+  parts.badge.onerror = badge ? () => { parts.badge.hidden = true; } : null;
+  if (badge) parts.badge.src = badge;
+  else parts.badge.removeAttribute("src");
+  const sentAt = Number(media?.timestamp);
+  parts.time.textContent = sentAt > 0 ? sentTime(sentAt) : "";
+  parts.time.hidden = !parts.time.textContent;
+}
+
+/** Hour and minute in the interface language, 24-hour (14:30) or 12-hour (2:30 PM). */
+function sentTime(timestamp) {
+  const hour12 = Boolean(config.clock12h);
+  const options = { hour: hour12 ? "numeric" : "2-digit", minute: "2-digit", hour12 };
+  try {
+    return new Date(timestamp).toLocaleTimeString(interfaceLanguage, options);
+  } catch {
+    // A malformed language tag from the URL: the system language instead.
+    return new Date(timestamp).toLocaleTimeString([], options);
+  }
+}
+
+/** The card under the media shows when it has a text or an author. */
+function syncMediaCredit() {
+  creditElement.hidden = authorElement.hidden && mediaTextElement.hidden;
 }
 
 function setMediaText(media) {
@@ -945,10 +1012,7 @@ function setMediaText(media) {
   const isAudio = media?.kind === "audio";
   mediaTextElement.textContent = isAudio ? "" : text;
   mediaTextElement.hidden = isAudio || !text;
-  mediaTextElement.classList.toggle(
-    "is-visible",
-    !isAudio && Boolean(text) && (isPreview || activeVisual?.classList.contains("is-visible")),
-  );
+  syncMediaCredit();
   audioMediaTextElement.textContent = isAudio ? text : "";
   audioMediaTextElement.hidden = !isAudio || !text;
   audioMediaTextElement.classList.toggle(
@@ -958,9 +1022,9 @@ function setMediaText(media) {
 }
 
 function clearMediaTextPlacement() {
-  mediaTextElement.style.left = "";
-  mediaTextElement.style.bottom = "";
-  mediaTextElement.style.maxWidth = "";
+  creditElement.style.left = "";
+  creditElement.style.top = "";
+  creditElement.style.width = "";
 }
 
 function positionAudioCard() {
@@ -1015,7 +1079,6 @@ function showPreview() {
       videoElement.play().catch(() => {});
     }
     setAuthor({ author: { username: "Relay", displayAvatarUrl: FALLBACK_AVATAR } });
-    authorElement.classList.add("is-visible");
     positionMediaText();
     return;
   }
@@ -1035,7 +1098,6 @@ function showPreview() {
   setMediaText({
     text: previewCaptionLabels[interfaceLanguage] || previewCaptionLabels.en,
   });
-  if (!authorElement.hidden) authorElement.classList.add("is-visible");
   positionMediaText();
 }
 
@@ -1067,13 +1129,16 @@ function fitVisualToViewport(element, width, height, insetPx = 0) {
   const rootStyle = getComputedStyle(document.documentElement);
   const scale = Math.max(0.5, Number.parseFloat(rootStyle.getPropertyValue("--content-scale")) || 1);
   const fontScale = Number.parseFloat(rootStyle.getPropertyValue("--font-scale")) || 1;
-  const authorHeight = authorElement.hidden ? 0 : 44 * scale;
-  // Three caption lines grow with the text size.
-  const captionHeight = mediaTextElement.hidden ? 0 : 80 * scale * fontScale;
+  // The glued card: its padding, then the name line (two under a narrow
+  // media) and three caption lines, which grow with the text size, beside a
+  // 40 px avatar.
+  const lines = (mediaTextElement.hidden ? 0 : 64) + (authorElement.hidden ? 0 : 42);
+  const avatar = authorElement.hidden ? 0 : 40;
+  const creditHeight = creditElement.hidden ? 0 : (24 + Math.max(avatar, lines * fontScale)) * scale;
   const geometry = isWidgetWindow ? config.mediaWidgetGeometry : config.mediaObsGeometry;
   const layout = mediaLayout(width, height, window.innerWidth, window.innerHeight,
-    scale, authorHeight + captionHeight, insetPx, geometry);
-  const placement = RelayLayout.position(layout.displayedWidth, layout.height * scale + authorHeight + captionHeight,
+    scale, creditHeight, insetPx, geometry);
+  const placement = RelayLayout.position(layout.displayedWidth, layout.height * scale + creditHeight,
     window.innerWidth, window.innerHeight, geometry);
   if (placement) {
     layout.left = placement.left;
@@ -1084,12 +1149,11 @@ function fitVisualToViewport(element, width, height, insetPx = 0) {
   element.style.height = layout.height + "px";
   element.style.top = layout.centerY + "px";
   element.style.left = (layout.left + layout.displayedWidth / 2) + "px";
-  for (const [footer, offset] of [[authorElement, 0], [mediaTextElement, authorHeight]]) {
-    footer.style.left = layout.left + "px";
-    footer.style.top = (layout.bottom + 8 + offset) + "px";
-    footer.style.bottom = "auto";
-    footer.style.maxWidth = (layout.displayedWidth / scale) + "px";
-  }
+  // Glued to the media's bottom edge, at its width.
+  element.classList.toggle("has-credit", !creditElement.hidden);
+  creditElement.style.left = layout.left + "px";
+  creditElement.style.top = layout.bottom + "px";
+  creditElement.style.width = (layout.displayedWidth / scale) + "px";
 }
 
 // The OBS /youtube page (and its panel preview) has its own size and place.
@@ -1227,12 +1291,10 @@ function resetElements() {
   audioMediaTextElement.textContent = "";
   clearAudioTransport();
   setAudioArtwork({});
-  authorElement.classList.remove("is-visible");
-  authorElement.hidden = true;
-  authorAvatarElement.removeAttribute("src");
-  mediaTextElement.classList.remove("is-visible");
+  setIdentity(mediaIdentity, undefined);
   mediaTextElement.hidden = true;
   mediaTextElement.textContent = "";
+  syncMediaCredit();
   clearMediaTextPlacement();
   activeVisual = undefined;
   activePlayback = undefined;
@@ -1244,12 +1306,7 @@ function revealMedia({ timed = false } = {}) {
   }
   activeVisual.classList.add("is-visible");
   positionMediaText();
-  if (!authorElement.hidden) {
-    authorElement.classList.add("is-visible");
-  }
-  for (const caption of [mediaTextElement, audioMediaTextElement]) {
-    if (!caption.hidden) caption.classList.add("is-visible");
-  }
+  if (!audioMediaTextElement.hidden) audioMediaTextElement.classList.add("is-visible");
   if (timed) {
     const durationMs = currentMedia.kind === "gif"
       ? config.gifDurationMs
@@ -1264,17 +1321,23 @@ function revealMedia({ timed = false } = {}) {
 // Loudness limiter (Moderation → live protection). Web Audio can only process
 // same-origin audio, which is what the audio card plays (/media-audio, /media-cache).
 let loudness;
+let loudnessUnavailable = false;
 function applyLoudnessLimiter(playbackElement, source) {
   if (playbackElement !== audioElement || typeof AudioContext !== "function") return;
   const local = String(source).startsWith("/");
   if (!loudness) {
-    if (!config.loudnessLimiter || !local) return;
+    if (loudnessUnavailable || !config.loudnessLimiter || !local) return;
+    let context;
     try {
-      const context = new AudioContext();
+      context = new AudioContext();
       const compressor = context.createDynamicsCompressor();
       context.createMediaElementSource(playbackElement).connect(compressor).connect(context.destination);
       loudness = { context, compressor };
     } catch {
+      // Not retried: each attempt would leave one more open AudioContext, and
+      // browsers cap how many a page may have.
+      context?.close?.();
+      loudnessUnavailable = true;
       return;
     }
   }
@@ -1323,8 +1386,6 @@ function hideCurrentMedia(expectedGeneration = playbackGeneration) {
   activePlayback?.pause();
   activeVisual?.classList.remove("is-visible");
   activeVisual?.classList.add("is-hiding");
-  authorElement.classList.remove("is-visible");
-  mediaTextElement.classList.remove("is-visible");
   fadeTimer = window.setTimeout(() => finishCurrentMedia(expectedGeneration), FADE_DURATION_MS);
 }
 
@@ -1611,7 +1672,9 @@ function controlAudio(control = {}) {
     activePlayback?.pause();
     reportAudioPlayback("paused");
   } else if (control.action === "resume") {
-    activePlayback?.play().then(() => reportAudioPlayback("playing")).catch(() => hideCurrentMedia());
+    if (activePlayback) {
+      activePlayback.play().then(() => reportAudioPlayback("playing")).catch(() => hideCurrentMedia());
+    }
   } else if (control.action === "skip") {
     finishCurrentMedia();
   }
@@ -1641,6 +1704,8 @@ function handleMessage(event) {
   } catch {
     return;
   }
+  // Valid JSON that is not an object ("null", a number) is not a message.
+  if (!message || typeof message !== "object") return;
 
   if (message.type === "reaction") {
     applyReactionDucking(message.payload);
@@ -1659,8 +1724,8 @@ function handleMessage(event) {
     applyYoutubeAudioSettings();
     updateYoutubeCreditAuthor();
     if (!config.showAuthor) {
-      authorElement.classList.remove("is-visible");
-      authorElement.hidden = true;
+      setIdentity(mediaIdentity, undefined);
+      syncMediaCredit();
     }
     if (isPreview) showPreview();
     else {

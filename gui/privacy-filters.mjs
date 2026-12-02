@@ -94,10 +94,6 @@ export function refusedFilterWords(value) {
     });
 }
 
-export function filterWordsAreSaveable(value) {
-  return refusedFilterWords(value).length === 0;
-}
-
 export function privacyListToInput(values) {
   return (Array.isArray(values) ? values : [])
     .filter((value) => typeof value === "string" && value.trim())

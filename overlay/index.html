@@ -21,7 +21,9 @@
           <span id="audio-artist" class="audio-card__artist" hidden></span>
           <div id="audio-author" class="audio-card__author" hidden>
             <img id="audio-author-avatar" alt="">
-            <span id="audio-author-name"></span>
+            <span id="audio-author-name" class="overlay__name"></span>
+            <span id="audio-author-tag" class="overlay__tag" hidden><img id="audio-author-tag-badge" class="overlay__tag-badge" alt="" hidden><span id="audio-author-tag-name"></span></span>
+            <time id="audio-author-time" class="overlay__time" hidden></time>
           </div>
           <p id="audio-media-text" class="audio-card__caption" hidden></p>
           <div class="audio-card__transport">
@@ -60,11 +62,17 @@
           </div>
         </div>
       </aside>
-      <section id="author" class="overlay__author" hidden>
-        <img id="author-avatar" class="overlay__avatar" alt="">
-        <span id="author-name"></span>
+      <section id="media-credit" class="overlay__credit" hidden>
+        <img id="author-avatar" class="overlay__avatar" alt="" hidden>
+        <div class="overlay__credit-copy">
+          <div id="author" class="overlay__author" hidden>
+            <strong id="author-name" class="overlay__name"></strong>
+            <span id="author-tag" class="overlay__tag" hidden><img id="author-tag-badge" class="overlay__tag-badge" alt="" hidden><span id="author-tag-name"></span></span>
+            <time id="author-time" class="overlay__time" hidden></time>
+          </div>
+          <p id="media-text" class="overlay__caption" hidden></p>
+        </div>
       </section>
-      <p id="media-text" class="overlay__caption" hidden></p>
     </main>
     <div id="widget-move-layer" class="widget-move-layer" data-tauri-drag-region>
       <span id="widget-move-label" class="widget-move-badge">Move overlay</span>

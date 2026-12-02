@@ -146,6 +146,7 @@ async fn app_core_restores_persisted_interface_preferences() {
 fn media(kind: MediaKind, message_id: &str) -> MediaEvent {
     MediaEvent {
         kind,
+        guild_tag: None,
         url: "https://cdn.discordapp.com/media".into(),
         proxy_url: "https://media.discordapp.net/media".into(),
         filename: "media.bin".into(),
@@ -1819,4 +1820,23 @@ fn an_unreported_track_is_overdue_only_after_its_length_and_grace() {
     playback.duration_seconds = 0;
     playback.start_seconds = 0;
     assert_eq!(music_length_seconds(&playback), 600);
+}
+
+#[tokio::test]
+async fn the_artwork_cache_stays_under_its_byte_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = AppCore::load(directory.path().join("config.json")).unwrap();
+    let cover = |index: usize| crate::artwork::EmbeddedArtwork {
+        content_type: "image/png".into(),
+        bytes: vec![0; 12 * 1024 * 1024 + index],
+    };
+    for index in 0..6 {
+        core.cache_artwork(format!("cover-{index}"), cover(index))
+            .await;
+    }
+    let cache = core.media_artwork.read().await;
+    let total: usize = cache.iter().map(|item| item.bytes.len()).sum();
+    assert!(total <= ARTWORK_CACHE_BYTE_LIMIT, "{total}");
+    // The newest covers are the ones kept.
+    assert_eq!(cache.front().unwrap().id, "cover-5");
 }
