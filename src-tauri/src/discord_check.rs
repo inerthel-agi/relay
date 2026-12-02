@@ -92,7 +92,9 @@ pub fn required_permissions(feature: &str, config: &AppConfig) -> Permissions {
                 | delete_if(config.music_cleanup_enabled)
         }
         "honeypot" | "extraHoneypot" => {
+            // Send Messages posts the warning that stays in the channel.
             read | Permissions::MANAGE_MESSAGES
+                | Permissions::SEND_MESSAGES
                 | match config.honeypot_action {
                     HoneypotAction::Kick => Permissions::KICK_MEMBERS,
                     HoneypotAction::Ban => Permissions::BAN_MEMBERS,

@@ -35,6 +35,10 @@ pub(crate) fn url_allowed(url: &reqwest::Url) -> bool {
         .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a client with a constant configuration, built once at first use"
+)]
 fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {

@@ -60,6 +60,7 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
       },
     },
     "#notification-guild-tag-name": { textContent: "" },
+    "#notification-time": { textContent: "", hidden: true },
     "#notification-message": {
       textContent: "",
       children: [],
@@ -1210,4 +1211,30 @@ test("reconnected notifications wait for the pin snapshot before draining queued
     payload: { pinned: true, message: first },
   }));
   assert.equal(elements["#notification-author"].textContent, "User reconnect-pin");
+});
+
+test("text notifications show the time sent, in the 24-hour or 12-hour format chosen", async () => {
+  const { elements, socket, shownId } = createHarness();
+  socket.emit("message", JSON.stringify({ type: "config", payload: { notificationsObsEnabled: true } }));
+  const sentAt = new Date(2026, 11, 2, 14, 30).getTime();
+  socket.emit("message", JSON.stringify({
+    type: "notification",
+    payload: { ...notification("1", "inertialie"), timestamp: sentAt },
+  }));
+  await nextMicrotask();
+  assert.equal(shownId(), "1");
+  const time = elements["#notification-time"];
+  assert.equal(time.hidden, false);
+  assert.equal(time.textContent, "14:30");
+  // The setting applies live to the card on screen.
+  socket.emit("message", JSON.stringify({ type: "config", payload: { clock12h: true } }));
+  assert.match(time.textContent, /^2:30\sPM$/);
+});
+
+test("a notification without a time shows none", async () => {
+  const { elements, socket } = createHarness();
+  socket.emit("message", JSON.stringify({ type: "config", payload: { notificationsObsEnabled: true } }));
+  socket.emit("message", JSON.stringify({ type: "notification", payload: notification("2") }));
+  await nextMicrotask();
+  assert.equal(elements["#notification-time"].hidden, true);
 });

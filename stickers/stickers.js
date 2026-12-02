@@ -159,6 +159,9 @@ function applyStageClock(payload = {}) {
 
 // Reloads a page kept open across a Relay restart (often an update).
 const reloadAfterRelayRestart = RelayConnection.reloadOnRestart();
+RelayConnection.reportErrors((message) => {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+});
 
 function handleMessage(event) {
   let message;
@@ -167,6 +170,8 @@ function handleMessage(event) {
   } catch {
     return;
   }
+  // Valid JSON that is not an object ("null", a number) is not a message.
+  if (!message || typeof message !== "object") return;
   if (message.type === "config") {
     if (reloadAfterRelayRestart(message.payload?.relaySession)) return;
     config = { ...config, ...message.payload };

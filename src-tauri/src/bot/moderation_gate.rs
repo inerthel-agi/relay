@@ -202,6 +202,7 @@ pub(super) const AUTOMATIC_TIMEOUT_FAILED: &str =
 pub(crate) async fn report_action_result(core: &AppCore, failed: bool, error: &'static str) {
     let mut status = core.bot_status.write().await;
     if failed {
+        crate::app_log::warn(error);
         status.error = Some(error.into());
     } else if status.error.as_deref() == Some(error) {
         status.error = None;
@@ -412,14 +413,10 @@ const STAFF_PERMISSIONS: Permissions = Permissions::ADMINISTRATOR
     .union(Permissions::MANAGE_GUILD)
     .union(Permissions::MANAGE_MESSAGES);
 
-/// Server owner, or member whose roles grant a staff permission (from the cache).
-pub(super) fn is_server_staff(cache: &Cache, message: &Message) -> bool {
-    let (Some(guild_id), Some(member)) = (message.guild_id, message.member.as_ref()) else {
-        return false;
-    };
-    let Some(guild) = cache.guild(guild_id) else {
-        return false;
-    };
+/// Whether the author owns the server, and what their roles grant (from the cache).
+fn member_standing(cache: &Cache, message: &Message) -> Option<(bool, Permissions)> {
+    let (guild_id, member) = (message.guild_id?, message.member.as_ref()?);
+    let guild = cache.guild(guild_id)?;
     let everyone = serenity::all::RoleId::new(guild_id.get());
     let permissions = std::iter::once(&everyone)
         .chain(member.roles.iter())
@@ -427,11 +424,27 @@ pub(super) fn is_server_staff(cache: &Cache, message: &Message) -> bool {
         .fold(Permissions::empty(), |granted, role| {
             granted | role.permissions
         });
-    staff_member(guild.owner_id == message.author.id, permissions)
+    Some((guild.owner_id == message.author.id, permissions))
+}
+
+/// Server owner, or member whose roles grant a staff permission (from the cache).
+pub(super) fn is_server_staff(cache: &Cache, message: &Message) -> bool {
+    member_standing(cache, message)
+        .is_some_and(|(owner, permissions)| staff_member(owner, permissions))
 }
 
 pub(super) fn staff_member(owner: bool, permissions: Permissions) -> bool {
     owner || permissions.intersects(STAFF_PERMISSIONS)
+}
+
+/// Server owner or administrator: the trap channel never sanctions them.
+pub(super) fn is_trap_immune(cache: &Cache, message: &Message) -> bool {
+    member_standing(cache, message)
+        .is_some_and(|(owner, permissions)| trap_immune(owner, permissions))
+}
+
+pub(super) fn trap_immune(owner: bool, permissions: Permissions) -> bool {
+    owner || permissions.contains(Permissions::ADMINISTRATOR)
 }
 
 /// Runs the spam, trust and account checks of every lane the message feeds.

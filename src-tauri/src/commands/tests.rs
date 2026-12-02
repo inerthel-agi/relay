@@ -200,6 +200,7 @@ async fn the_runtime_status_counts_held_texts_for_the_tray() {
         pending_text_count: pending_text_count(&core).await,
         queue: vec![],
         outputs_paused: false,
+        last_logged_error: None,
     };
     let json = serde_json::to_value(status).unwrap();
     // The count only: the text itself never reaches the tray.

@@ -14,7 +14,6 @@
 | `png/` | Transparent PNGs for documents, slides and posts. |
 | `windows/relay.ico` | App icon, 16 to 256 px (small cut up to 32 px). |
 | `web/` | Favicon, touch and PWA icons, `site.webmanifest`, `head-snippet.html`. |
-| `presentation/` | Presentation board (HTML and one PNG per slide). |
 
 ## 2. Clear space
 

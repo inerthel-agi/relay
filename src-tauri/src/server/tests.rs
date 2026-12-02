@@ -420,6 +420,7 @@ async fn serves_authenticated_overlay_and_broadcasts_under_load() {
     for index in 0..300 {
         let event = MediaEvent {
             kind: MediaKind::Image,
+            guild_tag: None,
             url: format!("https://cdn.discordapp.com/test/{index}.png"),
             proxy_url: format!("https://media.discordapp.net/test/{index}.png"),
             filename: format!("{index}.png"),
@@ -1016,6 +1017,7 @@ async fn send_test_clock(client: &mut TestWebSocket, busy: bool) {
 fn test_media(kind: MediaKind, id: &str) -> MediaEvent {
     MediaEvent {
         kind,
+        guild_tag: None,
         url: format!("https://cdn.discordapp.com/{id}"),
         proxy_url: format!("https://media.discordapp.net/{id}"),
         filename: id.into(),
@@ -1163,4 +1165,202 @@ async fn music_event_loop_ends_an_overdue_dispatched_track() {
     .await
     .expect("the server must watch the dispatched track");
     assert!(core.current_music().await.is_none());
+}
+
+#[test]
+fn output_pages_can_report_their_errors() {
+    let message: OutputClientMessage = serde_json::from_str(
+        r#"{"type":"clientError","payload":"boom (/overlay-assets/overlay.js:12)"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        message,
+        OutputClientMessage::ClientError(text) if text == "boom (/overlay-assets/overlay.js:12)"
+    ));
+}
+
+#[tokio::test]
+async fn a_page_that_stops_reading_fails_the_send_instead_of_blocking() {
+    // A sink that never accepts the message, like a frozen OBS page.
+    let mut frozen = Box::pin(futures_util::sink::unfold((), |(), _: Message| async {
+        std::future::pending::<Result<(), axum::Error>>().await
+    }));
+    let started = std::time::Instant::now();
+    let sent = send_within(
+        &mut frozen,
+        Message::Text("ping".into()),
+        Duration::from_millis(50),
+    )
+    .await;
+    assert!(sent.is_err());
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn a_restart_on_a_port_held_a_moment_still_binds() {
+    let holder = std::net::TcpListener::bind((HOST, 0)).unwrap();
+    let port = holder.local_addr().unwrap().port();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        drop(holder);
+    });
+    assert!(bind_after_stop(port).await.is_ok());
+    release.join().unwrap();
+}
+
+/// Soak test, run by hand: `cargo test --lib soak -- --ignored --nocapture`,
+/// `RELAY_SOAK_SECONDS` sets its length (60 s by default; 3600 for an hour).
+/// A steady flow of media and text cards through the real server, shown by a
+/// page that reconnects now and then, beside a page that connects and leaves
+/// in a loop and a page that never reads. At the end the queue must drain and
+/// the stage must be free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "long: run by hand"]
+async fn soak_the_stage_with_reconnecting_and_frozen_pages() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let seconds = std::env::var("RELAY_SOAK_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(60);
+    let (_directory, core, port, secret) = start_test_server().await;
+    let running = Arc::new(AtomicBool::new(true));
+    let shown = Arc::new(AtomicU64::new(0));
+
+    // The page that shows everything: claims the right place, then frees it.
+    let worker = {
+        let (running, shown, secret) = (running.clone(), shown.clone(), secret.clone());
+        tokio::spawn(async move {
+            while running.load(Ordering::SeqCst) {
+                let mut page = connect_test_output(port, &secret, "all").await;
+                let reconnect_at = std::time::Instant::now() + Duration::from_secs(20);
+                while running.load(Ordering::SeqCst) && std::time::Instant::now() < reconnect_at {
+                    let Ok(Some(Ok(message))) =
+                        tokio::time::timeout(Duration::from_millis(200), page.next()).await
+                    else {
+                        continue;
+                    };
+                    let Ok(event) = serde_json::from_str::<serde_json::Value>(
+                        message.to_text().unwrap_or_default(),
+                    ) else {
+                        continue;
+                    };
+                    let lane = match event["type"].as_str() {
+                        Some("media") => "media",
+                        Some("notification") => "notification",
+                        _ => continue,
+                    };
+                    for busy in [true, false] {
+                        let report = json!({ "type": "stageClock", "payload": { "lane": lane, "busy": busy } });
+                        let _ = page.send(WsMessage::Text(report.to_string().into())).await;
+                    }
+                    shown.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        })
+    };
+    // A page that connects and leaves again and again (an OBS scene switch loop).
+    let flapping = {
+        let (running, secret) = (running.clone(), secret.clone());
+        tokio::spawn(async move {
+            while running.load(Ordering::SeqCst) {
+                let page = connect_test_output(port, &secret, "all").await;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                drop(page);
+            }
+        })
+    };
+    // A page that never reads anything (a frozen browser source).
+    let (frozen, _) = tokio_tungstenite::connect_async(format!(
+        "ws://127.0.0.1:{port}/ws?role=overlay&source=all&client=obs&secret={secret}"
+    ))
+    .await
+    .unwrap();
+
+    let started = std::time::Instant::now();
+    let mut sent = 0_u64;
+    while started.elapsed() < Duration::from_secs(seconds) {
+        if core.stage_scheduler.queue_snapshot().await.len() >= 20 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            continue;
+        }
+        sent += 1;
+        let id = (1_000_000 + sent).to_string();
+        let now = crate::clock::now_ms();
+        let event = if sent.is_multiple_of(3) {
+            RelayEvent::Notification(crate::model::NotificationEvent {
+                id,
+                text: "soak".into(),
+                author: AuthorIdentity {
+                    username: "soak".into(),
+                    display_avatar_url: String::new(),
+                },
+                guild_tag: None,
+                timestamp: now,
+                segments: vec![],
+            })
+        } else {
+            let mut media = test_media(MediaKind::Image, &id);
+            media.timestamp = now;
+            RelayEvent::Media(media)
+        };
+        let lane = match event {
+            RelayEvent::Notification(_) => crate::stage_scheduler::StageLane::Notification,
+            _ => crate::stage_scheduler::StageLane::Media,
+        };
+        core.stage_scheduler.enqueue(event, lane).await;
+    }
+
+    // Everything sent drains within the claim delays.
+    let drain_started = std::time::Instant::now();
+    while !core.stage_scheduler.queue_snapshot().await.is_empty() {
+        assert!(
+            drain_started.elapsed() < Duration::from_secs(30),
+            "the queue did not drain: {} left",
+            core.stage_scheduler.queue_snapshot().await.len()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    running.store(false, Ordering::SeqCst);
+    let _ = tokio::time::timeout(Duration::from_secs(5), worker).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), flapping).await;
+    drop(frozen);
+
+    // Every page left: a new page finds the stage free.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut check = connect_test_output(port, &secret, "all").await;
+    let stage = next_test_event(&mut check, "stageClock").await;
+    let shown = shown.load(Ordering::SeqCst);
+    println!(
+        "soak: {seconds} s, {sent} items sent, {shown} shown, drained in {} ms, {:.0} items/s",
+        drain_started.elapsed().as_millis(),
+        sent as f64 / seconds as f64
+    );
+    assert_eq!(stage["payload"]["mediaBusy"], false, "{stage}");
+    assert_eq!(stage["payload"]["notificationBusy"], false, "{stage}");
+    assert!(shown * 10 >= sent * 9, "{shown} of {sent} shown");
+    stop_server(&core).await;
+}
+
+#[test]
+fn http_ranges_pick_one_inclusive_part_or_the_whole_body() {
+    let header = |value: &'static str| HeaderValue::from_static(value);
+    assert_eq!(
+        requested_range(Some(&header("bytes=0-99")), 1_000),
+        Some((0, 99))
+    );
+    assert_eq!(
+        requested_range(Some(&header("bytes=900-")), 1_000),
+        Some((900, 999))
+    );
+    // An end past the body is clamped; a start past it is not served as a part.
+    assert_eq!(
+        requested_range(Some(&header("bytes=990-5000")), 1_000),
+        Some((990, 999))
+    );
+    assert_eq!(requested_range(Some(&header("bytes=1000-")), 1_000), None);
+    assert_eq!(requested_range(Some(&header("items=0-1")), 1_000), None);
+    assert_eq!(requested_range(None, 1_000), None);
+    assert_eq!(requested_range(Some(&header("bytes=0-")), 0), None);
 }

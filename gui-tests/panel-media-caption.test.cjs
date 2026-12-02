@@ -17,3 +17,11 @@ test("media caption switches persist independently from the full playback form",
   assert.match(commandsSource, /config\.show_media_text_widget = show_media_text_widget/);
   assert.match(librarySource, /set_media_caption_visibility,/);
 });
+
+test("the 12-hour or 24-hour time choice is saved with the playback form", () => {
+  const panelHtml = fs.readFileSync(__dirname + "/../gui/panel.html", "utf8");
+  assert.match(panelHtml, /<select id="clock-format" name="clock12h">/);
+  assert.match(panelSource, /clockFormatElement\.value = config\.clock12h \? "12" : "24";/);
+  assert.match(panelSource, /clock12h: clockFormatElement\.value === "12",/);
+  assert.match(commandsSource, /current\.clock_12h = config\.clock_12h;/);
+});

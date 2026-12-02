@@ -188,3 +188,34 @@ fn a_refused_key_or_spend_limit_stops_only_that_provider() {
     gate.reset();
     gate.acquire(AiProvider::OpenAi, &limits, 7, false).unwrap();
 }
+
+#[test]
+fn the_free_image_filter_obeys_the_breaker_but_not_the_caps() {
+    let mut gate = AiGate::default();
+    let settings = AiSettings {
+        max_calls_per_hour: 1,
+        max_calls_per_day: 1,
+        ..AiSettings::default()
+    };
+    // Paid caps reached: the free filter is still available.
+    gate.acquire(AiProvider::OpenAi, &settings, 0, false)
+        .unwrap();
+    assert!(
+        gate.acquire(AiProvider::OpenAi, &settings, 1, false)
+            .is_err()
+    );
+    assert!(gate.available(AiProvider::OpenAi, 1).is_ok());
+    // Transient failures open the breaker: the free filter waits too.
+    for _ in 0..BREAKER_FAILURES {
+        gate.record(AiProvider::OpenAi, &Err::<(), _>(AiError::Timeout), 2);
+    }
+    assert_eq!(gate.available(AiProvider::OpenAi, 3), Err(AiError::Paused));
+    // A refused key stops that provider only.
+    gate.reset();
+    gate.record(AiProvider::OpenAi, &Err::<(), _>(AiError::KeyRefused), 4);
+    assert_eq!(
+        gate.available(AiProvider::OpenAi, 5),
+        Err(AiError::KeyRefused)
+    );
+    assert!(gate.available(AiProvider::Anthropic, 5).is_ok());
+}

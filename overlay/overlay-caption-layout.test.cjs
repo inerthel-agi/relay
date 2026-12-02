@@ -4,15 +4,14 @@ const test = require("node:test");
 
 const styles = require("./test-source.cjs").styles();
 
-test("compact widget captions preserve their content width", () => {
-  assert.match(styles, /\.overlay__caption\s*\{[\s\S]*?width:\s*fit-content;/);
-
-  const mobileCaption = styles.match(
-    /@media \(max-width: 640px\)\s*\{\s*\.overlay__caption\s*\{([\s\S]*?)\n\s*\}/,
-  );
-  assert.ok(mobileCaption);
-  assert.doesNotMatch(mobileCaption[1], /\bright\s*:/);
-  assert.match(mobileCaption[1], /max-width:\s*min\(34ch, calc\(100% - 2rem\)\)/);
+test("the media caption wraps inside the card glued under the media", () => {
+  // The card is as wide as the media (set by overlay.js): long text wraps.
+  const caption = styles.match(/\.overlay__caption\s*\{([^}]*)\}/)[1];
+  assert.match(caption, /overflow-wrap:\s*anywhere;/);
+  assert.doesNotMatch(caption, /position:\s*absolute/);
+  const credit = styles.match(/\.overlay__credit\s*\{([^}]*)\}/)[1];
+  assert.match(credit, /position:\s*absolute;/);
+  assert.match(credit, /border-top:\s*0;/);
   assert.match(styles, /\.audio-card__caption\s*\{[\s\S]*?font-size:\s*calc\(14px \* var\(--font-scale\)\)/);
 });
 
@@ -36,7 +35,7 @@ test("every text of the media and audio cards follows the text size setting", ()
     assert.match(appliedFontSize(selector) || "", /var\(--font-scale\)/, selector);
   }
   // Three caption lines stay visible at any text size.
-  assert.match(styles, /\.overlay__caption\s*\{[^}]*max-height:\s*calc\(4\.2em \+ 20px\);/);
+  assert.match(styles, /\.overlay__caption\s*\{[^}]*-webkit-line-clamp:\s*3;/);
 });
 
 test("audio cards anchor to the right edge without a horizontal translation", () => {

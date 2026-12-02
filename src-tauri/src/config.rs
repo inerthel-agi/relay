@@ -210,6 +210,8 @@ pub struct AppConfig {
     pub show_author: bool,
     pub show_media_text_obs: bool,
     pub show_media_text_widget: bool,
+    /// Time sent on media cards in 12-hour format (2:30 PM) instead of 24-hour (14:30).
+    pub clock_12h: bool,
     pub moderation_enabled: bool,
     pub moderation_allow_images: bool,
     pub moderation_allow_videos: bool,
@@ -310,6 +312,7 @@ impl Default for AppConfig {
             show_author: true,
             show_media_text_obs: false,
             show_media_text_widget: false,
+            clock_12h: false,
             moderation_enabled: false,
             moderation_allow_images: true,
             moderation_allow_videos: true,
@@ -867,15 +870,47 @@ impl ConfigStore {
             return Ok(config);
         }
 
-        let bytes = fs::read(&self.path)
-            .with_context(|| format!("failed to read {}", self.path.display()))?;
-        let (config, migrated) = deserialize_config(&bytes)
-            .with_context(|| format!("failed to parse {}", self.path.display()))?;
-        config.validate()?;
-        if migrated {
-            self.save(&config)?;
+        match read_config(&self.path) {
+            Ok((config, migrated)) => {
+                if migrated {
+                    self.save(&config)?;
+                }
+                Ok(config)
+            }
+            Err(error) => self.recover(error),
         }
+    }
+
+    /// A damaged settings file must not stop Relay from starting: it is set
+    /// aside as `config.broken-<time>.json`, and the last saved copy, or the
+    /// defaults, take its place. The log says which.
+    fn recover(&self, error: anyhow::Error) -> Result<AppConfig> {
+        let broken = self
+            .path
+            .with_file_name(format!("config.broken-{}.json", crate::clock::now_ms()));
+        fs::rename(&self.path, &broken)
+            .with_context(|| format!("failed to set aside {}: {error:#}", self.path.display()))?;
+        crate::app_log::error(format_args!(
+            "Settings file unreadable, kept as {}: {error:#}",
+            broken.display()
+        ));
+        let config = match read_config(&self.backup_path()) {
+            Ok((config, _)) => {
+                crate::app_log::warn("Settings restored from the last saved copy.");
+                config
+            }
+            Err(_) => {
+                crate::app_log::warn("Settings reset to defaults: no usable saved copy.");
+                AppConfig::default()
+            }
+        };
+        self.save(&config)?;
         Ok(config)
+    }
+
+    /// Copy of the last settings saved, used when `config.json` is damaged.
+    fn backup_path(&self) -> PathBuf {
+        self.path.with_extension("backup.json")
     }
 
     pub fn save(&self, config: &AppConfig) -> Result<()> {
@@ -895,8 +930,19 @@ impl ConfigStore {
         drop(file);
         fs::rename(&temporary_path, &self.path)
             .with_context(|| format!("failed to replace {}", self.path.display()))?;
+        // The saved file is complete: keep a copy for `recover`. Losing it is
+        // not worth failing the save.
+        let _ = fs::copy(&self.path, self.backup_path());
         Ok(())
     }
+}
+
+fn read_config(path: &Path) -> Result<(AppConfig, bool)> {
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let (config, migrated) = deserialize_config(&bytes)
+        .with_context(|| format!("failed to parse {}", path.display()))?;
+    config.validate()?;
+    Ok((config, migrated))
 }
 
 fn deserialize_config(bytes: &[u8]) -> Result<(AppConfig, bool)> {

@@ -99,6 +99,7 @@ pub(super) async fn handle_music_message(
         Ok(results) => results,
         Err(error) => {
             let detail = error.to_string();
+            crate::app_log::warn(format_args!("Music search: {detail}"));
             core.bot_status.write().await.error = Some(detail.clone());
             let reply = if detail.to_ascii_lowercase().contains("quota") {
                 strings.quota_exceeded
@@ -861,7 +862,8 @@ pub(crate) async fn refresh_music_card(core: &AppCore) {
             ("user", &truncate_text(&card.playback.requested_by, 40)),
         ],
     );
-    let _ = ChannelId::new(card.channel_id)
+    // The card stays stale (deleted message, missing permission): worth a log line.
+    if let Err(error) = ChannelId::new(card.channel_id)
         .edit_message(
             &http,
             MessageId::new(card.message_id),
@@ -874,7 +876,10 @@ pub(crate) async fn refresh_music_card(core: &AppCore) {
                 ))
                 .allowed_mentions(CreateAllowedMentions::new()),
         )
-        .await;
+        .await
+    {
+        crate::app_log::warn(format_args!("Music: now-playing card not updated: {error}"));
+    }
 }
 
 pub(super) async fn respond_music_modal(
@@ -977,7 +982,7 @@ pub(crate) async fn refresh_pending_music_cards(core: &AppCore) {
                 ("user", &truncate_text(&card.playback.requested_by, 40)),
             ],
         );
-        let _ = ChannelId::new(card.channel_id)
+        if let Err(error) = ChannelId::new(card.channel_id)
             .edit_message(
                 &http,
                 MessageId::new(card.message_id),
@@ -990,16 +995,22 @@ pub(crate) async fn refresh_pending_music_cards(core: &AppCore) {
                     ))
                     .allowed_mentions(CreateAllowedMentions::new()),
             )
-            .await;
+            .await
+        {
+            crate::app_log::warn(format_args!("Music: queued card not updated: {error}"));
+        }
     }
 }
 
+/// At most `max_chars` characters (Discord rejects longer labels and titles),
+/// the last one an ellipsis when the text was cut.
 pub(super) fn truncate_text(value: &str, max_chars: usize) -> String {
-    let mut value = value.chars().take(max_chars).collect::<String>();
-    if value.chars().count() == max_chars && value.chars().count() < value.len() {
-        value.push('…');
+    let mut characters = value.chars();
+    let mut kept = characters.by_ref().take(max_chars).collect::<String>();
+    if characters.next().is_some() && kept.pop().is_some() {
+        kept.push('…');
     }
-    value
+    kept
 }
 
 pub(super) fn format_duration(seconds: u64) -> String {

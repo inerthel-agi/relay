@@ -27,25 +27,40 @@ impl Handler {
         {
             self.core.observe_gif_embed(event.id, None).await;
         }
+        // Fetched before taking a media slot, and within a time limit: two
+        // slow Discord calls holding both slots would stop every media message.
+        let message = match new {
+            Some(message) => message,
+            None => match tokio::time::timeout(
+                DISCORD_FETCH_TIMEOUT,
+                context.http.get_message(event.channel_id, event.id),
+            )
+            .await
+            {
+                Ok(Ok(message)) => message,
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    crate::app_log::warn(
+                        "Discord: an edited message could not be fetched in time.",
+                    );
+                    return;
+                }
+            },
+        };
         // One media slot per message, taken where processing starts: the
         // slots are not reentrant, so a nested acquire would wait forever.
         let Ok(_media_slot) = self.core.media_ingest_slots.acquire().await else {
             return;
         };
-        if let Some(message) = new {
-            let staff = is_server_staff(&context.cache, &message);
-            submit_embedded_gifs(&self.core, &context.http, &message, staff).await;
-            return;
-        }
-        if let Ok(message) = context.http.get_message(event.channel_id, event.id).await {
-            let staff = is_server_staff(&context.cache, &message);
-            submit_embedded_gifs(&self.core, &context.http, &message, staff).await;
-        }
-        // A partial update cannot establish the member's moderation context.
+        let staff = is_server_staff(&context.cache, &message);
+        submit_embedded_gifs(&self.core, &context.http, &message, staff).await;
     }
 }
 
 const GIF_PROVIDER_HOSTS: [&str; 3] = ["tenor.com", "giphy.com", "klipy.com"];
+
+/// Longest wait for Discord to return an edited message.
+const DISCORD_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(super) fn has_gif_link(content: &str) -> bool {
     content
@@ -182,6 +197,10 @@ pub(super) async fn submit_embedded_gifs(
         .channel_feeds(&message.channel_id.to_string())
         .is_some_and(|feeds| feeds.notifications)
         && notification_text(message).is_some();
+    // The text goes under the first media only: an attachment shows before the GIFs.
+    let has_media_attachment = message.attachments.iter().any(|attachment| {
+        classify_media(&attachment.filename, attachment.content_type.as_deref()).is_some()
+    });
     submit_deferred_embeds(
         core,
         http,
@@ -193,10 +212,14 @@ pub(super) async fn submit_embedded_gifs(
             author: message.author.clone(),
             timestamp: message.timestamp.unix_timestamp().max(0) as u64 * 1_000,
             content: message.content.clone(),
-            caption: if notifies {
+            caption: if notifies || has_media_attachment {
                 None
             } else {
-                prepare_media_text(&message.content)
+                prepare_media_text(&with_mention_names(
+                    &message.content,
+                    &message.mentions,
+                    &config,
+                ))
             },
             embeds: message.embeds.clone(),
             role_ids: message_role_ids(message),
@@ -279,7 +302,8 @@ pub(super) async fn submit_deferred_embeds(
             cached_media_id: None,
             title: None,
             artist: None,
-            text: media_text.clone(),
+            // Under the first GIF only: the next ones do not repeat it.
+            text: if index == 0 { media_text.clone() } else { None },
             author: AuthorIdentity {
                 username: message.author.name.clone(),
                 display_avatar_url: message
@@ -287,6 +311,7 @@ pub(super) async fn submit_deferred_embeds(
                     .avatar_url()
                     .unwrap_or_else(|| message.author.default_avatar_url()),
             },
+            guild_tag: guild_tag_from_user(&message.author),
             timestamp: message.timestamp,
             message_id: message.message_id.clone(),
         };

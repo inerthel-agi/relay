@@ -333,7 +333,18 @@ async fn check_image(
     // A doubt of the free filter is kept unless the paid model settles it.
     let mut doubt = None;
     if let Some(key) = key {
-        match client::moderate_image(&key, &image, FREE_DEADLINE).await {
+        // During an outage or with a refused key, every image would wait the
+        // whole deadline: the breaker sends it to review at once instead.
+        let provider = super::AiProvider::OpenAi;
+        if super::gate()
+            .available(provider, crate::clock::now_ms())
+            .is_err()
+        {
+            return Some(Outcome::Hold(HOLD_UNCHECKED));
+        }
+        let result = client::moderate_image(&key, &image, FREE_DEADLINE).await;
+        super::gate().record(provider, &result, crate::clock::now_ms());
+        match result {
             Ok(groups) => match free_hit(settings, &groups) {
                 Some(Outcome::Block(reason)) => return Some(Outcome::Block(reason)),
                 hit => doubt = hit,

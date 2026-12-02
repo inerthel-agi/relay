@@ -21,7 +21,7 @@ use serenity::{
     },
     async_trait,
     cache::Cache,
-    client::Client,
+    client::ClientBuilder,
     gateway::ActivityData,
     http::Http,
 };
@@ -88,10 +88,12 @@ async fn enforce_honeypot_action(
 
     let config = core.config.read().await.clone();
     let role_ids = message_role_ids(message);
-    // Exempt roles (moderators testing the trap) only get their message removed.
-    if role_ids
-        .iter()
-        .any(|role| config.moderation.honeypot_exempt_role_ids.contains(role))
+    // The owner, administrators and exempt roles (moderators testing the trap)
+    // only get their message removed.
+    if is_trap_immune(&context.cache, message)
+        || role_ids
+            .iter()
+            .any(|role| config.moderation.honeypot_exempt_role_ids.contains(role))
     {
         let _ = message.delete(&context.http).await;
         return;
@@ -141,6 +143,69 @@ async fn enforce_honeypot_action(
     let deletion_failed = message.delete(&context.http).await.is_err();
     core.bot_status.write().await.error =
         honeypot_outcome_error(dm_delivered, action_result.is_err(), deletion_failed);
+}
+
+const HONEYPOT_NOTICE_FAILED: &str = "Trap channel warning could not be posted. Verify Send Messages and Read Message History there.";
+
+/// Posts the warning in each trap channel, or updates the one already there.
+pub(crate) async fn ensure_honeypot_notices(core: &AppCore, http: &Http) {
+    let config = core.config.read().await.clone();
+    let language = core.interface_preferences.read().await.language.clone();
+    let text =
+        crate::moderation::messages::honeypot_channel_notice(config.honeypot_action, &language);
+    let channels: Vec<ChannelId> = std::iter::once(&config.honeypot_channel_id)
+        .chain(&config.extra_honeypot_channel_ids)
+        .filter_map(|id| id.parse::<u64>().ok().filter(|id| *id != 0))
+        .map(ChannelId::new)
+        .collect();
+    if channels.is_empty() {
+        return;
+    }
+    let Ok(bot) = http.get_current_user().await else {
+        return;
+    };
+    let mut failed = false;
+    for channel in channels {
+        failed |= ensure_honeypot_notice(http, channel, bot.id, &text)
+            .await
+            .is_err();
+    }
+    report_action_result(core, failed, HONEYPOT_NOTICE_FAILED).await;
+}
+
+/// The trap deletes every other message, so the warning stays among the latest.
+async fn ensure_honeypot_notice(
+    http: &Http,
+    channel: ChannelId,
+    bot: UserId,
+    text: &str,
+) -> Result<()> {
+    let recent = channel.messages(http, GetMessages::new().limit(50)).await?;
+    let notice = recent.iter().find(|message| {
+        message.author.id == bot
+            && message
+                .content
+                .starts_with(crate::moderation::messages::TRAP_CHANNEL_MARK)
+    });
+    match notice {
+        Some(notice) if notice.content == text => {}
+        Some(notice) => {
+            channel
+                .edit_message(http, notice.id, EditMessage::new().content(text))
+                .await?;
+        }
+        None => {
+            channel
+                .send_message(http, CreateMessage::new().content(text))
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs `ensure_honeypot_notices` without holding up the caller.
+pub(crate) fn spawn_honeypot_notices(core: Arc<AppCore>, http: Arc<Http>) {
+    tauri::async_runtime::spawn(async move { ensure_honeypot_notices(&core, &http).await });
 }
 
 /// Discord timeout ("exclusion temporaire"), capped at the 28-day maximum.
@@ -207,6 +272,7 @@ impl EventHandler for Handler {
             discover_channels(&context.http, &context.cache, ready.user.id, guild_ids).await;
         *self.core.channels.write().await = channels;
         warn_if_watched_channel_missing(&self.core).await;
+        spawn_honeypot_notices(self.core.clone(), context.http.clone());
 
         if let Err(error) =
             Command::set_global_commands(&context.http, vec![relay_command(&config)]).await
@@ -272,7 +338,7 @@ impl EventHandler for Handler {
         new: Option<Message>,
         event: MessageUpdateEvent,
     ) {
-        self.relay_message_update(context, new, event).await;
+        Box::pin(self.relay_message_update(context, new, event)).await;
     }
 
     async fn interaction_create(&self, context: Context, interaction: Interaction) {
@@ -316,45 +382,32 @@ impl EventHandler for Handler {
             return;
         }
 
-        // Changelog fetches GitHub and posts embeds — defer so Discord does not time out.
-        let defer_changelog = command
+        // Discord fails an interaction not answered within 3 s, and clear, nuke,
+        // lock or changelog can take longer: answer "thinking" first, then edit.
+        let changelog = command
             .data
             .options
             .first()
             .is_some_and(|option| option.name == "changelog");
-        if defer_changelog {
-            let defer = CreateInteractionResponse::Defer(
-                CreateInteractionResponseMessage::new().ephemeral(true),
-            );
-            if let Err(error) = command.create_response(&context.http, defer).await {
-                self.core.bot_status.write().await.error =
-                    Some(format!("Discord response failed: {error}"));
-                return;
-            }
-            let content = handle_relay(&self.core, &context.http, &command)
-                .await
-                .unwrap_or_else(|error| format!("Unable to post the changelog: {error:#}"));
-            let edit = EditInteractionResponse::new()
-                .content(content)
-                .allowed_mentions(CreateAllowedMentions::new());
-            if let Err(error) = command.edit_response(&context.http, edit).await {
-                self.core.bot_status.write().await.error =
-                    Some(format!("Discord response failed: {error}"));
-            }
+        let defer = CreateInteractionResponse::Defer(
+            CreateInteractionResponseMessage::new().ephemeral(true),
+        );
+        if let Err(error) = command.create_response(&context.http, defer).await {
+            // Non-fatal: the gateway stays connected, so keep the online status.
+            self.core.bot_status.write().await.error =
+                Some(format!("Discord response failed: {error}"));
             return;
         }
-
         let content = handle_relay(&self.core, &context.http, &command)
             .await
-            .unwrap_or_else(|error| format!("Unable to update Relay: {error:#}"));
-        let response = CreateInteractionResponse::Message(
-            CreateInteractionResponseMessage::new()
-                .content(content)
-                .ephemeral(true)
-                .allowed_mentions(CreateAllowedMentions::new()),
-        );
-        if let Err(error) = command.create_response(&context.http, response).await {
-            // Non-fatal: the gateway stays connected, so keep the online status.
+            .unwrap_or_else(|error| match changelog {
+                true => format!("Unable to post the changelog: {error:#}"),
+                false => format!("Unable to update Relay: {error:#}"),
+            });
+        let edit = EditInteractionResponse::new()
+            .content(content)
+            .allowed_mentions(CreateAllowedMentions::new());
+        if let Err(error) = command.edit_response(&context.http, edit).await {
             self.core.bot_status.write().await.error =
                 Some(format!("Discord response failed: {error}"));
         }
@@ -382,6 +435,7 @@ pub use relay_commands::sync_relay_command_schema;
 use relay_commands::*;
 
 pub async fn start_bot(core: Arc<AppCore>) -> Result<bool> {
+    let _starting = core.bot_start.lock().await;
     let Some((credentials, _source)) = load_discord_credentials()? else {
         stop_bot(&core).await;
         *core.bot_status.write().await = BotStatus::default();
@@ -392,7 +446,10 @@ pub async fn start_bot(core: Arc<AppCore>) -> Result<bool> {
         GatewayIntents::GUILDS | GatewayIntents::GUILD_MESSAGES | GatewayIntents::MESSAGE_CONTENT;
     // Build the new client before stopping the running bot, so a build
     // failure leaves the current connection untouched.
-    let mut client = Client::builder(&credentials.token, intents)
+    let http = serenity::http::HttpBuilder::new(&credentials.token)
+        .client(discord_http_client()?)
+        .build();
+    let mut client = ClientBuilder::new_with_http(http, intents)
         .event_handler(Handler { core: core.clone() })
         .await
         .context("failed to create the Discord client")?;
@@ -542,6 +599,7 @@ async fn warn_if_watched_channel_missing(core: &Arc<AppCore>) {
     });
     let mut status = core.bot_status.write().await;
     if missing {
+        crate::app_log::warn(MISSING_CHANNEL_WARNING);
         status.error = Some(MISSING_CHANNEL_WARNING.into());
     } else if status.error.as_deref() == Some(MISSING_CHANNEL_WARNING) {
         status.error = None;
@@ -584,16 +642,20 @@ pub fn invite_url(client_id: &str, config: &AppConfig) -> String {
     )
 }
 
-#[allow(deprecated)]
+/// Unknown (guild or bot member not cached yet): the channel stays listed.
 fn bot_can_view_channel(
     cache: &Arc<Cache>,
     channel: &serenity::all::GuildChannel,
     bot_id: UserId,
 ) -> bool {
-    channel
-        .permissions_for_user(cache, bot_id)
-        .map(|permissions| permissions.contains(Permissions::VIEW_CHANNEL))
-        .unwrap_or(true)
+    let Some(guild) = cache.guild(channel.guild_id) else {
+        return true;
+    };
+    guild.members.get(&bot_id).is_none_or(|member| {
+        guild
+            .user_permissions_in(channel, member)
+            .contains(Permissions::VIEW_CHANNEL)
+    })
 }
 
 fn url_has_extension(url: &str, extension: &str) -> bool {
@@ -603,7 +665,20 @@ fn url_has_extension(url: &str, extension: &str) -> bool {
     })
 }
 
+/// serenity's default client has no time limit: one Discord REST call that
+/// never answers (a delete, a timeout, a DM, a card edit) stalled its caller
+/// forever. Every call now ends within this.
+fn discord_http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .use_native_tls()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .context("failed to build the Discord HTTP client")
+}
+
 async fn set_bot_error(core: &Arc<AppCore>, error: String) {
+    crate::app_log::error(format_args!("Discord: {error}"));
     let mut status = core.bot_status.write().await;
     status.connected = false;
     status.error = Some(error);

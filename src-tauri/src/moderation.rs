@@ -768,6 +768,18 @@ impl ModerationRuntime {
             if let Some((&oldest, _)) = self.last_accepted.iter().min_by_key(|(_, at)| **at) {
                 self.last_accepted.remove(&oldest);
             }
+        } // Blocks are kept a day: a wave of distinct blocked accounts must not
+        // grow the map without bound. The least recently blocked go first.
+        while self.blocks.len() > RUNTIME_ENTRY_LIMIT {
+            let oldest = self
+                .blocks
+                .iter()
+                .min_by_key(|(_, blocks)| blocks.back().copied().unwrap_or_default())
+                .map(|(&user, _)| user);
+            match oldest {
+                Some(user) => self.blocks.remove(&user),
+                None => break,
+            };
         }
     }
 }

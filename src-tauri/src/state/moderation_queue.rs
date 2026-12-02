@@ -64,7 +64,7 @@ impl AppCore {
         &self,
     ) -> std::sync::MutexGuard<'_, crate::moderation::ModerationRuntime> {
         self.moderation.lock().unwrap_or_else(|error| {
-            eprintln!("Recovering the moderation runtime after a poisoned lock.");
+            crate::app_log::warn("Recovering the moderation runtime after a poisoned lock.");
             self.moderation.clear_poison();
             error.into_inner()
         })

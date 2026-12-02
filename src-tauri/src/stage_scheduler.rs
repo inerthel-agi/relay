@@ -15,6 +15,9 @@ use crate::model::{NotificationEvent, RelayEvent};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const CLAIM_TIMEOUT: Duration = Duration::from_secs(3);
+/// A reserved item still not ready after this many ready timeouts (5 min)
+/// was lost by its caller. Longer than any check, download or HEVC transcode.
+const ABANDON_AFTER_READY_TIMEOUTS: u32 = 15;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StageLane {
@@ -69,6 +72,10 @@ struct Inner {
     claim_timeout: Duration,
     /// Set by the panic button: new content is dropped until resumed.
     paused: AtomicBool,
+    /// When the current pause began (0: not paused), and the paused time of
+    /// earlier pauses: a track must not be ended for time spent paused.
+    paused_since_ms: AtomicU64,
+    paused_total_ms: AtomicU64,
     state: Mutex<SchedulerState>,
 }
 
@@ -191,6 +198,8 @@ impl StageScheduler {
                 ready_timeout,
                 claim_timeout,
                 paused: AtomicBool::new(false),
+                paused_since_ms: AtomicU64::new(0),
+                paused_total_ms: AtomicU64::new(0),
                 state: Mutex::new(SchedulerState::default()),
             }),
         }
@@ -258,13 +267,39 @@ impl StageScheduler {
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.inner.paused.store(paused, Ordering::SeqCst);
+        let was_paused = self.inner.paused.swap(paused, Ordering::SeqCst);
+        let now = now_ms().max(1);
+        if paused && !was_paused {
+            self.inner.paused_since_ms.store(now, Ordering::SeqCst);
+        } else if !paused && was_paused {
+            let since = self.inner.paused_since_ms.swap(0, Ordering::SeqCst);
+            if since > 0 {
+                self.inner
+                    .paused_total_ms
+                    .fetch_add(now.saturating_sub(since), Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Time spent paused since Relay started, the current pause included.
+    pub fn paused_ms_total(&self) -> u64 {
+        let since = self.inner.paused_since_ms.load(Ordering::SeqCst);
+        let current = if since > 0 {
+            now_ms().saturating_sub(since)
+        } else {
+            0
+        };
+        self.inner.paused_total_ms.load(Ordering::SeqCst) + current
     }
 
     pub fn is_paused(&self) -> bool {
         self.inner.paused.load(Ordering::SeqCst)
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the ticket was checked just before, under the same lock"
+    )]
     pub async fn ready(&self, ticket: StageTicket, event: RelayEvent) -> Readiness {
         let readiness = {
             let mut state = self.inner.state.lock().await;
@@ -465,6 +500,10 @@ impl StageScheduler {
     /// place when it is not included in `ticket_order`. A queued track whose
     /// reservation was demoted after the ready delay has no slot to swap: its
     /// reservation is replaced at promotion, so it is accepted as it is.
+    #[expect(
+        clippy::expect_used,
+        reason = "the tickets were checked just before, under the same lock"
+    )]
     pub async fn reorder_music(&self, ticket_order: &[StageTicket]) -> bool {
         let accepted = {
             let mut state = self.inner.state.lock().await;
@@ -519,6 +558,10 @@ impl StageScheduler {
         accepted
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the ticket was checked just before, under the same lock"
+    )]
     pub async fn remove_queued(&self, id: u64) -> bool {
         let ticket = StageTicket(id);
         {
@@ -563,6 +606,10 @@ impl StageScheduler {
         self.try_dispatch().await;
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "next_ready only returns a registered, ready ticket, under the same lock"
+    )]
     async fn try_dispatch(&self) {
         loop {
             let (ticket, event) = {
@@ -604,6 +651,33 @@ impl StageScheduler {
             if demoted {
                 scheduler.try_dispatch().await;
             }
+            // Still not ready long after: whoever reserved it returned without
+            // completing or cancelling it. Drop it, so the other parts of its
+            // message can show and its entry does not stay forever.
+            tokio::time::sleep(ready_timeout * (ABANDON_AFTER_READY_TIMEOUTS - 1)).await;
+            let abandoned = {
+                let mut state = scheduler.inner.state.lock().await;
+                let unready = state
+                    .entries
+                    .get(&ticket)
+                    .is_some_and(|entry| entry.event.is_none());
+                if !unready || state.is_active(ticket) {
+                    return;
+                }
+                let Some(entry) = state.entries.remove(&ticket) else {
+                    return;
+                };
+                if let Some(key) = entry.key {
+                    state.ordered.remove(&key);
+                }
+                scheduler.reinsert_ready_group_for_key(&mut state, entry.original_key);
+                entry.lane
+            };
+            crate::app_log::warn(format_args!(
+                "Stage: a {abandoned:?} item was never completed, dropped after {} s.",
+                (ready_timeout * ABANDON_AFTER_READY_TIMEOUTS).as_secs()
+            ));
+            scheduler.try_dispatch().await;
         });
     }
 
@@ -662,6 +736,10 @@ impl StageScheduler {
         self.reinsert_ready_group_for_key(state, entry.original_key);
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the tickets come from the entries map, under the same lock"
+    )]
     fn reinsert_ready_group_for_key(
         &self,
         state: &mut SchedulerState,

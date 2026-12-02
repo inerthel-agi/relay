@@ -318,12 +318,15 @@ fn with_transcript_file<T>(path: PathBuf, operation: impl FnOnce(&Path) -> Resul
 /// Waits for FFmpeg until `deadline`, then kills it.
 fn wait_until(child: &mut std::process::Child, deadline: Instant) -> Result<()> {
     loop {
-        if child
-            .try_wait()
-            .context("failed to monitor local FFmpeg")?
-            .is_some()
-        {
-            return Ok(());
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {}
+            // Cannot watch it any more: stop it rather than leave it running.
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error).context("failed to monitor local FFmpeg");
+            }
         }
         if Instant::now() >= deadline {
             let _ = child.kill();

@@ -12,10 +12,16 @@ pub(super) async fn library_asset(
         return StatusCode::NOT_FOUND.into_response();
     }
     let library = state.core.media_library.clone();
-    let Ok(Ok(asset)) = tokio::task::spawn_blocking(move || library.read_asset(&id)).await else {
+    let range = headers.get(header::RANGE).cloned();
+    let read = move || {
+        library.read_asset_part(&id, |total| {
+            super::http_routes::requested_range(range.as_ref(), total)
+        })
+    };
+    let Ok(Ok((item, part, bytes))) = tokio::task::spawn_blocking(read).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    library_routes::asset_response(asset, headers.get(header::RANGE))
+    super::http_routes::bytes_response(item.content_type, bytes.into(), part)
 }
 pub(super) async fn page(State(state): State<RelayServerState>) -> Response {
     short_page(&state, include_str!("../../../reactions/index.html"))

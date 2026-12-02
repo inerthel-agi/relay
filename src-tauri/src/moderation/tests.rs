@@ -663,3 +663,18 @@ fn pruning_cooldowns_keeps_the_recently_accepted_member() {
     assert!(!runtime.last_accepted.contains_key(&(Lane::Media, 0)));
     assert_eq!(runtime.last_accepted.len(), RUNTIME_ENTRY_LIMIT);
 }
+
+#[test]
+fn the_block_history_keeps_a_bounded_number_of_members() {
+    let settings = ModerationSettings::default();
+    let mut runtime = ModerationRuntime::default();
+    let count = RUNTIME_ENTRY_LIMIT as u64 + 100;
+    for user in 0..count {
+        runtime.record_block(user, &settings, 1_000 + user);
+    }
+    runtime.prune(1_000 + count);
+    assert_eq!(runtime.blocks.len(), RUNTIME_ENTRY_LIMIT);
+    // The most recently blocked members are the ones kept.
+    assert!(runtime.blocks.contains_key(&(count - 1)));
+    assert!(!runtime.blocks.contains_key(&0));
+}

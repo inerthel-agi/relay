@@ -97,8 +97,9 @@ Default free quota is usually enough for personal streaming. Create a **new** ke
 
 On the **Discord** page, under **Channels**, pick the channels:
 
-- **Relay channel** — the channel viewers post into. Text messages appear as visual notifications. Images, GIFs, videos, audio files and stickers go to their outputs. A message with text and media shows the notification first, then each media once.
+- **Relay channel** — the channel viewers post into. Text messages appear as visual notifications. Images, GIFs, videos, audio files and stickers go to their outputs. A message with text and media shows the notification first, then each media once. With **Show media message** on, the text goes on the first media's card instead ([§6](#6-everyday-use)).
 - **Music channel** *(optional)* — configured on the **Music** page with the YouTube API key ([§3](#3-youtube-data-api-key-music)).
+- **Compromised account trap** *(optional)* — a channel nobody should write in. See [§8](#8-moderation).
 
 If an earlier version used two different channels for media and messages, the **Channels** section asks which one to keep. Until you choose, each channel keeps its previous role.
 
@@ -135,8 +136,9 @@ The pages have a transparent background and reconnect automatically if Relay res
 - **Display timing**: static images stay for the *Image duration*, GIFs loop for the *GIF duration*, videos and audio play to the end at the configured *Media volume*.
 - **Queue**: media arriving while another is displayed waits in a FIFO queue.
 - **Now playing**: audio files with embedded tags show a card with cover art, title and artist.
-- **Author badge**: the poster's avatar and name appear with the media (toggleable with *Show author*).
-- **Media message**: optionally show up to **180 characters** from the Discord message in OBS, the Windows widget, or both. Standalone links are omitted.
+- **Sender card**: a card glued under the image, GIF or video, at its width, shows the sender as Discord does: profile picture, name, server tag and the time sent, then the message. Audio files and voice messages show the same identity inside their card. YouTube videos have no sender card. Turn it off with *Show author*.
+- **Media message**: optionally show up to **180 characters** from the Discord message in OBS (*Show media message in OBS*), the Windows widget, or both. The text appears under the first media of the message only, and replaces its separate notification. Standalone links are omitted.
+- **Time format**: Media → *Time on media and notifications* shows the time sent in 24-hour (14:30, the default) or 12-hour (2:30 PM) format, on media cards and on notifications.
 - **History**: the panel lists the last **50** media with **Replay**, and global **Skip** / **Clear overlay** buttons.
 - **Skip anywhere**: press **`Ctrl+Alt+S`** even when Relay is not focused. An active reaction is skipped first and its next queued reaction can start; media and music playback stays untouched. When no reaction is active, the shortcut skips the current media item as usual.
 
@@ -157,7 +159,7 @@ Human text messages and emojis posted in the Relay channel appear as visual noti
 
 - **Character limit**: optionally truncate long text messages.
 - **Queue limit**: 1–50 pending messages.
-- **Notification card**: enable the OBS notification overlay to show the author and message in Relay Visual for the configured duration. The same card can appear in the Windows notification widget.
+- **Notification card**: enable the OBS notification overlay to show the author's avatar, name, server tag, the time sent and the message in Relay Visual for the configured duration. The same card can appear in the Windows notification widget.
 - **Notification sound**: optional, for the Windows widget and, if turned on, OBS. On Outputs → Messages, pick **Soft chime** or **Chat ping** (built into Relay) or **My audio file** (up to 10 seconds; Relay keeps its own copy), then use **Listen** to hear it.
 
 ## 8. Moderation
@@ -171,6 +173,12 @@ Enable **Moderation** in the panel to hold every incoming media for review befor
 Recommended for public channels — nothing goes on stream without your click.
 
 **Voice check** (Moderation → Personal data protection → *Listen to voices and sounds before they play*): Relay transcribes Discord voice messages, audio files and the sound of videos on this PC, then checks the text for personal data (phone numbers, addresses…) and filter words before the sound plays. Nothing is sent online: FFmpeg uses the graphics card when available, otherwise the processor, at low priority, one sound at a time. It needs FFmpeg 8 with Whisper (`winget install Gyan.FFmpeg`) and the 60 MB voice model, downloaded with the button under the switch. A voice message usually waits one to three seconds; a sound that cannot be checked waits in the review queue, unless a moderator posted it (server owner, Administrator, Manage Server or Manage Messages): moderators never wait for manual review, but personal data found in their messages is still blocked. With **Check messages before they appear** on (AI settings), the AI you chose also reads the transcript of a member's sound (never the voice itself) and can hold it for review, for example when someone says where they live or which school they go to.
+
+**Compromised account trap** (Discord → Channels → Security trap): pick a channel that nobody should write in. Hacked accounts often post scam links in every channel, so any account that writes there is treated as compromised: Relay sends it a private message explaining what to secure, applies the **Trap action** (Kick, the default, Ban or Timeout) and deletes the message.
+
+- Relay posts a warning in each trap channel, in the interface language, saying that writing there gets you kicked, banned or timed out. It edits that same message when the action or the language changes and never posts a second one. The bot needs **Send Messages** and **Read Message History** there.
+- The server owner and administrators are never sanctioned: their message is only deleted. The same applies to members with one of the **Roles the trap ignores**, useful to test the trap.
+- Removing a channel from the trap leaves its warning in place; delete it by hand.
 
 ## 9. On-screen widgets
 
@@ -213,7 +221,8 @@ In the panel's Settings page:
 
 - **Theme**: light or dark (true-black, OLED-friendly) — also applied to the window title bar.
 - **Accent color**: eight presets, a HEX field or any color from the picker (RGB values are folded).
-- **Design**: ten designs, including Midnight and Ember (dark only), Dawn and Cloud.
+- **Design**: 15 designs, including Midnight and Ember (dark only), Afterglow, Dawn, Cloud, Titanium, Aether, Orbital and Oled. The design also styles the tray and, with the notification style on *Automatic*, the OBS cards.
+  - **Afterglow**: a pink and peach sunset. With the dark theme, the panel is a violet night (`#100C17`); with the light theme, a warm cream (`#FFF6F0`). The sunset gradient marks the main buttons, the open page and the line under the top bar, and OBS cards draw the sender's name on it. For matching checkboxes and badges, enter `#F47DAE` in the accent color HEX field.
 - **Font scale**: 80–140 %.
 - **Language**: English, Français, Deutsch, Español, Italiano, Português (Brasil), Polski, Türkçe, Русский, 简体中文, 한국어, 日本語, and Bahasa Indonesia.
 - **Simple / Advanced** (top of the sidebar): Simple shows the essentials only; Advanced shows every page and setting. Nothing is turned off by Simple.
@@ -236,6 +245,13 @@ Appearance changes are broadcast live to connected overlays.
 - Check that the Relay channel is set on the **Discord** page. If it asks you to choose between two former channels, pick one.
 - Enable the OBS notification overlay or Windows notification widget.
 - Check the bot can read the selected channel and that the output is connected.
+
+**The trap channel warning does not appear**
+- Give the bot **Send Messages** and **Read Message History** in the trap channel. The panel shows the error until the warning is posted.
+- Relay posts it when the bot connects and when the trap channels, the action or the language change.
+
+**Something else goes wrong**
+- Open **Help → Still stuck? → Open log folder**. `relay.log` lists errors, crashes and errors of the OBS pages, without tokens, message text or user names. The last logged error is also added to the copied diagnostic.
 
 **Port already in use**
 - Change the port in the panel (≥ 1024). Connected overlays follow the move automatically; update your OBS URLs if they don't reconnect.

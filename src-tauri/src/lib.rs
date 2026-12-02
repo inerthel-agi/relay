@@ -1,4 +1,10 @@
+// A panic ends the task it happens in, often with no visible trace: data from
+// outside never unwraps, and each kept `unwrap`/`expect` says why it cannot fail.
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 mod ai;
+mod app_log;
 mod artwork;
 mod bot;
 mod changelog;
@@ -59,7 +65,7 @@ use crate::{
         apply_config, approve_pending_media, check_discord_setup, choose_relay_channel,
         clear_notification_sound, clear_overlay, clear_pending_media, control_audio,
         download_history_media, forget_obs_password, get_bootstrap, get_media_artwork,
-        get_runtime_status, obs_install_sources, obs_list_scenes, panic_stop,
+        get_runtime_status, obs_install_sources, obs_list_scenes, open_log_folder, panic_stop,
         pick_notification_sound, preview_notification_sound, preview_output_sample,
         refresh_channels, regenerate_secret, reject_pending_media, remove_queued_media,
         replay_media, resume_outputs, save_command_settings, save_credentials,
@@ -92,7 +98,18 @@ const MAIN_WINDOW_RELEASE_DELAY: Duration = Duration::from_secs(5);
 const STARTUP_ARGUMENT: &str = "--startup";
 const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
+#[expect(
+    clippy::expect_used,
+    reason = "startup: without its icon or its event loop the app cannot run at all"
+)]
 pub fn run() {
+    app_log::install_panic_hook();
+    // Same folder as Tauri's app config dir; known before `setup`, so the
+    // first steps of the launch are logged too.
+    if let Some(app_data) = env::var_os("APPDATA") {
+        app_log::init(&PathBuf::from(app_data).join(APP_IDENTIFIER));
+    }
+    app_log::info(format_args!("Relay {} started", env!("CARGO_PKG_VERSION")));
     copy_previous_webview_storage();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -104,16 +121,21 @@ pub fn run() {
             load_dotenv();
             let startup_launch = is_startup_launch(&env::args().collect::<Vec<_>>());
             let config_directory = app.path().app_config_dir()?;
+            app_log::init(&config_directory);
             // 1.4.1 renamed the app identifier: bring the settings, decision
             // log, media library and reactions over before anything is created.
             if let Some(parent) = config_directory.parent() {
                 copy_previous_app_folder(&parent.join(PREVIOUS_APP_IDENTIFIER), &config_directory)?;
             }
-            migrate_legacy_config(&config_directory)?;
+            // An unreadable file from an old version is skipped, never fatal.
+            if let Err(error) = migrate_legacy_config(&config_directory) {
+                app_log::warn(format_args!("Old settings not imported: {error:#}"));
+            }
             let config_path = config_directory.join("config.json");
             let core = AppCore::load(config_path)?;
             app.manage(core.clone());
             voice_scan::remove_old_models(&core.data_directory);
+            updater::remove_old_installers();
 
             register_skip_shortcut(app, core.clone())?;
             build_tray_panel(app)?;
@@ -151,6 +173,7 @@ pub fn run() {
                 let server_started = match start_server(core.clone()).await {
                     Ok(()) => true,
                     Err(error) => {
+                        app_log::error(format_args!("Local server did not start: {error:#}"));
                         core.server_status.write().await.error = Some(error.to_string());
                         false
                     }
@@ -164,6 +187,7 @@ pub fn run() {
                     );
                     if let Err(error) = commands::reactions::restore_audio(&app_handle, &core).await
                     {
+                        app_log::error(format_args!("Reaction audio not restored: {error}"));
                         core.server_status.write().await.error = Some(error);
                     }
                     let (media_delivery, requests) = tokio::sync::mpsc::unbounded_channel();
@@ -181,6 +205,7 @@ pub fn run() {
                     ));
                 }
                 if let Err(error) = start_bot(core.clone()).await {
+                    app_log::error(format_args!("Discord bot did not start: {error:#}"));
                     core.bot_status.write().await.error = Some(error.to_string());
                 }
             });
@@ -217,6 +242,7 @@ pub fn run() {
             voice_scan::download_voice_model,
             get_bootstrap,
             get_runtime_status,
+            open_log_folder,
             remove_queued_media,
             preview_output_sample,
             refresh_channels,
@@ -416,6 +442,10 @@ fn media_widget_connected(status: &ServerStatus) -> bool {
     status.outputs.visual.widget_clients > 0 || status.outputs.audio.widget_clients > 0
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "startup: nothing else holds the configuration or the shortcuts yet"
+)]
 fn register_skip_shortcut(app: &mut tauri::App, core: Arc<AppCore>) -> tauri::Result<()> {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
@@ -589,6 +619,10 @@ fn main_window_placement() -> std::sync::MutexGuard<'static, MainWindowPlacement
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the application icon is bundled into the executable"
+)]
 fn configure_main_window(
     app: &AppHandle,
     window: &WebviewWindow,
@@ -1302,7 +1336,7 @@ fn copy_previous_webview_storage() {
         && fs::create_dir_all(parent).is_ok()
         && copy_previous_app_folder(&storage(PREVIOUS_APP_IDENTIFIER), &target).is_err()
     {
-        eprintln!("[startup] Previous interface preferences could not be copied.");
+        app_log::warn("[startup] Previous interface preferences could not be copied.");
     }
 }
 

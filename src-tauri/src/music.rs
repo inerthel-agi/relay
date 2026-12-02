@@ -303,7 +303,10 @@ impl MusicState {
                 .iter()
                 .position(|entry| entry.playback.playback_id == *playback_id)
             else {
-                unreachable!("pending IDs were validated before reordering");
+                // Validated above, so not expected: keep every entry, refuse the order.
+                reordered.extend(remaining);
+                self.pending = reordered;
+                return false;
             };
             reordered.push_back(remaining.swap_remove(index));
         }
@@ -391,6 +394,10 @@ impl MusicState {
         search_id
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the search was looked up just before, with the same exclusive borrow"
+    )]
     pub fn select_search(
         &mut self,
         search_id: &str,
@@ -470,6 +477,10 @@ impl MusicState {
         true
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the selection was looked up just before, with the same exclusive borrow"
+    )]
     pub fn take_selection(&mut self, selection_id: &str, user_id: u64) -> SelectionTake {
         self.prune(Instant::now());
         let Some(selection) = self.selections.get(selection_id) else {

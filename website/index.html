@@ -144,8 +144,11 @@ footer a:hover { color: var(--fg); }
   radial-gradient(circle at 75% 70%, #2a1830 0, transparent 50%), #050505; }
 .live { position: absolute; top: 12px; left: 12px; font-size: 11px; letter-spacing: .08em; color: #ff4d4d; }
 .o-media { position: absolute; right: 4%; top: 8%; width: 46%; opacity: 0; animation: media 12s infinite; }
-.o-media img { width: 100%; border-radius: 8px; display: block; box-shadow: 0 8px 30px rgba(0,0,0,.6); }
-.o-media figcaption { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+.o-media { box-shadow: 0 8px 30px rgba(0,0,0,.6); border-radius: 8px; }
+.o-media img { width: 100%; border-radius: 8px 8px 0 0; display: block; }
+.o-media figcaption { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12px;
+  background: rgba(10,10,10,.92); border: 1px solid #2a2a2a; border-top: 0; border-radius: 0 0 8px 8px; }
+.o-time { font-size: 11px; font-weight: 400; color: var(--muted); }
 .o-media .av, .o-note .av { width: 22px; height: 22px; font-size: 11px; }
 @keyframes media { 0%, 28% { opacity: 0; transform: scale(.9); } 31%, 62% { opacity: 1; transform: none; } 65%, 100% { opacity: 0; transform: scale(.96); } }
 .o-note { position: absolute; left: 4%; bottom: 7%; display: flex; gap: 8px; align-items: flex-start; max-width: 60%;
@@ -226,7 +229,7 @@ footer a:hover { color: var(--fg); }
       <path class="frame" fill="#fff" d="M34 138 V74 A40 40 0 0 1 74 34 H198 A40 40 0 0 1 238 74 V154 A40 40 0 0 1 198 194 H174 V170 H198 A16 16 0 0 0 214 154 V74 A16 16 0 0 0 198 58 H74 A16 16 0 0 0 58 74 V138 Z"/>
       <path class="card" fill="#58B989" fill-rule="evenodd" d="M38 150 H142 A20 20 0 0 1 162 170 V194 A20 20 0 0 1 142 214 H38 A20 20 0 0 1 18 194 V170 A20 20 0 0 1 38 150 Z M50 168 A14 14 0 1 1 50 196 A14 14 0 1 1 50 168 Z M88 176 H134 A6 6 0 0 1 140 182 V182 A6 6 0 0 1 134 188 H88 A6 6 0 0 1 82 182 V182 A6 6 0 0 1 88 176 Z"/>
     </svg>
-    <a class="new" href="https://github.com/inerthel-agi/relay/blob/main/CHANGELOG.md"><b>New in 1.5</b><span>Control room, AI image check, new look</span>→</a>
+    <a class="new" href="https://github.com/inerthel-agi/relay/blob/main/CHANGELOG.md"><b>New in 1.5.6</b><span>Discord-style media cards, Afterglow design, trap channel warning</span>→</a>
     <h1>Your Discord channel,<br><span>live on stream.</span></h1>
     <p class="lede">Relay is a free Windows app that sends the images, GIFs, videos, sounds and messages from one Discord channel to OBS and to desktop widgets. You stay in control of what goes on screen.</p>
     <div class="cta">
@@ -257,8 +260,8 @@ footer a:hover { color: var(--fg); }
           <div class="pane__bar"><span class="dots"><i></i><i></i><i></i></span>OBS · Live</div>
           <div class="stage">
             <span class="live">● LIVE</span>
-            <figure class="o-media"><img src="/screens/meme.jpg" alt=""><figcaption><span class="av" style="background:#e11d48">N</span>Nova</figcaption></figure>
-            <div class="o-note"><span class="av" style="background:#0891b2">P</span><div><b>Pixel</b><p>GG everyone, what a round!</p></div></div>
+            <figure class="o-media"><img src="/screens/meme.jpg" alt=""><figcaption><span class="av" style="background:#e11d48">N</span>Nova <span class="o-time">14:30</span></figcaption></figure>
+            <div class="o-note"><span class="av" style="background:#0891b2">P</span><div><b>Pixel <span class="o-time">14:31</span></b><p>GG everyone, what a round!</p></div></div>
           </div>
         </div>
       </div>
@@ -285,6 +288,7 @@ footer a:hover { color: var(--fg); }
         <button role="tab" aria-selected="false" data-page="overlay">Outputs</button>
         <button role="tab" aria-selected="false" data-page="discord">Discord</button>
         <button role="tab" aria-selected="false" data-page="personalization">Settings</button>
+        <button role="tab" aria-selected="false" data-page="afterglow">Afterglow design</button>
       </div>
       <figure class="shot">
         <div class="pane__bar"><span class="dots"><i></i><i></i><i></i></span>Relay</div>
@@ -296,12 +300,13 @@ footer a:hover { color: var(--fg); }
           <img data-page="overlay" src="/screens/overlay.jpg" width="1440" height="900" alt="Relay control panel: Outputs page" loading="lazy">
           <img data-page="discord" src="/screens/discord.jpg" width="1440" height="900" alt="Relay control panel: Discord channels" loading="lazy">
           <img data-page="personalization" src="/screens/personalization.jpg" width="1440" height="900" alt="Relay control panel: Settings page with the designs" loading="lazy">
+          <img data-page="afterglow" src="/screens/afterglow.jpg" width="1440" height="900" alt="Relay control panel in the Afterglow design: Control room with sunset-colored Approve buttons on a violet background" loading="lazy">
           <span class="cursor" id="cursor" aria-hidden="true"></span>
           <span class="toast" id="toast" aria-hidden="true">&#10003; Approved &middot; on stream</span>
         </div>
         <figcaption id="shot-cap">Setup checklist: Relay tells you what is left to do.</figcaption>
       </figure>
-      <p class="demo-note">The current release is Relay 1.5.5. These Graphite screenshots show sample data captured in 1.5.0. Choose a tab to see each screen.</p>
+      <p class="demo-note">These screenshots show Relay 1.5.6 with sample data, in the Graphite design except the Afterglow tab. Choose a tab to see each screen.</p>
     </div>
   </section>
 
@@ -310,15 +315,15 @@ footer a:hover { color: var(--fg); }
       <p class="eyebrow">Features</p>
       <h2>Everything your chat shares, on screen.</h2>
       <div class="grid">
-        <div class="card"><h3>Media to OBS</h3><p>Images, GIFs from Tenor, Giphy and KLIPY, videos, audio and stickers play in order through one visual and one audio source.</p></div>
-        <div class="card"><h3>Message notifications</h3><p>Text posts become visual cards with the author's name and avatar, in OBS or in a desktop widget.</p></div>
+        <div class="card"><h3>Media to OBS</h3><p>Images, GIFs from Tenor, Giphy and KLIPY, videos, audio and stickers play in order through one visual and one audio source. A card under each media shows the sender as on Discord: avatar, name, server tag, time sent and message.</p></div>
+        <div class="card"><h3>Message notifications</h3><p>Text posts become visual cards with the author's name, avatar, server tag and time sent, in 24-hour or 12-hour format, in OBS or in a desktop widget.</p></div>
         <div class="card"><h3>Control room</h3><p>Approve or reject held media and messages from one page while you stream. Skip with <code>Ctrl+Alt+S</code>; Panic clears every output in one click.</p></div>
         <div class="card"><h3>Anti-doxxing scanner</h3><p>A local scanner reads text in images and checks metadata to catch personal information before it is shown.</p></div>
         <div class="card"><h3>Optional AI check</h3><p>With your own OpenAI or Anthropic key, block harmful images before they appear and get advice on held messages. Off by default; the AI can make mistakes.</p></div>
         <div class="card"><h3>YouTube music</h3><p>Viewers request songs from a dedicated channel. You reorder or remove them from the queue.</p></div>
         <div class="card"><h3>Sounds &amp; reactions</h3><p>Trigger short sounds with an image or GIF, with cooldowns and allowed roles you choose.</p></div>
         <div class="card"><h3>Desktop widgets</h3><p>Transparent, always-on-top windows for media and notifications. Drag, lock, click through.</p></div>
-        <div class="card"><h3>Your look, your language</h3><p>Ten designs, any accent color, Simple or Advanced mode, and an interface in 13 languages.</p></div>
+        <div class="card"><h3>Your look, your language</h3><p>15 designs, including the new Afterglow sunset in light and dark, any accent color, Simple or Advanced mode, and an interface in 13 languages.</p></div>
       </div>
     </div>
   </section>
@@ -346,6 +351,7 @@ footer a:hover { color: var(--fg); }
         <p class="eyebrow">Control from Discord</p>
         <h2>Manage it without leaving your server.</h2>
         <p style="color:var(--muted)">Server administrators get a <code>/relay</code> command. Replies are only visible to them.</p>
+        <p style="color:var(--muted);margin-top:12px">A trap channel catches hacked accounts: whoever posts there is kicked, banned or timed out, as you choose. Relay posts the warning in the channel itself, and never sanctions the server owner or administrators.</p>
       </div>
       <div class="term mono">
         <div><span class="c">/relay channel</span> <span class="d">#clips</span></div>
@@ -389,7 +395,8 @@ const captions = {
   ai: "Optional AI assistant: your provider, your own key, your limits. Off by default.",
   overlay: "See which OBS sources and widgets are connected, and send local tests.",
   discord: "Pick the channel for each feature. The token stays in Windows Credential Manager.",
-  personalization: "Ten designs, any accent color, text size and 13 languages.",
+  personalization: "15 designs, any accent color, text size and 13 languages.",
+  afterglow: "Afterglow: a pink and peach sunset on a violet night, or on warm cream in light mode.",
 };
 // Cursor targets are % of the 1440x900 screenshot.
 const steps = [

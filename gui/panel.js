@@ -2,7 +2,7 @@ import { initializePresetControls } from "./output-presets.mjs";
 import { initializeModules, confirmInline } from "./modules.mjs";
 import { filterConceptsToLines, filterRoleIds, filterRoleIdsToInput, filterWordsToConcepts, privacyListFromInput, privacyListToInput, refusedFilterWords } from "./privacy-filters.mjs";
 import { appendChangelogMarkdown, changelogBodyForLanguage, parseChangelogReleases } from "./changelog-markdown.mjs";
-import { buildDiagnosticReport, translatedError } from "./diagnostics.mjs";
+import { buildDiagnosticReport, sanitizeDiagnosticText, translatedError } from "./diagnostics.mjs";
 import { initializeCustomCommands } from "./custom-commands.mjs";
 import { initializeOverview, readStorage } from "./overview.mjs";
 import { initializeSettingsSearch } from "./settings-search.mjs";
@@ -124,6 +124,7 @@ for (const type of ["input", "change"]) {
 const showAuthorElement = $("#show-author");
 const showMediaTextObsElement = $("#show-media-text-obs");
 const showMediaTextWidgetElement = $("#show-media-text-widget");
+const clockFormatElement = $("#clock-format");
 const moderationEnabledElement = $("#moderation-enabled");
 const moderationAllowImagesElement = $("#moderation-allow-images");
 const moderationAllowVideosElement = $("#moderation-allow-videos");
@@ -279,7 +280,7 @@ const defaultLocaleByLanguage = {
   zh: "zh-CN", ko: "ko-KR", ja: "ja-JP", id: "id-ID",
   it: "it-IT", pt: "pt-BR", pl: "pl-PL", tr: "tr-TR",
 };
-const supportedDesigns = ["graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled"];
+const supportedDesigns = ["graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled", "afterglow"];
 // Earlier releases stored brand-named design identifiers.
 const legacyDesignNames = { openai: "graphite", anthropic: "paper" };
 const supportedSidebarLayouts = ["fixed", "compact", "dynamic"];
@@ -311,7 +312,7 @@ const audioPlaybackTargets = new Map();
 let currentAudioPlayback;
 let nowPlayingArtworkRequest = 0;
 const artworkCache = new Map();
-let currentAppVersion = "1.5.5";
+let currentAppVersion = "1.5.6";
 let bundledChangelogMarkdown = "";
 let latestUpdate;
 let updateUiState = { kind: "idle" };
@@ -1299,6 +1300,7 @@ function applyConfig(config) {
   showAuthorElement.checked = config.showAuthor;
   showMediaTextObsElement.checked = Boolean(config.showMediaTextObs);
   showMediaTextWidgetElement.checked = Boolean(config.showMediaTextWidget);
+  clockFormatElement.value = config.clock12h ? "12" : "24";
   moderationEnabledElement.checked = Boolean(config.moderationEnabled);
   moderationAllowImagesElement.checked = config.moderationAllowImages !== false;
   moderationAllowVideosElement.checked = config.moderationAllowVideos !== false;
@@ -2044,6 +2046,7 @@ function readConfigDraft(form, filterOnly = false) {
       showAuthor: showAuthorElement.checked,
       showMediaTextObs: showMediaTextObsElement.checked,
       showMediaTextWidget: showMediaTextWidgetElement.checked,
+      clock12h: clockFormatElement.value === "12",
       widgetSoundEnabled: widgetSoundEnabledElement.checked,
     };
   }
@@ -2172,7 +2175,14 @@ async function refreshRuntimeStatus() {
   }
   statusRefreshInFlight = true;
   try {
-    const status = await invoke("get_runtime_status");
+    const status = await invoke("get_runtime_status").catch(() => null);
+    // Only an unreachable backend means offline: a rendering error below must
+    // not show a connected bot and server as disconnected.
+    if (!status) {
+      setServerStatus({ connected: false, overlayClients: 0 });
+      setBotStatus({ connected: false });
+      return;
+    }
     bootstrap.bot = status.bot;
     void moduleControls?.refresh();
     bootstrap.server = status.server;
@@ -2186,7 +2196,8 @@ async function refreshRuntimeStatus() {
     setServerStatus(status.server);
     setWidgetState(status.widget);
     setNotificationWidgetState(status.notificationWidget);
-    const pendingSignature = JSON.stringify(status.pendingMedia.map((item) => item.id));
+    setLastLoggedError(status.lastLoggedError);
+    const pendingSignature = JSON.stringify((status.pendingMedia || []).map((item) => item.id));
     if (pendingSignature !== lastPendingSignature) {
       lastPendingSignature = pendingSignature;
       renderModeration();
@@ -2201,9 +2212,8 @@ async function refreshRuntimeStatus() {
       refreshChannelMenus(status.channels);
     }
     updateOverview();
-  } catch {
-    setServerStatus({ connected: false, overlayClients: 0 });
-    setBotStatus({ connected: false });
+  } catch (error) {
+    console.error("Status refresh failed", error);
   } finally {
     statusRefreshInFlight = false;
   }
@@ -2723,6 +2733,17 @@ regenerateSecretButton.addEventListener("click", async () => {
   } catch (error) {
     notify("error", String(error));
   }
+});
+
+/** Last error line of relay.log, on the Help page. */
+function setLastLoggedError(line) {
+  const element = $("#last-logged-error");
+  element.textContent = line ? `${t("lastLoggedError")} ${sanitizeDiagnosticText(line)}` : "";
+  element.hidden = !line;
+}
+
+$("#open-log-folder").addEventListener("click", () => {
+  invoke("open_log_folder").catch((error) => notify("error", translatedError(error, t)));
 });
 
 $("#copy-diagnostic").addEventListener("click", async (event) => {

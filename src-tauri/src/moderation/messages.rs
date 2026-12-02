@@ -98,6 +98,68 @@ pub fn honeypot_notice(action: HoneypotAction, code: &str) -> String {
     format!("{} {consequence}", TRAP_INTRO[index])
 }
 
+/// Starts the warning Relay keeps in each trap channel, so it finds its own.
+pub const TRAP_CHANNEL_MARK: &str = "🚫";
+
+const TRAP_CHANNEL_KICK: [&str; 9] = [
+    "Do not write here: any message in this channel gets its author kicked from the server.",
+    "N'écris rien ici : tout message dans ce salon entraîne une expulsion du serveur.",
+    "No escribas aquí: cualquier mensaje en este canal provoca la expulsión del servidor.",
+    "Schreib hier nichts: Jede Nachricht in diesem Kanal führt zum Kick vom Server.",
+    "Не пишите здесь: любое сообщение в этом канале ведёт к исключению с сервера.",
+    "请勿在此发言：在本频道发送任何消息都会被踢出服务器。",
+    "여기에 글을 쓰지 마세요. 이 채널에 메시지를 보내면 서버에서 추방됩니다.",
+    "ここには書き込まないでください。このチャンネルにメッセージを送るとサーバーからキックされます。",
+    "Jangan menulis di sini: setiap pesan di kanal ini membuat pengirimnya dikeluarkan dari server.",
+];
+
+const TRAP_CHANNEL_BAN: [&str; 9] = [
+    "Do not write here: any message in this channel gets its author banned from the server for good.",
+    "N'écris rien ici : tout message dans ce salon entraîne un bannissement définitif du serveur.",
+    "No escribas aquí: cualquier mensaje en este canal provoca el baneo permanente del servidor.",
+    "Schreib hier nichts: Jede Nachricht in diesem Kanal führt zum dauerhaften Bann vom Server.",
+    "Не пишите здесь: любое сообщение в этом канале ведёт к постоянной блокировке на сервере.",
+    "请勿在此发言：在本频道发送任何消息都会被永久封禁。",
+    "여기에 글을 쓰지 마세요. 이 채널에 메시지를 보내면 서버에서 영구 차단됩니다.",
+    "ここには書き込まないでください。このチャンネルにメッセージを送るとサーバーから永久 BAN されます。",
+    "Jangan menulis di sini: setiap pesan di kanal ini membuat pengirimnya diblokir permanen dari server.",
+];
+
+const TRAP_CHANNEL_TIMEOUT: [&str; 9] = [
+    "Do not write here: any message in this channel gets its author timed out.",
+    "N'écris rien ici : tout message dans ce salon entraîne une exclusion temporaire.",
+    "No escribas aquí: cualquier mensaje en este canal provoca un aislamiento temporal.",
+    "Schreib hier nichts: Jede Nachricht in diesem Kanal führt zu einer vorübergehenden Stummschaltung.",
+    "Не пишите здесь: любое сообщение в этом канале ведёт к временному ограничению.",
+    "请勿在此发言：在本频道发送任何消息都会被暂时禁言。",
+    "여기에 글을 쓰지 마세요. 이 채널에 메시지를 보내면 일시적으로 타임아웃됩니다.",
+    "ここには書き込まないでください。このチャンネルにメッセージを送ると一時的にタイムアウトされます。",
+    "Jangan menulis di sini: setiap pesan di kanal ini membuat pengirimnya dibisukan sementara.",
+];
+
+const TRAP_CHANNEL_PURPOSE: [&str; 9] = [
+    "This channel catches hacked accounts.",
+    "Ce salon sert à repérer les comptes piratés.",
+    "Este canal sirve para detectar cuentas hackeadas.",
+    "Dieser Kanal erkennt gehackte Konten.",
+    "Этот канал выявляет взломанные аккаунты.",
+    "本频道用于识别被盗账号。",
+    "이 채널은 해킹된 계정을 찾아내는 용도입니다.",
+    "このチャンネルは乗っ取られたアカウントを見つけるためのものです。",
+    "Kanal ini dipakai untuk mendeteksi akun yang dibobol.",
+];
+
+/// Warning Relay posts in each trap channel, matching the configured action.
+pub fn honeypot_channel_notice(action: HoneypotAction, code: &str) -> String {
+    let index = language(code);
+    let rule = match action {
+        HoneypotAction::Kick => TRAP_CHANNEL_KICK[index],
+        HoneypotAction::Ban => TRAP_CHANNEL_BAN[index],
+        HoneypotAction::Timeout => TRAP_CHANNEL_TIMEOUT[index],
+    };
+    format!("{TRAP_CHANNEL_MARK} {rule} {}", TRAP_CHANNEL_PURPOSE[index])
+}
+
 pub fn block_warning(code: &str) -> &'static str {
     BLOCK_WARNING[language(code)]
 }

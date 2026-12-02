@@ -100,6 +100,10 @@ pub(super) fn short_overlay(state: &RelayServerState, mode: &str) -> Response {
 /// tag so overlay JS can authenticate WS/media requests without a host-wide
 /// cookie (cookies on 127.0.0.1 are not port-scoped). A Max-Age=0 Set-Cookie
 /// expires any leftover `relay_secret` cookie from earlier builds.
+#[expect(
+    clippy::expect_used,
+    reason = "a response built from constant, valid headers"
+)]
 pub(super) fn short_page(state: &RelayServerState, html: impl AsRef<str>) -> Response {
     Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -130,6 +134,10 @@ pub(super) fn inject_relay_secret(html: &str, secret: &str) -> String {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a response built from constant, valid headers"
+)]
 pub(super) async fn notification_sound(
     State(state): State<RelayServerState>,
     Query(query): Query<AccessQuery>,
@@ -290,6 +298,10 @@ pub(super) async fn stickers_js() -> impl IntoResponse {
     )
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a response built from constant, valid headers"
+)]
 pub(super) async fn media_artwork(
     Path(id): Path<String>,
     State(state): State<RelayServerState>,
@@ -321,6 +333,10 @@ pub(super) async fn media_artwork(
         .expect("valid media artwork response")
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a response built from constant, valid headers"
+)]
 pub(super) async fn media_audio(
     Path(id): Path<String>,
     State(state): State<RelayServerState>,
@@ -398,7 +414,20 @@ pub(super) fn ranged_bytes_response(
     range: Option<&HeaderValue>,
 ) -> Response {
     let total = bytes.len();
-    let requested = range
+    match requested_range(range, total) {
+        Some((start, end)) => bytes_response(
+            content_type,
+            bytes.slice(start..=end),
+            Some((start, end, total)),
+        ),
+        None => bytes_response(content_type, bytes, None),
+    }
+}
+
+/// The single byte range (`bytes=start-end`, inclusive) a request asks for
+/// within `total` bytes; `None` serves the whole body (no or unusable range).
+pub(super) fn requested_range(range: Option<&HeaderValue>, total: usize) -> Option<(usize, usize)> {
+    range
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("bytes="))
         .and_then(|value| value.split_once('-'))
@@ -410,16 +439,20 @@ pub(super) fn ranged_bytes_response(
                 end.parse::<usize>().ok()?.min(total.checked_sub(1)?)
             };
             (start <= end && start < total).then_some((start, end))
-        });
-    let (status, body, content_range) = if let Some((start, end)) = requested {
-        (
-            StatusCode::PARTIAL_CONTENT,
-            bytes.slice(start..=end),
-            Some(format!("bytes {start}-{end}/{total}")),
-        )
-    } else {
-        (StatusCode::OK, bytes, None)
+        })
+}
+
+/// A private body: the whole of it, or the part `(start, end, total)`.
+pub(super) fn bytes_response(
+    content_type: String,
+    body: axum::body::Bytes,
+    part: Option<(usize, usize, usize)>,
+) -> Response {
+    let status = match part {
+        Some(_) => StatusCode::PARTIAL_CONTENT,
+        None => StatusCode::OK,
     };
+    let content_range = part.map(|(start, end, total)| format!("bytes {start}-{end}/{total}"));
     let mut response = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, content_type)

@@ -987,3 +987,40 @@ button:focus-visible {
 }
 :root[data-design="oled"] .status-tile,
 :root[data-design="oled"] .widget-row { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--tray-accent) 32%, transparent); }
+
+/* Afterglow: violet night, or warm cream in light mode. */
+:root[data-design="afterglow"] {
+  --tray-bg: #100c17;
+  --tray-surface: #1d1426;
+  --tray-surface-raised: #261a31;
+  --tray-ink: #fff3ec;
+  --tray-muted: #afa3b6;
+  --tray-faint: #968a9e;
+  --tray-line: #302536;
+  --tray-line-strong: #4a3a55;
+  --tray-success: #7fd9b0;
+  --tray-danger: #ff6b6b;
+  --tray-radius: 12px;
+  --tray-radius-small: 8px;
+  color-scheme: dark;
+  font-family: "Relay Inter", "Segoe UI", sans-serif;
+}
+:root[data-design="afterglow"] .tray-panel {
+  background: linear-gradient(180deg, #100c17 0%, #130e1c 60%, #1f1424 100%);
+}
+:root[data-design="afterglow"][data-theme="light"] {
+  --tray-bg: #fff6f0;
+  --tray-surface: #ffffff;
+  --tray-surface-raised: #fcede6;
+  --tray-ink: #2a1630;
+  --tray-muted: #6a5570;
+  --tray-faint: #735e79;
+  --tray-line: #f1d9d6;
+  --tray-line-strong: #e2bcc3;
+  --tray-success: #1b7a50;
+  --tray-danger: #c8323f;
+  color-scheme: light;
+}
+:root[data-design="afterglow"][data-theme="light"] .tray-panel {
+  background: linear-gradient(180deg, #fff6f0 0%, #fff1ea 60%, #fde6e6 100%);
+}

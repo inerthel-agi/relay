@@ -42,12 +42,14 @@ pub fn model_directory(data_directory: &Path) -> PathBuf {
     data_directory.join("whisper")
 }
 
-/// Frees the disk space of models left by earlier versions (181 MB for small).
+/// Frees the disk space of models left by earlier versions (181 MB for small),
+/// and of a download that Relay closing or crashing left unfinished (60 MB).
 pub fn remove_old_models(data_directory: &Path) {
     let directory = model_directory(data_directory);
     for file in OLD_MODEL_FILES {
         let _ = std::fs::remove_file(directory.join(file));
     }
+    let _ = std::fs::remove_file(directory.join(format!("{MODEL_FILE}.part")));
 }
 
 fn model_ready(directory: &Path) -> bool {
@@ -142,9 +144,14 @@ pub struct VoiceScanStatus {
 
 async fn status(core: &AppCore) -> VoiceScanStatus {
     let directory = model_directory(&core.data_directory);
-    let ffmpeg_ready = tauri::async_runtime::spawn_blocking(media_compat::ffmpeg_has_whisper)
-        .await
-        .unwrap_or(false);
+    // `ffmpeg -filters` answers at once; a broken install that hangs must not
+    // leave the panel waiting for this status.
+    let ffmpeg_ready = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tauri::async_runtime::spawn_blocking(media_compat::ffmpeg_has_whisper),
+    )
+    .await
+    .is_ok_and(|probe| probe.unwrap_or(false));
     VoiceScanStatus {
         ffmpeg_ready,
         model_ready: model_ready(&directory),

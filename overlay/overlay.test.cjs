@@ -144,7 +144,9 @@ function createHarness(search = "?secret=private", mode = "all", autoGrantStage 
     "#image", "#video", "#audio", "#audio-card", "#audio-artwork", "#audio-title", "#audio-artist", "#audio-media-text",
     "#audio-time", "#audio-progress", "#audio-progress-fill",
     "#audio-author", "#audio-author-avatar", "#audio-author-name",
-    "#author", "#author-avatar", "#author-name", "#media-text", "#youtube-player",
+    "#audio-author-tag", "#audio-author-tag-badge", "#audio-author-tag-name", "#audio-author-time",
+    "#media-credit", "#author", "#author-avatar", "#author-name",
+    "#author-tag", "#author-tag-badge", "#author-tag-name", "#author-time", "#media-text", "#youtube-player",
     "#youtube-credit", "#youtube-credit-label",
     "#youtube-credit-channel", "#youtube-credit-source", "#youtube-credit-added",
     "#youtube-credit-time", "#youtube-credit-progress-fill",
@@ -287,7 +289,8 @@ function createHarness(search = "?secret=private", mode = "all", autoGrantStage 
   const context = vm.createContext({
     URL,
     URLSearchParams,
-    Date: { now: () => clockNow },
+    // The real Date (times shown on cards) with the test clock.
+    Date: class extends Date { static now() { return clockNow; } },
     WebSocket: MockWebSocket,
     getComputedStyle: (...args) => window.getComputedStyle(...args),
     document: {
@@ -413,7 +416,7 @@ test("media output applies live crop and scale for OBS and widgets", () => {
   assert.match(css, /\.audio-card[\s\S]*var\(--content-scale\)/);
   assert.match(css, /\.audio-card\s*\{[^}]*top:\s*16px/s);
   assert.match(css, /\.audio-card__progress\s*\{[^}]*height:\s*4px/s);
-  assert.match(css, /\.overlay__author[\s\S]*var\(--content-scale\)/);
+  assert.match(css, /\.overlay__credit[\s\S]*var\(--content-scale\)/);
 });
 
 test("media fitting preserves portrait, landscape and square ratios with space for attribution", () => {
@@ -474,9 +477,10 @@ test("a larger text size keeps room for three caption lines under the media", ()
     vm.runInContext("fitVisualToViewport(imageElement, 1280, 720)", context);
     return Number.parseFloat(elements["#image"].style.height);
   };
-  // 360 px canvas, 12 px margins: 80 px of caption at 100%, 112 px at 140%.
-  assert.equal(heightAt(100), 360 - 24 - 80);
-  assert.equal(heightAt(140), 360 - 24 - 112);
+  // 360 px canvas, 12 px margins: 24 px of card padding plus 64 px of
+  // caption at 100%, 89.6 px at 140%.
+  assert.equal(heightAt(100), 360 - 24 - 88);
+  assert.ok(Math.abs(heightAt(140) - (360 - 24 - 24 - 89.6)) < 0.001);
 });
 
 test("audio attribution is inside the card and respects the author toggle", () => {
@@ -534,36 +538,73 @@ test("hiding the current media author clears identity and restores it when enabl
   send("config", { showAuthor: false });
   assert.equal(elements["#author"].hidden, true);
   assert.equal(elements["#author-name"].textContent, "");
-  assert.equal(elements["#author-avatar"].src, "");
+  // No text and no author: no empty card under the media.
+  assert.equal(elements["#media-credit"].hidden, true);
   send("config", { showAuthor: true });
   assert.equal(elements["#author-name"].textContent, "Private author");
   assert.equal(elements["#author"].hidden, false);
-  assert.equal(elements["#author"].classList.contains("is-visible"), true);
+  assert.equal(elements["#media-credit"].hidden, false);
 });
 
-test("media overlay reads the camelCase Discord avatar and falls back locally", () => {
-  const { elements, socket } = createHarness();
-  const avatar = elements["#author-avatar"];
-
+test("the card under the media shows the Discord avatar, name, server tag and time", () => {
+  const { elements, socket } = createHarness("?secret=private&lang=fr");
+  const sentAt = new Date(2026, 11, 2, 11, 39).getTime();
   socket.emit("message", JSON.stringify({
     type: "media",
     payload: {
       kind: "image",
       url: "https://cdn.discordapp.com/media.png",
-      author: {
-        username: "inerthel",
-        displayAvatarUrl: "https://cdn.discordapp.com/avatar.png",
-      },
+      author: { username: "inerthel", displayAvatarUrl: "https://cdn.discordapp.com/avatar.png" },
+      guildTag: { name: "MNDY", badgeUrl: "https://cdn.discordapp.com/badge.png" },
+      timestamp: sentAt,
     },
   }));
-
+  const avatar = elements["#author-avatar"];
   assert.equal(avatar.src, "https://cdn.discordapp.com/avatar.png");
+  assert.equal(avatar.hidden, false);
   assert.equal(elements["#author-name"].textContent, "inerthel");
-  assert.equal(elements["#author"].hidden, false);
-
+  assert.equal(elements["#author-tag-name"].textContent, "MNDY");
+  assert.equal(elements["#author-tag"].hidden, false);
+  assert.equal(elements["#author-tag-badge"].src, "https://cdn.discordapp.com/badge.png");
+  assert.equal(elements["#author-time"].textContent, "11:39");
+  assert.equal(elements["#author-time"].hidden, false);
+  assert.equal(elements["#media-text"].hidden, true);
+  assert.equal(elements["#media-credit"].hidden, false);
   avatar.onerror();
   assert.equal(avatar.src, "/overlay-assets/relay-radar.png");
-  assert.equal(avatar.onerror, null);
+  // The 12-hour choice applies live to the media on screen.
+  socket.emit("message", JSON.stringify({ type: "config", payload: { clock12h: true } }));
+  assert.match(elements["#author-time"].textContent, /^11:39\sAM$/);
+  socket.emit("message", JSON.stringify({ type: "config", payload: { clock12h: false } }));
+  assert.equal(elements["#author-time"].textContent, "11:39");
+
+  // Without a tag or a time, only the name shows.
+  socket.emit("message", JSON.stringify({ type: "clear" }));
+  socket.emit("message", JSON.stringify({
+    type: "media",
+    payload: { kind: "gif", url: "https://cdn.discordapp.com/a.gif", author: { username: "viewer" } },
+  }));
+  assert.equal(elements["#author-name"].textContent, "viewer");
+  assert.equal(elements["#author-tag"].hidden, true);
+  assert.equal(elements["#author-time"].hidden, true);
+});
+
+test("audio and voice messages show the same identity inside their card", () => {
+  const { context, elements } = createHarness("?secret=private&lang=fr");
+  vm.runInContext(`setAuthor({
+    kind: "audio",
+    author: { username: "Listener", displayAvatarUrl: "https://cdn.discordapp.com/a.png" },
+    guildTag: { name: "RN" },
+    timestamp: ${new Date(2026, 11, 2, 9, 5).getTime()},
+  })`, context);
+  assert.equal(elements["#audio-author"].hidden, false);
+  assert.equal(elements["#audio-author-name"].textContent, "Listener");
+  assert.equal(elements["#audio-author-tag-name"].textContent, "RN");
+  assert.equal(elements["#audio-author-tag-badge"].hidden, true);
+  assert.equal(elements["#audio-author-time"].textContent, "09:05");
+  // Not repeated in the card used under images and videos.
+  assert.equal(elements["#author"].hidden, true);
+  assert.equal(elements["#author-avatar"].hidden, true);
 });
 
 test("media messages are bounded upstream and independently visible in OBS and widgets", () => {
@@ -597,12 +638,14 @@ test("media messages are bounded upstream and independently visible in OBS and w
     "<strong>Regardez mon setup</strong>",
   );
   assert.equal(obs.elements["#media-text"].hidden, false);
-  assert.equal(obs.elements["#media-text"].classList.contains("is-visible"), true);
+  assert.equal(obs.elements["#media-credit"].hidden, false);
   const image = obs.elements["#image"];
-  const caption = obs.elements["#media-text"];
-  assert.ok(Number.parseFloat(caption.style.top) > Number.parseFloat(image.style.top) + Number.parseFloat(image.style.height) / 2);
-  assert.equal(caption.style.bottom, "auto");
-  assert.equal(Number.parseFloat(caption.style.maxWidth), Number.parseFloat(image.style.width));
+  const credit = obs.elements["#media-credit"];
+  // Glued to the image's bottom edge, at the image's width.
+  const imageBottom = Number.parseFloat(image.style.top) + Number.parseFloat(image.style.height) / 2;
+  assert.ok(Math.abs(Number.parseFloat(credit.style.top) - imageBottom) < 0.001);
+  assert.equal(Number.parseFloat(credit.style.width), Number.parseFloat(image.style.width));
+  assert.equal(image.classList.contains("has-credit"), true);
 
   const widget = createHarness("?secret=private&widget=1");
   widget.socket.emit("message", JSON.stringify({
@@ -2041,4 +2084,99 @@ test("output playback labels follow live language changes", () => {
   assert.equal(page.elements["#audio-title"].textContent, "Audio Discord");
   vm.runInContext('applyAppearance({ language: "pl" })', page.context);
   assert.equal(page.elements["#audio-title"].textContent, "Dźwięk z Discorda");
+});
+
+test("output pages send their uncaught errors to the log, rate limited and without the page secret", () => {
+  const listeners = {};
+  let now = 1_000_000;
+  const context = vm.createContext({
+    window: { addEventListener: (type, listener) => { listeners[type] = listener; } },
+    document: { querySelector: () => null },
+    Date: { now: () => now },
+    URL,
+    String,
+  });
+  vm.runInContext(fs.readFileSync(__dirname + "/../outputs/connection.js", "utf8") + ";this.RelayConnection = RelayConnection;", context);
+  const sent = [];
+  context.RelayConnection.reportErrors((message) => sent.push(message));
+
+  listeners.error({ message: "boom", filename: "http://127.0.0.1:4590/overlay?secret=private", lineno: 7 });
+  assert.equal(JSON.stringify(sent), JSON.stringify([{ type: "clientError", payload: "boom (/overlay:7)" }]));
+  // Within 10 s: dropped.
+  listeners.unhandledrejection({ reason: new Error("late") });
+  assert.equal(sent.length, 1);
+  now += 10_000;
+  listeners.unhandledrejection({ reason: new Error("late") });
+  assert.equal(sent[1].payload, "unhandled rejection: late");
+  assert.ok(!JSON.stringify(sent).includes("private"));
+});
+
+test("a YouTube track that never starts playing releases the stage after 20 s", async () => {
+  const page = createHarness("?secret=private", "youtube");
+  const { window } = page.context;
+  const timers = new Map();
+  window.setTimeout = (callback, delay) => { timers.set(callback, delay); return callback; };
+  window.clearTimeout = (id) => timers.delete(id);
+  page.socket.emit("message", JSON.stringify({
+    type: "musicPlay", payload: { playbackId: "frozen", videoId: "dQw4w9WgXcQ" },
+  }));
+  await Promise.resolve();
+  const player = page.youtubePlayers[0];
+  player.ready();
+  const watchdog = () => [...timers].find(([, delay]) => delay === 20_000);
+  assert.ok(watchdog(), "armed while the video loads");
+  const [fire] = watchdog();
+  timers.delete(fire);
+  fire();
+  await new Promise(setImmediate);
+  assert.deepEqual(page.socket.sent.filter((m) => m.type === "musicEnded").map((m) => m.payload),
+    [{ playbackId: "frozen", completed: false }]);
+  assert.equal(vm.runInContext("mediaStageOccupied()", page.context), false);
+
+  // A track that starts playing keeps going.
+  page.socket.emit("message", JSON.stringify({
+    type: "musicPlay", payload: { playbackId: "fine", videoId: "dQw4w9WgXcQ" },
+  }));
+  await Promise.resolve();
+  const next = page.youtubePlayers.at(-1);
+  next.ready();
+  next.options.events.onStateChange({ data: 1 });
+  assert.equal(watchdog(), undefined);
+});
+
+test("a port probe that keeps failing backs off up to 10 s", () => {
+  const delays = [];
+  const sockets = [];
+  class ProbeSocket {
+    constructor() { this.listeners = {}; sockets.push(this); }
+    addEventListener(type, listener) { this.listeners[type] = listener; }
+    close() {}
+  }
+  const context = vm.createContext({
+    window: {
+      location: new URL("http://127.0.0.1:4590/overlay"),
+      setTimeout: (callback, delay) => { delays.push([callback, delay]); return delays.length; },
+      clearTimeout() {},
+    },
+    document: { querySelector: () => null },
+    WebSocket: ProbeSocket,
+    URL,
+    Math,
+  });
+  vm.runInContext(fs.readFileSync(__dirname + "/../outputs/connection.js", "utf8") + ";this.RelayConnection = RelayConnection;", context);
+  context.RelayConnection.moveToPort(4600, (host) => `ws://${host}/ws`);
+  const retries = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    sockets.at(-1).listeners.close();
+    const [retry, delay] = delays.filter(([, value]) => value !== 5000).at(-1);
+    retries.push(delay);
+    retry();
+  }
+  assert.deepEqual(retries, [1000, 2000, 4000, 8000, 10000, 10000]);
+});
+
+test("a message that is valid JSON but not an object is ignored", () => {
+  const { socket } = createHarness();
+  assert.doesNotThrow(() => socket.emit("message", "null"));
+  assert.doesNotThrow(() => socket.emit("message", "42"));
 });

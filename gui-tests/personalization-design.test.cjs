@@ -7,7 +7,7 @@ const panelSource = require("./test-source.cjs").panelSource();
 const panelCss = require("./test-source.cjs").panelStyles();
 const traySource = fs.readFileSync(__dirname + "/../gui/tray.js", "utf8");
 const trayCss = fs.readFileSync(__dirname + "/../gui/tray.css", "utf8");
-const designs = ["graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled"];
+const designs = ["graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled", "afterglow"];
 
 test("personalization exposes five accessible design choices in a retractable picker", () => {
   assert.match(panelHtml, /<details id="design-picker" class="design-picker">/);
@@ -20,7 +20,7 @@ test("personalization exposes five accessible design choices in a retractable pi
 });
 
 test("the selected design is persisted, applied and shared with the outputs", () => {
-  assert.match(panelSource, /const supportedDesigns = \["graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled"\]/);
+  assert.match(panelSource, /const supportedDesigns = \["graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled", "afterglow"\]/);
   assert.match(panelSource, /localStorage\.getItem\("relay-design"\)/);
   assert.match(panelSource, /localStorage\.setItem\("relay-design", design\)/);
   assert.match(panelSource, /document\.documentElement\.dataset\.design = design/);
@@ -110,5 +110,25 @@ test("the new design descriptions exist in all 13 languages", () => {
     for (const design of newDesigns) {
       assert.ok(translations[language][`${design}DesignCopy`], `${language}.${design}`);
     }
+  }
+});
+
+test("Afterglow is a sunset design with a dark night and a light cream mode", () => {
+  const trayList = traySource.match(/dataset\.design = (\[[^\]]+\])/)[1];
+  assert.ok(trayList.includes('"afterglow"'));
+  assert.match(panelHtml, /name="stream-style" value="afterglow"/);
+  assert.match(panelHtml, /data-i18n="afterglowDesignCopy"/);
+  assert.match(panelCss, /\.design-choice--afterglow \.design-choice__preview \{/);
+  // Dark night by default; the light theme switches to warm cream.
+  assert.match(panelCss, /:root\[data-design="afterglow"\] \{[^}]*--canvas: #100c17;[^}]*--surface: #1d1426;[^}]*--ink: #fff3ec;/);
+  assert.match(panelCss, /:root\[data-design="afterglow"\]\[data-theme="light"\] \{[^}]*--canvas: #fff6f0;[^}]*--surface: #ffffff;[^}]*--ink: #2a1630;/);
+  assert.match(trayCss, /:root\[data-design="afterglow"\] \{[^}]*--tray-bg: #100c17;/);
+  assert.match(trayCss, /:root\[data-design="afterglow"\]\[data-theme="light"\] \{[^}]*--tray-bg: #fff6f0;/);
+  // The sunset gradient is reserved for the primary action and the active page.
+  assert.match(panelCss, /--afterglow-sunset: linear-gradient\(120deg, #ffb18a, #f47dae 52%, #b18adb\);/);
+  assert.match(panelCss, /data-design="afterglow"\] \.button--primary \{[^}]*background: var\(--afterglow-sunset\);/);
+  const { translations } = require("../gui/translations.mjs");
+  for (const language of ["en", "fr", "es", "de", "it", "pt", "pl", "tr", "ru", "zh", "ko", "ja", "id"]) {
+    assert.ok(translations[language].afterglowDesignCopy, language);
   }
 });

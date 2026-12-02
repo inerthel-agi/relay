@@ -162,7 +162,7 @@
               aria-expanded="false"
               aria-controls="update-menu"
             >
-              <span><span class="version__platform">Windows · </span>v<span data-app-version>1.5.5</span></span>
+              <span><span class="version__platform">Windows · </span>v<span data-app-version>1.5.6</span></span>
               <span id="update-available-dot" class="update-available-dot" hidden></span>
               <svg class="update-check__icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M20 6v5h-5M4 18v-5h5M6.1 9a7 7 0 0 1 11.3-2.1L20 11M4 13l2.6 4.1A7 7 0 0 0 17.9 15"/>
@@ -1002,6 +1002,16 @@
                         <span class="switch__track" aria-hidden="true"></span>
                       </span>
                     </label>
+                    <label class="setting-row">
+                      <span>
+                        <strong data-i18n="clockFormat">Time on media and notifications</strong>
+                        <small data-i18n="clockFormatHelp">When the Discord message was sent, beside the name.</small>
+                      </span>
+                      <select id="clock-format" name="clock12h">
+                        <option value="24" data-i18n="clockFormat24">24-hour (14:30)</option>
+                        <option value="12" data-i18n="clockFormat12">12-hour (2:30 PM)</option>
+                      </select>
+                    </label>
                   </div>
                 </details>
                 <div class="settings-actions">
@@ -1286,6 +1296,7 @@
                       <label class="choice-chip"><input type="radio" name="stream-style" value="aether"><span>Aether</span></label>
                       <label class="choice-chip"><input type="radio" name="stream-style" value="orbital"><span>Orbital</span></label>
                       <label class="choice-chip"><input type="radio" name="stream-style" value="oled"><span>Oled</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="afterglow"><span>Afterglow</span></label>
                       <label class="choice-chip"><input type="radio" name="stream-style" value="subtitle"><span data-i18n="streamStyleSubtitle">Subtitle</span></label>
                     </div>
                   </fieldset>
@@ -2408,6 +2419,8 @@
                   <button id="copy-diagnostic" class="button button--quiet" type="button" data-i18n="copyDiagnostic">Copy diagnostic</button>
                   <small data-i18n="copyDiagnosticHelp">Copies a support report with versions, output status and recent errors. It never includes your token, private links or channel IDs.</small>
                   <span id="diagnostic-state" class="save-state" role="status"></span>
+                  <button id="open-log-folder" class="button button--quiet" type="button" data-i18n="openLogFolder">Open log folder</button>
+                  <small id="last-logged-error" hidden></small>
                 </div>
               <div id="ai-help" class="ai-help">
                     <label class="field">
@@ -2730,6 +2743,14 @@
                       <small data-i18n="oledDesignCopy">Absolute black with a 1px laser edge and pill buttons.</small>
                     </span>
                   </label>
+                  <label class="design-choice design-choice--afterglow">
+                    <input type="radio" name="interface-design" value="afterglow">
+                    <span class="design-choice__preview" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="design-choice__copy">
+                      <strong>Afterglow</strong>
+                      <small data-i18n="afterglowDesignCopy">Pink and peach sunset on a violet night, or on warm cream in light mode.</small>
+                    </span>
+                  </label>
                   </div>
                 </div>
               </details>
@@ -2847,7 +2868,7 @@
                 <div>
                   <span class="kicker">Relay</span>
                   <strong>Relay</strong>
-                  <small>Windows · v<span data-app-version>1.5.5</span></small>
+                  <small>Windows · v<span data-app-version>1.5.6</span></small>
                 </div>
               </div>
               <div class="about-card__statement">

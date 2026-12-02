@@ -6,6 +6,7 @@ const guildTagElement = document.querySelector("#notification-guild-tag");
 const guildTagBadgeElement = document.querySelector("#notification-guild-tag-badge");
 const guildTagNameElement = document.querySelector("#notification-guild-tag-name");
 const messageElement = document.querySelector("#notification-message");
+const timeElement = document.querySelector("#notification-time");
 const parameters = new URLSearchParams(window.location.search);
 const relaySecret = RelayConnection.secret(parameters);
 const target = parameters.get("target") === "widget" ? "widget" : "obs";
@@ -45,6 +46,7 @@ let config = {
   mediaVolume: 50,
   notificationObsGeometry: {},
   notificationWidgetGeometry: {},
+  clock12h: false,
 };
 let pingElement;
 let currentNotification;
@@ -148,6 +150,9 @@ function setCardIdentity(notification) {
     ? notification.author?.username || "Discord"
     : anonymousNames[interfaceLanguage] || anonymousNames.en;
   setGuildTag(config.showAuthor ? notification.guildTag : undefined);
+  const sentAt = Number(notification.timestamp);
+  timeElement.textContent = sentAt > 0 ? sentTime(sentAt) : "";
+  timeElement.hidden = !timeElement.textContent;
   avatarElement.onerror = () => {
     avatarElement.onerror = null;
     avatarElement.src = fallbackAvatar;
@@ -158,6 +163,17 @@ function setCardIdentity(notification) {
   // Config (geometry, author) and appearance (text size, style) changes both
   // re-render the identity of the card on screen.
   fitWidgetCard();
+}
+
+/** Hour and minute the message was sent, 24-hour (14:30) or 12-hour (2:30 PM). */
+function sentTime(timestamp) {
+  const hour12 = Boolean(config.clock12h);
+  const options = { hour: hour12 ? "numeric" : "2-digit", minute: "2-digit", hour12 };
+  try {
+    return new Date(timestamp).toLocaleTimeString(interfaceLanguage, options);
+  } catch {
+    return new Date(timestamp).toLocaleTimeString([], options);
+  }
 }
 
 function setCardContent(notification) {
@@ -452,6 +468,9 @@ function clearNotifications() {
 
 // Reloads a page kept open across a Relay restart (often an update).
 const reloadAfterRelayRestart = RelayConnection.reloadOnRestart();
+RelayConnection.reportErrors((message) => {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+});
 
 function handleMessage(event) {
   let message;
@@ -460,6 +479,8 @@ function handleMessage(event) {
   } catch {
     return;
   }
+  // Valid JSON that is not an object ("null", a number) is not a message.
+  if (!message || typeof message !== "object") return;
   if (message.type === "config") {
     if (reloadAfterRelayRestart(message.payload?.relaySession)) return;
     config = { ...config, ...message.payload };

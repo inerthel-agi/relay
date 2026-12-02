@@ -62,6 +62,35 @@ fn honeypot_targets_only_the_configured_channel_with_english_notices() {
 }
 
 #[test]
+fn the_trap_channel_warning_names_the_configured_sanction() {
+    use crate::moderation::messages::{TRAP_CHANNEL_MARK, honeypot_channel_notice};
+    let kick = honeypot_channel_notice(HoneypotAction::Kick, "fr");
+    assert!(kick.starts_with(TRAP_CHANNEL_MARK));
+    assert!(kick.contains("expulsion du serveur"));
+    assert!(kick.contains("comptes piratés"));
+    assert!(honeypot_channel_notice(HoneypotAction::Ban, "fr").contains("bannissement définitif"));
+    assert!(honeypot_channel_notice(HoneypotAction::Timeout, "en").contains("timed out"));
+    // An unknown language falls back to English.
+    assert_eq!(
+        honeypot_channel_notice(HoneypotAction::Ban, "xx"),
+        honeypot_channel_notice(HoneypotAction::Ban, "en")
+    );
+}
+
+#[test]
+fn only_the_owner_and_administrators_are_immune_to_the_trap() {
+    assert!(trap_immune(true, Permissions::empty()));
+    assert!(trap_immune(false, Permissions::ADMINISTRATOR));
+    // Moderators are staff elsewhere, but a hacked moderator account is what the trap catches.
+    assert!(!trap_immune(
+        false,
+        Permissions::MANAGE_GUILD | Permissions::MANAGE_MESSAGES
+    ));
+    // Without a cached server or member, nobody is immune.
+    assert!(!is_trap_immune(&Cache::new(), &relay_message(1, "hello")));
+}
+
+#[test]
 fn deferred_embed_updates_preserve_admission_without_recounting() {
     use crate::moderation::Lane;
     let directory = tempfile::tempdir().unwrap();
@@ -846,10 +875,44 @@ fn prepares_bounded_media_text_without_standalone_links() {
         prepare_media_text("Une ligne\navec\tdu texte"),
         Some("Une ligne avec du texte".into())
     );
+    assert_eq!(
+        prepare_media_text("gg <:pepe:123456789012345678> <a:dance:1>"),
+        Some("gg :pepe: :dance:".into())
+    );
 
     let caption = prepare_media_text(&"é".repeat(MEDIA_TEXT_LIMIT + 1)).unwrap();
     assert_eq!(caption.chars().count(), MEDIA_TEXT_LIMIT);
     assert!(caption.ends_with('…'));
+}
+
+#[test]
+fn user_mentions_show_usernames_through_the_name_filter() {
+    let user = |id: &str, username: &str| -> User {
+        serde_json::from_value(serde_json::json!({ "id": id, "username": username })).unwrap()
+    };
+    let mentions = [
+        user("470237479870529556", "akalaqueen"),
+        user("123456789012345678", "c0nnard"),
+    ];
+    assert_eq!(
+        with_mention_names(
+            "mdr jvous vois <@470237479870529556> et <@!470237479870529556> <@999>",
+            &mentions,
+            &AppConfig::default()
+        ),
+        "mdr jvous vois @akalaqueen et @akalaqueen <@999>"
+    );
+    let filtered = AppConfig {
+        moderation: crate::moderation::ModerationSettings {
+            word_packs: vec![crate::moderation::WordPack::Harassment],
+            ..crate::moderation::ModerationSettings::default()
+        },
+        ..AppConfig::default()
+    };
+    assert_eq!(
+        with_mention_names("salut <@123456789012345678>", &mentions, &filtered),
+        "salut @Anonymous"
+    );
 }
 
 #[test]
@@ -1169,13 +1232,42 @@ async fn relay_channel_text_with_media_is_one_notification_then_each_media_once_
         ]
     );
     let feeds = relay_config().channel_feeds(RELAY_CHANNEL).unwrap();
-    let plan = RelayMessagePlan::new(&message, feeds);
+    let plan = RelayMessagePlan::new(&message, feeds, false);
     assert_eq!(
         plan.attachments
             .iter()
             .map(|(index, _)| *index)
             .collect::<Vec<_>>(),
         vec![0, 2, 3]
+    );
+}
+
+#[tokio::test]
+async fn shown_media_text_goes_under_the_media_instead_of_a_notification() {
+    let (_directory, core) = relay_core(AppConfig {
+        show_media_text_obs: true,
+        ..relay_config()
+    })
+    .await;
+    let mut message = relay_message(1_000_000_000_000_000_037, "mdr jvous vois");
+    message.attachments = vec![
+        attachment(37, "shot.png", "image/png"),
+        attachment(39, "second.png", "image/png"),
+    ];
+    // Under the first media only.
+    assert_eq!(
+        relay_outputs(&core, &message).await,
+        vec![
+            Output::Media("image", Some("mdr jvous vois".into())),
+            Output::Media("image", None),
+        ]
+    );
+    // Text alone, or with an unsupported file, stays a notification.
+    let mut archive = relay_message(1_000_000_000_000_000_038, "My notes");
+    archive.attachments = vec![attachment(38, "notes.zip", "application/zip")];
+    assert_eq!(
+        relay_outputs(&core, &archive).await,
+        vec![Output::Notification("My notes".into())]
     );
 }
 
@@ -1422,7 +1514,7 @@ async fn former_channels_keep_their_single_role_until_the_user_chooses() {
 fn relay_messages_are_gated_on_every_lane_they_feed() {
     use crate::moderation::Lane;
     let feeds = relay_config().channel_feeds(RELAY_CHANNEL).unwrap();
-    let lanes = |message: &Message| RelayMessagePlan::new(message, feeds).lanes;
+    let lanes = |message: &Message| RelayMessagePlan::new(message, feeds, false).lanes;
     assert_eq!(lanes(&relay_message(1, "hello")), vec![Lane::Notifications]);
     assert_eq!(
         lanes(&relay_message(1, "hello https://example.com")),
@@ -1433,6 +1525,11 @@ fn relay_messages_are_gated_on_every_lane_they_feed() {
     assert_eq!(lanes(&image), vec![Lane::Media]);
     image.content = "caption".into();
     assert_eq!(lanes(&image), vec![Lane::Notifications, Lane::Media]);
+    // Text shown under the media is checked with the media rules only.
+    assert_eq!(
+        RelayMessagePlan::new(&image, feeds, true).lanes,
+        vec![Lane::Media]
+    );
     assert_eq!(lanes(&relay_message(1, "/relay status")), vec![Lane::Media]);
 
     let former_messages = crate::config::ChannelFeeds {
@@ -1440,14 +1537,14 @@ fn relay_messages_are_gated_on_every_lane_they_feed() {
         media: false,
     };
     assert_eq!(
-        RelayMessagePlan::new(&image, former_messages).lanes,
+        RelayMessagePlan::new(&image, former_messages, true).lanes,
         vec![Lane::Notifications]
     );
     let former_media = crate::config::ChannelFeeds {
         notifications: false,
         media: true,
     };
-    let plan = RelayMessagePlan::new(&image, former_media);
+    let plan = RelayMessagePlan::new(&image, former_media, false);
     assert_eq!(plan.lanes, vec![Lane::Media]);
     assert_eq!(plan.notification_text, None);
 }
@@ -2504,4 +2601,61 @@ async fn deferred_link_waits_without_claiming_and_uses_the_arriving_embed() {
         }
     }
     panic!("expected the fallback media");
+}
+
+#[tokio::test]
+async fn deferred_gifs_show_the_text_under_the_first_one_only() {
+    let (_dir, core) = relay_core(relay_config()).await;
+    let source = relay_message(1_000_000_000_000_000_412, "regardez");
+    let gifv = |name: &str| -> serenity::all::Embed {
+        serde_json::from_value(serde_json::json!({
+            "type": "gifv",
+            "url": format!("https://example.com/{name}"),
+            "video": { "url": format!("https://relay.invalid/{name}.mp4") }
+        }))
+        .unwrap()
+    };
+    let mut outputs = core.relay_tx.subscribe();
+    submit_deferred_embeds(
+        &core,
+        &Http::new(""),
+        (&source, false),
+        async |gif, _| (gif, Some(vec![0; 4])),
+        DeferredEmbedMessage {
+            channel_id: source.channel_id.to_string(),
+            message_id: source.id.to_string(),
+            author: source.author.clone(),
+            timestamp: 1,
+            content: source.content.clone(),
+            caption: Some("regardez".into()),
+            embeds: vec![gifv("one"), gifv("two")],
+            role_ids: vec![],
+        },
+    )
+    .await;
+    let mut texts = Vec::new();
+    while let Ok(event) = outputs.try_recv() {
+        if let crate::model::RelayEvent::Media(media) = event {
+            texts.push(media.text);
+        }
+        core.stage_scheduler.skip_active().await;
+    }
+    assert_eq!(texts, vec![Some("regardez".to_owned()), None]);
+}
+
+#[test]
+fn music_texts_are_cut_within_discord_limits_with_an_ellipsis() {
+    use super::music_handlers::truncate_text;
+    assert_eq!(truncate_text("short", 10), "short");
+    assert_eq!(truncate_text("exactly10!", 10), "exactly10!");
+    // ASCII text cut: the ellipsis is part of the limit.
+    assert_eq!(truncate_text("a title that is too long", 10), "a title t…");
+    assert_eq!(
+        truncate_text("a title that is too long", 10)
+            .chars()
+            .count(),
+        10
+    );
+    // Multibyte text of exactly the limit is not cut.
+    assert_eq!(truncate_text(&"é".repeat(5), 5), "ééééé");
 }

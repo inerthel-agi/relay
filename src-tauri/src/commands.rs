@@ -65,6 +65,8 @@ pub struct RuntimeStatus {
     pending_text_count: usize,
     queue: Vec<crate::stage_scheduler::QueueItem>,
     outputs_paused: bool,
+    /// Last error line of `relay.log`, shown on the Help page.
+    last_logged_error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +110,8 @@ pub struct PanelConfig {
     show_author: bool,
     show_media_text_obs: bool,
     show_media_text_widget: bool,
+    #[serde(default)]
+    clock_12h: bool,
     widget_sound_enabled: bool,
     moderation_enabled: bool,
     moderation_allow_images: bool,
@@ -184,7 +188,19 @@ pub async fn get_runtime_status(
         pending_text_count: pending_text_count(&core).await,
         queue: queue_snapshot(&core).await,
         outputs_paused: core.outputs_paused(),
+        last_logged_error: crate::app_log::last_error(),
     })
+}
+
+/// Opens the folder holding `relay.log` in File Explorer.
+#[tauri::command]
+pub fn open_log_folder() -> Result<(), String> {
+    let directory = crate::app_log::directory().ok_or("The log folder is not known yet.")?;
+    std::process::Command::new("explorer.exe")
+        .arg(directory)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 async fn pending_text_count(core: &AppCore) -> usize {
@@ -471,7 +487,16 @@ pub async fn set_interface_preferences(
     core.update_config(|config| config.interface_preferences = preferences.clone())
         .await
         .map_err(display_error)?;
-    *core.interface_preferences.write().await = preferences.clone();
+    let language_changed = std::mem::replace(
+        &mut *core.interface_preferences.write().await,
+        preferences.clone(),
+    )
+    .language
+        != preferences.language;
+    // The trap channel warning is written in the interface language.
+    if language_changed && let Some(http) = core.discord_http().await {
+        crate::bot::spawn_honeypot_notices(core.inner().clone(), http);
+    }
     let _ = core.relay_tx.send(RelayEvent::Appearance(preferences));
     Ok(())
 }
@@ -754,6 +779,7 @@ pub async fn apply_config(
             current.show_author = config.show_author;
             current.show_media_text_obs = config.show_media_text_obs;
             current.show_media_text_widget = config.show_media_text_widget;
+            current.clock_12h = config.clock_12h;
             current.widget_sound_enabled = config.widget_sound_enabled;
             current.moderation_enabled = config.moderation_enabled;
             current.moderation_allow_images = config.moderation_allow_images;
@@ -791,7 +817,11 @@ pub async fn apply_config(
         && let Err(error) = start_server(core.inner().clone()).await
     {
         let _ = core.set_config(previous).await;
+        crate::app_log::error(format_args!("Local port change failed: {error:#}"));
         if let Err(rollback_error) = start_server(core.inner().clone()).await {
+            crate::app_log::error(format_args!(
+                "Local server not restored: {rollback_error:#}"
+            ));
             core.server_status.write().await.error = Some(rollback_error.to_string());
         }
         return Err(format!("Unable to use the requested local port: {error}"));
@@ -804,6 +834,13 @@ pub async fn apply_config(
         || previous.bot_activity_text != next.bot_activity_text
     {
         apply_bot_presence(&core, &next).await;
+    }
+    if (previous.honeypot_channel_id != next.honeypot_channel_id
+        || previous.extra_honeypot_channel_ids != next.extra_honeypot_channel_ids
+        || previous.honeypot_action != next.honeypot_action)
+        && let Some(http) = core.discord_http().await
+    {
+        crate::bot::spawn_honeypot_notices(core.inner().clone(), http);
     }
     widget::refresh(&app, &core).await.map_err(display_error)?;
     notification_widget::refresh(&app, &core)
@@ -902,6 +939,7 @@ pub async fn save_custom_commands(
         Ok(config) => Ok(config),
         Err(_) => {
             if sync_relay_command_schema(&core, &previous).await.is_err() {
+                crate::app_log::error("Custom command rollback failed.");
                 core.bot_status.write().await.error = Some(
                     "Custom command rollback failed. Reconnect the Discord bot before retrying."
                         .into(),
@@ -1333,6 +1371,7 @@ pub(crate) async fn emit_output_test(
 fn test_media(kind: MediaKind, filename: &str, audio_id: Option<String>) -> MediaEvent {
     MediaEvent {
         kind,
+        guild_tag: None,
         url: "/overlay-assets/relay-radar.png".into(),
         proxy_url: "/overlay-assets/relay-radar.png".into(),
         filename: filename.into(),

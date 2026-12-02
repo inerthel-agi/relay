@@ -1069,3 +1069,16 @@ fn a_look_alike_word_waits_for_review_at_every_level() {
         assert_eq!(action_for(&exact, &config), PrivacyAction::Block);
     }
 }
+
+#[test]
+fn filter_patterns_are_compiled_once_and_reused() {
+    let pattern = cached_regex("b[a4]d", false).unwrap();
+    assert!(pattern.is_match("so B4D"));
+    // Literal allowlist values match their text only, case-insensitively.
+    let literal = cached_regex("a.b", true).unwrap();
+    assert!(literal.is_match("A.B"));
+    assert!(!literal.is_match("axb"));
+    // An invalid pattern stays an error from the cache too.
+    assert!(cached_regex("(", false).is_err());
+    assert!(cached_regex("(", false).is_err());
+}

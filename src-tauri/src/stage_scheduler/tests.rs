@@ -40,6 +40,7 @@ async fn pinned_messages_wait_in_a_bounded_lane_without_delaying_media() {
 fn media(timestamp: u64, message_id: &str) -> RelayEvent {
     RelayEvent::Media(MediaEvent {
         kind: MediaKind::Image,
+        guild_tag: None,
         url: format!("https://cdn.discordapp.com/{message_id}.png"),
         proxy_url: String::new(),
         filename: format!("{message_id}.png"),
@@ -559,4 +560,51 @@ async fn cancelling_tickets_keeps_the_active_place_and_withdraws_its_siblings() 
     assert!(rx.try_recv().is_err());
     scheduler.skip_active().await;
     assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(event)) if event.message_id == "2"));
+}
+
+#[tokio::test]
+async fn a_reserved_part_never_completed_is_dropped_and_its_message_shows() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let scheduler =
+        StageScheduler::with_timeouts(tx, Duration::from_millis(20), Duration::from_millis(20));
+    // Part 100 is lost by its caller: never ready, never cancelled.
+    let _lost = scheduler
+        .reserve(23_000, "102", 100, StageLane::Media)
+        .await;
+    let image = scheduler
+        .reserve(23_000, "102", 200, StageLane::Media)
+        .await;
+    scheduler.ready(image, media(23_000, "102")).await;
+    // The image waits for its older part through the ready timeout...
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), rx.recv())
+            .await
+            .is_err()
+    );
+    // ...and shows once the lost part is dropped (15 × 20 ms).
+    let shown = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
+    assert!(matches!(shown, Ok(Ok(RelayEvent::Media(event))) if event.message_id == "102"));
+    scheduler.stage_state(true, false, false).await;
+    scheduler.stage_state(false, false, false).await;
+    assert!(scheduler.inner.state.lock().await.entries.is_empty());
+}
+
+#[tokio::test]
+async fn paused_time_adds_up_across_pauses() {
+    let (tx, _rx) = broadcast::channel(4);
+    let scheduler = StageScheduler::new(tx);
+    assert_eq!(scheduler.paused_ms_total(), 0);
+    scheduler.set_paused(true);
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(scheduler.paused_ms_total() >= 50);
+    scheduler.set_paused(false);
+    let after_first = scheduler.paused_ms_total();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    // Not paused: the total stays.
+    assert_eq!(scheduler.paused_ms_total(), after_first);
+    scheduler.set_paused(true);
+    scheduler.set_paused(true);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    scheduler.set_paused(false);
+    assert!(scheduler.paused_ms_total() >= after_first + 25);
 }
