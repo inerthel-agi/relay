@@ -38,7 +38,10 @@ use std::{
     env, fs,
     path::PathBuf,
     process::Command,
-    sync::{Arc, OnceLock, atomic::Ordering},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -84,6 +87,8 @@ const TRAY_PANEL_WIDTH: f64 = 336.0;
 const TRAY_PANEL_HEIGHT: f64 = 468.0;
 const TRAY_PANEL_MARGIN: i32 = 10;
 const MAIN_WINDOW_TITLE: &str = "Relay";
+const MAIN_WINDOW_LABEL: &str = "main";
+const MAIN_WINDOW_RELEASE_DELAY: Duration = Duration::from_secs(5);
 const STARTUP_ARGUMENT: &str = "--startup";
 const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -92,7 +97,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !is_startup_launch(&args) {
-                show_main_window(app);
+                show_main_window(app, None);
             }
         }))
         .setup(|app| {
@@ -108,6 +113,7 @@ pub fn run() {
             let config_path = config_directory.join("config.json");
             let core = AppCore::load(config_path)?;
             app.manage(core.clone());
+            voice_scan::remove_old_models(&core.data_directory);
 
             register_skip_shortcut(app, core.clone())?;
             build_tray_panel(app)?;
@@ -129,19 +135,11 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            if let Some(window) = app.get_webview_window("main") {
-                window.set_icon(app.default_window_icon().expect("application icon").clone())?;
-                window.set_title(MAIN_WINDOW_TITLE)?;
-                hide_main_titlebar_identity(&window)?;
-                schedule_main_titlebar_identity(window.clone());
-                let window_to_hide = window.clone();
-                window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = window_to_hide.hide();
-                    }
-                });
-                if !startup_launch {
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                configure_main_window(app.handle(), &window)?;
+                if startup_launch {
+                    release_main_window_later(window, false);
+                } else {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
@@ -279,6 +277,7 @@ pub fn run() {
             set_notification_sound,
             preview_notification_sound,
             tray_open_control_panel,
+            release_main_window,
             tray_toggle_media_widget_lock,
             tray_toggle_notification_widget,
             tray_toggle_notification_widget_lock,
@@ -562,12 +561,206 @@ fn tray_panel_position(
     Ok(PhysicalPosition::new(x, y))
 }
 
-fn show_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+/// Bumped each time the panel is shown, so a pending release of an earlier
+/// close never destroys a panel that was reopened meanwhile.
+static MAIN_WINDOW_SHOWN: AtomicU64 = AtomicU64::new(0);
+/// Where the panel reopens after a release, and the release under way.
+struct MainWindowPlacement {
+    /// Windows' placement of the released panel: its normal rectangle whatever
+    /// its state, as a minimized window sits at -32000, -32000 and a maximized
+    /// one has its full-screen size.
+    placement: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>,
+    maximized: bool,
+    /// The panel is being destroyed: a show asked meanwhile waits in `reopen`.
+    releasing: bool,
+    reopen: Option<Option<&'static str>>,
+}
+static MAIN_WINDOW_PLACEMENT: std::sync::Mutex<MainWindowPlacement> =
+    std::sync::Mutex::new(MainWindowPlacement {
+        placement: None,
+        maximized: false,
+        releasing: false,
+        reopen: None,
+    });
+
+fn main_window_placement() -> std::sync::MutexGuard<'static, MainWindowPlacement> {
+    MAIN_WINDOW_PLACEMENT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn configure_main_window(
+    app: &AppHandle,
+    window: &WebviewWindow,
+) -> Result<(), Box<dyn std::error::Error>> {
+    window.set_icon(app.default_window_icon().expect("application icon").clone())?;
+    window.set_title(MAIN_WINDOW_TITLE)?;
+    hide_main_titlebar_identity(window)?;
+    schedule_main_titlebar_identity(window.clone());
+    let panel = window.clone();
+    let app = app.clone();
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            let _ = panel.hide();
+            release_main_window_later(panel.clone(), true);
+        }
+        tauri::WindowEvent::Destroyed => {
+            let reopen = {
+                let mut placement = main_window_placement();
+                placement.releasing = false;
+                placement.reopen.take()
+            };
+            // Once the window is gone, so the panel is rebuilt rather than shown dead.
+            if let Some(page) = reopen {
+                let reopened = app.clone();
+                let _ = app.run_on_main_thread(move || show_main_window(&reopened, page));
+            }
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+/// The panel's placement, made to reopen hidden: `show_main_window` shows it.
+#[cfg(target_os = "windows")]
+fn saved_window_placement(
+    window: &WebviewWindow,
+) -> Option<(
+    windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT,
+    bool,
+)> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, SW_HIDE, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+    };
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(main_window_handle(window).ok()?, &mut placement) }.ok()?;
+    // Minimized from maximized, it would have been restored maximized.
+    let maximized =
+        window.is_maximized().unwrap_or(false) || placement.flags.contains(WPF_RESTORETOMAXIMIZED);
+    placement.showCmd = SW_HIDE.0 as u32;
+    Some((placement, maximized))
+}
+
+#[cfg(target_os = "windows")]
+fn restore_window_placement(
+    window: &WebviewWindow,
+    placement: &windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT,
+) {
+    if let Ok(hwnd) = main_window_handle(window) {
+        let _ =
+            unsafe { windows::Win32::UI::WindowsAndMessaging::SetWindowPlacement(hwnd, placement) };
     }
+}
+
+/// The closed panel is the largest page (60 to 110 MB): it stays hidden long
+/// enough for its settings to save on hide, then its webview is destroyed.
+/// After a close the panel is asked first, and keeps itself loaded while
+/// something typed is not saved; a startup launch has nothing typed yet.
+fn release_main_window_later(window: WebviewWindow, ask_panel: bool) {
+    let shown = MAIN_WINDOW_SHOWN.load(Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(MAIN_WINDOW_RELEASE_DELAY).await;
+        if MAIN_WINDOW_SHOWN.load(Ordering::SeqCst) != shown {
+            return;
+        }
+        if ask_panel {
+            let _ = window.emit_to(MAIN_WINDOW_LABEL, "relay-panel-release", ());
+        } else {
+            // Shows and releases all run on the main thread, one at a time.
+            let panel = window.clone();
+            let _ = window.run_on_main_thread(move || release_hidden_main_window(&panel));
+        }
+    });
+}
+
+/// The panel's answer to `relay-panel-release` once nothing in it is unsaved.
+#[tauri::command]
+fn release_main_window(window: WebviewWindow) {
+    if window.label() == MAIN_WINDOW_LABEL {
+        release_hidden_main_window(&window);
+    }
+}
+
+fn release_hidden_main_window(window: &WebviewWindow) {
+    if window.is_visible().unwrap_or(true) {
+        return;
+    }
+    let saved = saved_window_placement(window);
+    {
+        let mut placement = main_window_placement();
+        if let Some((saved, maximized)) = saved {
+            placement.placement = Some(saved);
+            placement.maximized = maximized;
+        }
+        placement.releasing = true;
+    }
+    if window.destroy().is_err() {
+        main_window_placement().releasing = false;
+    }
+}
+
+/// Rebuilds the released panel from its configuration. It returns to its last
+/// page, or opens `page`, one of `tray_panel_page`'s fixed names.
+fn create_main_window(
+    app: &AppHandle,
+    page: Option<&'static str>,
+) -> Result<WebviewWindow, Box<dyn std::error::Error>> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN_WINDOW_LABEL)
+        .ok_or("missing main window configuration")?
+        .clone();
+    let page = page.map_or_else(|| "null".to_owned(), |page| format!("{page:?}"));
+    let window = WebviewWindowBuilder::from_config(app, &config)?
+        .initialization_script(format!(
+            "window.__RELAY_PANEL_REBUILT__ = true; window.__RELAY_OPEN_PAGE__ = {page};"
+        ))
+        .build()?;
+    let (saved, maximized) = {
+        let placement = main_window_placement();
+        (placement.placement, placement.maximized)
+    };
+    if let Some(saved) = saved {
+        restore_window_placement(&window, &saved);
+    }
+    if maximized {
+        let _ = window.maximize();
+    }
+    configure_main_window(app, &window)?;
+    Ok(window)
+}
+
+fn show_main_window(app: &tauri::AppHandle, page: Option<&'static str>) {
+    {
+        let mut placement = main_window_placement();
+        if placement.releasing {
+            placement.reopen = Some(page);
+            return;
+        }
+    }
+    MAIN_WINDOW_SHOWN.fetch_add(1, Ordering::SeqCst);
+    let window = match app.get_webview_window(MAIN_WINDOW_LABEL) {
+        Some(window) => {
+            if let Some(page) = page {
+                let _ = app.emit_to(MAIN_WINDOW_LABEL, "relay-open-page", page);
+            }
+            window
+        }
+        None => match create_main_window(app, page) {
+            Ok(window) => window,
+            Err(_) => return,
+        },
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 fn is_startup_launch(args: &[String]) -> bool {
@@ -1045,10 +1238,7 @@ const fn colorref([red, green, blue]: [u8; 3]) -> u32 {
 #[tauri::command]
 fn tray_open_control_panel(app: AppHandle, window: WebviewWindow, page: Option<String>) {
     let _ = window.hide();
-    show_main_window(&app);
-    if let Some(page) = page.as_deref().and_then(tray_panel_page) {
-        let _ = app.emit_to("main", "relay-open-page", page);
-    }
+    show_main_window(&app, page.as_deref().and_then(tray_panel_page));
 }
 
 /// Panel pages the tray may open directly; anything else just shows the panel.

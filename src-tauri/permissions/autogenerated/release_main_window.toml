@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-main-window"
+description = "Enables the release_main_window command without any pre-configured scope."
+commands.allow = ["release_main_window"]
+
+[[permission]]
+identifier = "deny-release-main-window"
+description = "Denies the release_main_window command without any pre-configured scope."
+commands.deny = ["release_main_window"]

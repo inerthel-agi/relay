@@ -1263,7 +1263,7 @@ export default {
   "notificationSoundCustom": "Meine Audiodatei",
   "listenNotificationSound": "Anhören",
   "voiceScanEnabled": "Stimmen und Töne vor dem Abspielen anhören",
-  "voiceScanEnabledHelp": "Transkribiert Discord-Sprachnachrichten, Audiodateien und den Ton von Videos auf diesem PC und prüft den Text auf persönliche Daten und Filterwörter. Die Grafikkarte wird nicht genutzt. Ist die KI-Prüfung der Nachrichten an, liest die gewählte KI auch den Text des Tons eines Mitglieds, nie die Stimme. Ein Ton, der nicht geprüft werden kann, wartet auf deine Freigabe.",
+  "voiceScanEnabledHelp": "Transkribiert Discord-Sprachnachrichten, Audiodateien und den Ton von Videos auf diesem PC und prüft den Text auf persönliche Daten und Filterwörter. Nutzt die Grafikkarte, falls vorhanden, sonst den Prozessor. Ist die KI-Prüfung der Nachrichten an, liest die gewählte KI auch den Text des Tons eines Mitglieds, nie die Stimme. Ein Ton, der nicht geprüft werden kann, wartet auf deine Freigabe.",
   "voiceScanReady": "Bereit: Stimmen werden auf diesem PC geprüft.",
   "voiceScanNoFfmpeg": "FFmpeg 8 mit Whisper wurde auf diesem PC nicht gefunden. Installiere die vollständige Version, zum Beispiel mit winget install Gyan.FFmpeg.",
   "voiceScanNoModel": "Das Sprachmodell ist noch nicht heruntergeladen.",

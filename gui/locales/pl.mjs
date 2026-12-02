@@ -1263,7 +1263,7 @@ export default {
   "notificationSoundCustom": "Mój plik audio",
   "listenNotificationSound": "Odsłuchaj",
   "voiceScanEnabled": "Odsłuchuj głosy i dźwięki przed odtworzeniem",
-  "voiceScanEnabledHelp": "Przepisuje na tym komputerze wiadomości głosowe Discorda, pliki audio i dźwięk filmów, a potem szuka w tekście danych osobowych i filtrowanych słów. Karta graficzna nie jest używana. Gdy sprawdzanie wiadomości przez AI jest włączone, wybrana AI czyta też tekst dźwięku członka, nigdy głos. Dźwięk, którego nie da się sprawdzić, czeka na twoją decyzję.",
+  "voiceScanEnabledHelp": "Przepisuje na tym komputerze wiadomości głosowe Discorda, pliki audio i dźwięk filmów, a potem szuka w tekście danych osobowych i filtrowanych słów. Używa karty graficznej, jeśli jest dostępna, a w przeciwnym razie procesora. Gdy sprawdzanie wiadomości przez AI jest włączone, wybrana AI czyta też tekst dźwięku członka, nigdy głos. Dźwięk, którego nie da się sprawdzić, czeka na twoją decyzję.",
   "voiceScanReady": "Gotowe: głosy są sprawdzane na tym komputerze.",
   "voiceScanNoFfmpeg": "Nie znaleziono na tym komputerze FFmpeg 8 z Whisperem. Zainstaluj pełną wersję, na przykład poleceniem winget install Gyan.FFmpeg.",
   "voiceScanNoModel": "Model głosowy nie jest jeszcze pobrany.",

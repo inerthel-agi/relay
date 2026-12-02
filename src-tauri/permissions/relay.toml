@@ -92,6 +92,7 @@ permissions = [
   "allow-set-notification-sound",
   "allow-preview-notification-sound",
   "allow-tray-open-control-panel",
+  "allow-release-main-window",
   "allow-tray-toggle-media-widget-lock",
   "allow-tray-toggle-notification-widget",
   "allow-tray-toggle-notification-widget-lock",

@@ -1263,7 +1263,7 @@ export default {
   "notificationSoundCustom": "我的音频文件",
   "listenNotificationSound": "试听",
   "voiceScanEnabled": "播放前先听取语音和声音",
-  "voiceScanEnabledHelp": "在这台电脑上转写 Discord 语音消息、音频文件和视频中的声音，然后检查文本中的个人信息和过滤词。不使用显卡。开启 AI 消息检查后，所选 AI 还会读取成员声音的文字，但绝不会读取语音本身。无法检查的声音会等待你审核。",
+  "voiceScanEnabledHelp": "在这台电脑上转写 Discord 语音消息、音频文件和视频中的声音，然后检查文本中的个人信息和过滤词。有显卡时使用显卡，否则使用处理器。开启 AI 消息检查后，所选 AI 还会读取成员声音的文字，但绝不会读取语音本身。无法检查的声音会等待你审核。",
   "voiceScanReady": "已就绪：语音会在这台电脑上检查。",
   "voiceScanNoFfmpeg": "在这台电脑上未找到带 Whisper 的 FFmpeg 8。请安装完整版本，例如运行 winget install Gyan.FFmpeg。",
   "voiceScanNoModel": "语音模型尚未下载。",

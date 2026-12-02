@@ -94,3 +94,19 @@ async fn transcribes_speech_on_this_pc() {
     );
     println!("transcribed and checked in {:?}", started.elapsed());
 }
+
+#[test]
+fn old_models_are_removed_and_the_current_one_is_kept() {
+    let data = tempfile::tempdir().unwrap();
+    let directory = model_directory(data.path());
+    std::fs::create_dir_all(&directory).unwrap();
+    for file in [MODEL_FILE, "ggml-small-q5_1.bin", "notes.txt"] {
+        std::fs::write(directory.join(file), b"model").unwrap();
+    }
+    remove_old_models(data.path());
+    assert!(directory.join(MODEL_FILE).exists());
+    assert!(directory.join("notes.txt").exists());
+    assert!(!directory.join("ggml-small-q5_1.bin").exists());
+    // Nothing to remove is not an error.
+    remove_old_models(data.path());
+}

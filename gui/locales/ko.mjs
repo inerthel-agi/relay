@@ -1263,7 +1263,7 @@ export default {
   "notificationSoundCustom": "내 오디오 파일",
   "listenNotificationSound": "듣기",
   "voiceScanEnabled": "재생 전에 음성과 소리 듣기",
-  "voiceScanEnabledHelp": "이 PC에서 Discord 음성 메시지, 오디오 파일, 동영상 소리를 받아 적은 뒤 텍스트에서 개인 정보와 필터 단어를 찾습니다. 그래픽 카드는 사용하지 않습니다. AI 메시지 확인이 켜져 있으면 선택한 AI가 멤버 소리의 텍스트도 읽지만, 목소리 자체는 보내지 않습니다. 확인할 수 없는 소리는 검토를 기다립니다.",
+  "voiceScanEnabledHelp": "이 PC에서 Discord 음성 메시지, 오디오 파일, 동영상 소리를 받아 적은 뒤 텍스트에서 개인 정보와 필터 단어를 찾습니다. 그래픽 카드가 있으면 사용하고, 없으면 프로세서를 사용합니다. AI 메시지 확인이 켜져 있으면 선택한 AI가 멤버 소리의 텍스트도 읽지만, 목소리 자체는 보내지 않습니다. 확인할 수 없는 소리는 검토를 기다립니다.",
   "voiceScanReady": "준비됨: 이 PC에서 음성을 확인합니다.",
   "voiceScanNoFfmpeg": "이 PC에서 Whisper가 포함된 FFmpeg 8을 찾지 못했습니다. 전체 버전을 설치하세요. 예: winget install Gyan.FFmpeg",
   "voiceScanNoModel": "음성 모델이 아직 다운로드되지 않았습니다.",

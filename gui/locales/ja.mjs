@@ -1263,7 +1263,7 @@ export default {
   "notificationSoundCustom": "自分の音声ファイル",
   "listenNotificationSound": "試聴",
   "voiceScanEnabled": "再生前に声と音を確認する",
-  "voiceScanEnabledHelp": "Discord のボイスメッセージ、音声ファイル、動画の音声をこの PC で文字に起こし、テキストに個人情報やフィルター語がないか確認します。グラフィックボードは使いません。AI によるメッセージ確認がオンなら、選んだ AI がメンバーの音の文字起こしも読みます（声そのものは送りません）。確認できない音はレビュー待ちになります。",
+  "voiceScanEnabledHelp": "Discord のボイスメッセージ、音声ファイル、動画の音声をこの PC で文字に起こし、テキストに個人情報やフィルター語がないか確認します。グラフィックボードがあれば使い、なければプロセッサーを使います。AI によるメッセージ確認がオンなら、選んだ AI がメンバーの音の文字起こしも読みます（声そのものは送りません）。確認できない音はレビュー待ちになります。",
   "voiceScanReady": "準備完了：声はこの PC で確認されます。",
   "voiceScanNoFfmpeg": "この PC に Whisper 入りの FFmpeg 8 が見つかりません。完全版をインストールしてください（例：winget install Gyan.FFmpeg）。",
   "voiceScanNoModel": "音声モデルはまだダウンロードされていません。",

@@ -20,7 +20,8 @@ static TRANSCODE_SLOT: Semaphore = Semaphore::const_new(1);
 pub const CHECKED_FRAMES: usize = 3;
 const FRAMES_TIMEOUT: Duration = Duration::from_secs(30);
 static FRAMES_SLOT: Semaphore = Semaphore::const_new(1);
-/// About 2 to 3 minutes of sound with the small model on a recent processor.
+/// Measured with the base model: a 4-minute song takes about 2 s on the graphics
+/// card, 10 s on an 8-core processor.
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
 static TRANSCRIBE_SLOT: Semaphore = Semaphore::const_new(1);
 /// Written by FFmpeg in the transcription's own folder, read, then deleted with it.
@@ -110,7 +111,7 @@ pub async fn frames_from_bytes(input: Vec<u8>) -> Option<Vec<Vec<u8>>> {
 }
 
 /// Speech of an audio file or of a video's sound, transcribed on this PC by
-/// FFmpeg's whisper filter: processor only, low priority, one at a time.
+/// FFmpeg's whisper filter: graphics card when available, low priority, one at a time.
 /// `None` when the media has no sound track.
 pub async fn transcribe(
     input: Vec<u8>,
@@ -172,13 +173,38 @@ pub fn ffmpeg_has_whisper() -> bool {
 }
 
 /// Filter options have their own escaping, which a Windows path breaks: FFmpeg
-/// runs in the model folder and names its files relative to it. The processor
-/// only, so the graphics card stays free for the game and the stream encoder;
-/// 30-second chunks, so a phone number is not cut in two.
-fn whisper_filter(model_file: &str) -> String {
+/// runs in the model folder and names its files relative to it. The graphics
+/// card (Vulkan) when there is one: measured on an RTX 5070 Ti, a 4-minute song
+/// in 1.9 s instead of 10 s, at most 39 % load and 340 MB of video memory;
+/// without one, whisper falls back to the processor by itself.
+/// 5-minute chunks: whisper windows them itself without cutting a phone number
+/// in two, and detects the language once per chunk instead of every 30 s
+/// (measured: a 4-minute song 23 s → 10 s, a voice message 3.9 s → 2.9 s).
+fn whisper_filter(model_file: &str, use_gpu: bool) -> String {
     format!(
-        "whisper=model={model_file}:language=auto:use_gpu=false:queue=30:destination={TRANSCRIPT_FILE}:format=text"
+        "whisper=model={model_file}:language=auto:use_gpu={use_gpu}:queue=300:destination={TRANSCRIPT_FILE}:format=text"
     )
+}
+
+/// Runs `attempt` on the graphics card, then once more on the processor when
+/// it failed with time left: a graphics driver that crashes must not leave
+/// every sound unchecked.
+fn graphics_card_then_processor<T>(
+    deadline: Instant,
+    mut attempt: impl FnMut(bool) -> Result<T>,
+) -> Result<T> {
+    match attempt(true) {
+        Err(_) if Instant::now() < deadline => attempt(false),
+        result => result,
+    }
+}
+
+/// Whisper's thread count. FFmpeg's default (every logical core + 1) makes
+/// whisper's threads wait on each other: measured here (8 cores, 16 threads)
+/// 4.4 s → 2.8 s idle and 6.3 s → 3.7 s beside an encoder at 4 threads.
+/// Half the logical cores, at most 4, leaves the rest to the game and the stream.
+fn whisper_threads() -> usize {
+    thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).clamp(1, 4))
 }
 
 fn transcribe_file(
@@ -191,18 +217,36 @@ fn transcribe_file(
     let input_path = temporary.path().join("input");
     fs::write(&input_path, input).context("failed to stage local media")?;
     let errors_path = temporary.path().join("errors.txt");
+    graphics_card_then_processor(deadline, |use_gpu| {
+        run_whisper(
+            (&input_path, &errors_path),
+            (model_directory, model_file),
+            use_gpu,
+            deadline,
+        )
+    })
+}
+
+fn run_whisper(
+    (input_path, errors_path): (&Path, &Path),
+    (model_directory, model_file): (&Path, &str),
+    use_gpu: bool,
+    deadline: Instant,
+) -> Result<Option<String>> {
     let transcript_path = model_directory.join(TRANSCRIPT_FILE);
     let _ = fs::remove_file(&transcript_path);
 
-    let mut command = member_media_command(&input_path);
+    let mut command = member_media_command(input_path);
     crate::hidden_process::hide_window_low_priority(&mut command);
     command
         .current_dir(model_directory)
-        .args(["-loglevel", "error", "-vn", "-af"])
-        .arg(whisper_filter(model_file))
+        .args(["-loglevel", "error", "-filter_threads"])
+        .arg(whisper_threads().to_string())
+        .args(["-vn", "-af"])
+        .arg(whisper_filter(model_file, use_gpu))
         .args(["-f", "null", "-"])
         // A file, not a pipe: a full pipe would stall FFmpeg until the deadline.
-        .stderr(fs::File::create(&errors_path)?);
+        .stderr(fs::File::create(errors_path)?);
     let mut child = command.spawn().context("failed to start local FFmpeg")?;
     let (succeeded, transcript) = with_transcript_file(transcript_path, |path| {
         wait_until(&mut child, deadline)?;
@@ -211,7 +255,7 @@ fn transcribe_file(
         Ok((succeeded, transcript))
     })?;
     if !succeeded {
-        let errors = fs::read_to_string(&errors_path).unwrap_or_default();
+        let errors = fs::read_to_string(errors_path).unwrap_or_default();
         if errors.contains("does not contain any stream") {
             return Ok(None);
         }
