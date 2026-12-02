@@ -590,13 +590,16 @@ async fn warn_if_watched_channel_missing(core: &Arc<AppCore>) {
         channels.extend(config.extra_music_channel_ids.iter().cloned());
         channels
     };
-    let available_channels = core.channels.read().await;
-    let missing = configured_channels.iter().any(|configured_channel| {
-        !configured_channel.is_empty()
-            && !available_channels
-                .iter()
-                .any(|channel| channel.id == *configured_channel)
-    });
+    // `channels` is released before `bot_status` is taken: never both at once.
+    let missing = {
+        let available_channels = core.channels.read().await;
+        configured_channels.iter().any(|configured_channel| {
+            !configured_channel.is_empty()
+                && !available_channels
+                    .iter()
+                    .any(|channel| channel.id == *configured_channel)
+        })
+    };
     let mut status = core.bot_status.write().await;
     if missing {
         crate::app_log::warn(MISSING_CHANNEL_WARNING);
