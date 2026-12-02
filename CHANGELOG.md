@@ -13,6 +13,14 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+## [1.5.8] - 2026-12-02
+
+### English
+
+#### Fixed
+
+- Reopening the control panel from the tray, a few seconds after closing it, no longer freezes Relay: the panel stayed blank, the tray stayed on "Checking" and "Quit Relay" did nothing until Relay was ended from the Task Manager. This is the freeze 1.5.7 meant to fix.
+
 ## [1.5.7] - 2026-12-02
 
 ### English

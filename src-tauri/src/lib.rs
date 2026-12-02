@@ -780,18 +780,28 @@ fn show_main_window(app: &tauri::AppHandle, page: Option<&'static str>) {
         }
     }
     MAIN_WINDOW_SHOWN.fetch_add(1, Ordering::SeqCst);
-    let window = match app.get_webview_window(MAIN_WINDOW_LABEL) {
+    match app.get_webview_window(MAIN_WINDOW_LABEL) {
         Some(window) => {
             if let Some(page) = page {
                 let _ = app.emit_to(MAIN_WINDOW_LABEL, "relay-open-page", page);
             }
-            window
+            present_main_window(&window);
         }
-        None => match create_main_window(app, page) {
-            Ok(window) => window,
-            Err(_) => return,
-        },
-    };
+        None => {
+            // Building a webview on the main thread from a command or an event
+            // handler deadlocks on Windows (tauri#4121): the panel stayed blank
+            // and every later command hung. A thread lets the event loop build it.
+            let app = app.clone();
+            std::thread::spawn(move || match create_main_window(&app, page) {
+                Ok(window) => present_main_window(&window),
+                // A second click while it is being built: the label is taken.
+                Err(error) => app_log::warn(format_args!("Control panel not rebuilt: {error}")),
+            });
+        }
+    }
+}
+
+fn present_main_window(window: &WebviewWindow) {
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
