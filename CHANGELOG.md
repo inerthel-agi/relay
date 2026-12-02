@@ -13,6 +13,14 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+## [1.5.7] - 2026-12-02
+
+### English
+
+#### Fixed
+
+- The tray and the control panel could stay on "Checking" for good after Relay connected to Discord: reading the status at the same moment as the Discord channel list refresh blocked both. Relay now reads them one at a time.
+
 ## [1.5.6] - 2026-12-02
 
 ### English
