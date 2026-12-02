@@ -178,13 +178,20 @@ pub async fn get_runtime_status(
     app: AppHandle,
     core: State<'_, Arc<AppCore>>,
 ) -> Result<RuntimeStatus, String> {
+    // One lock at a time: guards read inside the struct literal all stay held
+    // until it is built, and waiting on `channels` while holding `bot_status`
+    // deadlocked with the Discord channel refresh, freezing the status for good.
+    let bot = core.bot_status.read().await.clone();
+    let server = core.server_status.read().await.clone();
+    let channels = core.channels.read().await.clone();
+    let pending_media = core.pending_media.read().await.iter().cloned().collect();
     Ok(RuntimeStatus {
-        bot: core.bot_status.read().await.clone(),
-        server: core.server_status.read().await.clone(),
-        channels: core.channels.read().await.clone(),
+        bot,
+        server,
+        channels,
         widget: widget::state(&app, &core).await,
         notification_widget: notification_widget::state(&app, &core).await,
-        pending_media: core.pending_media.read().await.iter().cloned().collect(),
+        pending_media,
         pending_text_count: pending_text_count(&core).await,
         queue: queue_snapshot(&core).await,
         outputs_paused: core.outputs_paused(),
@@ -1751,6 +1758,12 @@ async fn build_bootstrap(app: &AppHandle, core: &Arc<AppCore>) -> anyhow::Result
             .filter(|name| !active.contains_key(name))
             .collect()
     };
+    // One lock at a time, as in `get_runtime_status`.
+    let bot = core.bot_status.read().await.clone();
+    let server = core.server_status.read().await.clone();
+    let channels = core.channels.read().await.clone();
+    let history = core.history.read().await.iter().cloned().collect();
+    let pending_media = core.pending_media.read().await.iter().cloned().collect();
     Ok(Bootstrap {
         unavailable_shortcuts,
         overlay_url: widget::obs_visual_url(config.port),
@@ -1763,12 +1776,12 @@ async fn build_bootstrap(app: &AppHandle, core: &Arc<AppCore>) -> anyhow::Result
         widget: widget::state(app, core).await,
         notification_widget: notification_widget::state(app, core).await,
         config,
-        bot: core.bot_status.read().await.clone(),
-        server: core.server_status.read().await.clone(),
+        bot,
+        server,
         credentials,
-        channels: core.channels.read().await.clone(),
-        history: core.history.read().await.iter().cloned().collect(),
-        pending_media: core.pending_media.read().await.iter().cloned().collect(),
+        channels,
+        history,
+        pending_media,
     })
 }
 
