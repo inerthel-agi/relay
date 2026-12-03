@@ -39,6 +39,7 @@ async fn pinned_messages_wait_in_a_bounded_lane_without_delaying_media() {
 
 fn media(timestamp: u64, message_id: &str) -> RelayEvent {
     RelayEvent::Media(MediaEvent {
+        display_ticket: None,
         kind: MediaKind::Image,
         guild_tag: None,
         url: format!("https://cdn.discordapp.com/{message_id}.png"),
@@ -242,6 +243,7 @@ async fn reinserts_a_demoted_message_in_its_original_part_order() {
         .ready(
             sticker,
             RelayEvent::Sticker(StickerEvent {
+                display_ticket: None,
                 id: "sticker".into(),
                 name: "sticker".into(),
                 format: "png".into(),
@@ -607,4 +609,63 @@ async fn paused_time_adds_up_across_pauses() {
     tokio::time::sleep(Duration::from_millis(30)).await;
     scheduler.set_paused(false);
     assert!(scheduler.paused_ms_total() >= after_first + 25);
+}
+
+#[tokio::test]
+async fn timing_requires_first_display_of_the_current_discord_part() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    let posted = 1_800_000_000_123;
+    let id = ((posted - 1_420_070_400_000_u64) << 22).to_string();
+    let ticket = stage.reserve(posted, &id, 200, StageLane::Media).await;
+    let RelayEvent::Media(mut item) = media(posted, &id) else {
+        unreachable!()
+    };
+    item.display_ticket = Some(ticket.0);
+    stage.ready(ticket, RelayEvent::Media(item)).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    assert_eq!(
+        stage.media_display_delay(ticket.0 + 1, posted + 20).await,
+        None
+    );
+    assert_eq!(
+        stage.media_display_delay(ticket.0, posted + 125).await,
+        Some(125)
+    );
+    assert_eq!(
+        stage.media_display_delay(ticket.0, posted + 300).await,
+        None
+    );
+    stage.skip_active().await;
+    let replay = stage.enqueue(media(posted, &id), StageLane::Media).await;
+    assert_eq!(
+        stage.media_display_delay(replay.0, posted + 500).await,
+        None
+    );
+}
+
+#[tokio::test]
+async fn delayed_display_still_counts_after_the_claim_timeout() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::with_timeouts(tx, Duration::from_secs(1), Duration::from_millis(5));
+    let now = crate::clock::now_ms();
+    let id = ((now - 1_420_070_400_000) << 22).to_string();
+    let ticket = stage.reserve(now, &id, 200, StageLane::Media).await;
+    let RelayEvent::Media(mut item) = media(now, &id) else {
+        unreachable!()
+    };
+    item.display_ticket = Some(ticket.0);
+    stage.ready(ticket, RelayEvent::Media(item)).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while stage.media_on_screen().await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        stage.media_display_delay(ticket.0, now + 5_000).await,
+        Some(5_000)
+    );
 }

@@ -95,7 +95,7 @@ pub fn facts(snapshot: &Snapshot) -> Vec<Fact> {
         format!(
             "Discord bot connected: {}. Bot error reported: {}.",
             yes(bot.connected),
-            yes(bot.error.is_some())
+            yes(!bot.alerts.is_empty())
         ),
     );
     let relay_channel = !config.watched_channel_id.is_empty();

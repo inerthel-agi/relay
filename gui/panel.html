@@ -283,6 +283,11 @@
               <p data-i18n="overviewCopy">Follow these steps once. Each button opens the right setting.</p>
             </div>
 
+            <section class="panel-section panel-section--wide" id="runtime-alerts" hidden>
+              <h3 data-i18n="activeAlerts">Active alerts</h3>
+              <ul id="runtime-alert-list" aria-live="polite"></ul>
+            </section>
+
             <details class="panel-section panel-section--wide setup-checklist" id="setup-checklist" open>
               <summary class="section-heading">
                 <div>
@@ -577,18 +582,17 @@
                   <label class="setting-row setting-row--switch field--wide">
                     <span>
                       <strong data-i18n="mediaCleanup24h">Delete Relay channel messages after 24 hours</strong>
-                      <small data-i18n="channelCleanup24hHelp">Checks every 5 minutes while Relay runs. Deletes messages older than 24 hours, except the protected welcome message. Requires Manage Messages.</small>
+                      <small data-i18n="channelCleanup24hHelp">Starts 30 seconds after the bot connects, then runs every 5 minutes. Discord pins are kept. Nothing is deleted while Relay is closed. Requires Manage Messages.</small>
                     </span>
                     <span class="switch">
                       <input id="media-cleanup-enabled" type="checkbox">
                       <span class="switch__track" aria-hidden="true"></span>
                     </span>
                   </label>
-                  <label class="field field--wide">
-                    <span data-i18n="mediaWelcomeMessage">Relay channel welcome message (optional)</span>
-                    <input id="media-welcome-message" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="musicWelcomePlaceholder" placeholder="Discord message link or ID">
-                    <small data-i18n="channelWelcomeOptionalHelp">Leave empty only if no message needs to be kept. A supplied message must belong to this channel.</small>
-                  </label>
+                  <div class="field field--wide">
+                    <p id="channel-cleanup-status" role="status"></p>
+                    <button id="channel-cleanup-now" class="button button--quiet" type="button" data-i18n="cleanNow" disabled>Clean now</button>
+                  </div>
                 </fieldset>
                 <fieldset class="channel-group">
                   <legend data-i18n="channelGroupMusic">Music requests</legend>

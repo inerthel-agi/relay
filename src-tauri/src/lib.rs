@@ -103,6 +103,7 @@ const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\R
     reason = "startup: without its icon or its event loop the app cannot run at all"
 )]
 pub fn run() {
+    app_log::start_clock();
     app_log::install_panic_hook();
     // Same folder as Tauri's app config dir; known before `setup`, so the
     // first steps of the launch are logged too.
@@ -131,8 +132,23 @@ pub fn run() {
             if let Err(error) = migrate_legacy_config(&config_directory) {
                 app_log::warn(format_args!("Old settings not imported: {error:#}"));
             }
+            let previous_unclean = match app_log::begin_session(&config_directory) {
+                Ok(unclean) => unclean,
+                Err(error) => {
+                    app_log::warn(format_args!(
+                        "Could not mark the session as running: {error}"
+                    ));
+                    false
+                }
+            };
             let config_path = config_directory.join("config.json");
             let core = AppCore::load(config_path)?;
+            if previous_unclean {
+                app_log::warn("The previous Relay session did not exit cleanly.");
+                core.bot_status
+                    .try_write()?
+                    .set_alert("session", Some("previousUncleanExit".into()));
+            }
             app.manage(core.clone());
             voice_scan::remove_old_models(&core.data_directory);
             updater::remove_old_installers();
@@ -162,8 +178,7 @@ pub fn run() {
                 if startup_launch {
                     release_main_window_later(window, false);
                 } else {
-                    let _ = window.show();
-                    let _ = window.set_focus();
+                    present_main_window(&window);
                 }
             }
 
@@ -206,12 +221,13 @@ pub fn run() {
                 }
                 if let Err(error) = start_bot(core.clone()).await {
                     app_log::error(format_args!("Discord bot did not start: {error:#}"));
-                    core.bot_status.write().await.error = Some(error.to_string());
+                    core.set_alert("discord", Some(error.to_string())).await;
                 }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            channel_cleanup::clean_channel_now,
             commands::music_queue::get_music_queue,
             commands::music_queue::move_music_queue,
             commands::music_queue::remove_music_queue,
@@ -242,6 +258,7 @@ pub fn run() {
             voice_scan::download_voice_model,
             get_bootstrap,
             get_runtime_status,
+            commands::dismiss_session_alert,
             open_log_folder,
             remove_queued_media,
             preview_output_sample,
@@ -327,6 +344,10 @@ pub fn run() {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .shutdown();
+                if let Err(error) = app_log::end_session(&core.data_directory) {
+                    app_log::warn(format_args!("Could not clear the session marker: {error}"));
+                }
+                app_log::info("Relay exited cleanly");
             }
         });
 }
@@ -803,7 +824,9 @@ fn show_main_window(app: &tauri::AppHandle, page: Option<&'static str>) {
 
 fn present_main_window(window: &WebviewWindow) {
     let _ = window.unminimize();
-    let _ = window.show();
+    if window.show().is_ok() {
+        app_log::window_shown();
+    }
     let _ = window.set_focus();
 }
 

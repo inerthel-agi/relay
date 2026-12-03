@@ -101,3 +101,64 @@ test("a rejected tray action displays its translated error", async () => {
   assert.equal(actionError.hidden, false);
   assert.equal(actionError.textContent, "Échec de l’action · Panique");
 });
+
+test("the session dismiss button clears its row and the tray error only when no other alert remains", async () => {
+  const panel = fs.readFileSync(__dirname + "/../gui/panel.js", "utf8");
+  const { alertLines } = require("../gui/diagnostics.mjs");
+  const { fr } = require("../gui/translations.mjs").translations;
+  const nodes = new Map();
+  function element(tag) {
+    const classes = new Set();
+    return {
+      tag, classes, children: [], dataset: {}, handlers: {},
+      classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); } },
+      setAttribute() {}, toggleAttribute() {},
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+      addEventListener(event, callback) { this.handlers[event] = callback; },
+    };
+  }
+  function lookup(id) {
+    if (!nodes.has(id)) nodes.set(id, element("div"));
+    return nodes.get(id);
+  }
+  const session = { source: "session", message: "previousUncleanExit", atMs: 1 };
+  const cleanup = { source: "cleanup", message: "cleanupReadFailed", atMs: 2 };
+  const status = { bot: { connected: true, alerts: [] }, server: { connected: true, overlayClients: 0 }, widget: {}, notificationWidget: {} };
+  const calls = [];
+  const ui = vm.createContext({
+    document: { createElement: element, querySelector: lookup }, $: lookup, alertLines,
+    t: (key) => fr[key], locale: "fr", translate: (key) => key,
+    invoke: async (...args) => {
+      calls.push(args);
+      status.bot.alerts = status.bot.alerts.filter((a) => a.source !== "session");
+    },
+    refreshRuntimeStatus: refresh,
+  });
+  vm.runInContext(panel.slice(panel.indexOf("function renderStatusAlerts("), panel.indexOf("function setBotStatus(")), ui);
+  vm.runInContext(traySource.slice(traySource.indexOf("const elements ="), traySource.indexOf("let refreshGeneration")), ui);
+  function refresh() {
+    ui.renderStatusAlerts(status.bot.alerts, String);
+    ui.render(status);
+  }
+
+  for (const otherAlerts of [[cleanup], []]) {
+    status.bot.alerts = [...otherAlerts, session];
+    refresh();
+    const list = lookup("#runtime-alert-list");
+    const tray = lookup("#relay-indicator");
+    const buttons = () => list.children.flatMap((row) => row.children.filter((child) => child.tag === "button"));
+    assert.equal(tray.classes.has("is-error"), true);
+    assert.equal(buttons().length, 1);
+    const button = buttons()[0];
+    assert.equal(button.type, "button");
+    assert.equal(button.textContent, fr.dismissSessionAlert);
+    assert.ok(list.children.at(-1).children.includes(button));
+    await button.handlers.click();
+    assert.deepEqual(calls.pop(), ["dismiss_session_alert"]);
+    assert.equal(buttons().length, 0);
+    assert.equal(list.children.length, otherAlerts.length);
+    assert.equal(lookup("#runtime-alerts").hidden, otherAlerts.length === 0);
+    assert.equal(tray.classes.has("is-error"), otherAlerts.length > 0);
+  }
+});

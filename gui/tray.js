@@ -207,7 +207,7 @@ function render(status) {
   const state = outputsPaused ? "paused" : relayOnline ? "live" : status.server.connected ? "offline" : "problem";
   elements.indicator.dataset.state = state;
   elements.indicator.classList.toggle("is-online", relayOnline);
-  elements.indicator.classList.toggle("is-error", !status.server.connected || Boolean(status.bot.error));
+  elements.indicator.classList.toggle("is-error", !status.server.connected || Boolean(status.bot.alerts?.length));
   elements.stateLabel.textContent = translate(state);
   elements.discordDot.dataset.state = status.bot.connected ? "on" : "off";
   elements.serverDot.dataset.state = status.server.connected ? "on" : "off";
@@ -217,7 +217,7 @@ function render(status) {
   elements.resumeIcon.toggleAttribute("hidden", !outputsPaused);
 
   elements.discordStatus.textContent = translate(status.bot.connected ? "online" : "offline");
-  elements.discordDetail.textContent = status.bot.username || status.bot.error || translate("waitingDiscord");
+  elements.discordDetail.textContent = status.bot.connected && status.bot.username || translate("waitingDiscord");
   elements.serverStatus.textContent = translate(status.server.connected ? "online" : "offline");
   elements.serverDetail.textContent = `${status.server.overlayClients} ${translate(status.server.overlayClients === 1 ? "output" : "outputs")}`;
 

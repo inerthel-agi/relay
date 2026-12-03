@@ -419,6 +419,7 @@ async fn serves_authenticated_overlay_and_broadcasts_under_load() {
 
     for index in 0..300 {
         let event = MediaEvent {
+            display_ticket: None,
             kind: MediaKind::Image,
             guild_tag: None,
             url: format!("https://cdn.discordapp.com/test/{index}.png"),
@@ -1016,6 +1017,7 @@ async fn send_test_clock(client: &mut TestWebSocket, busy: bool) {
 
 fn test_media(kind: MediaKind, id: &str) -> MediaEvent {
     MediaEvent {
+        display_ticket: None,
         kind,
         guild_tag: None,
         url: format!("https://cdn.discordapp.com/{id}"),

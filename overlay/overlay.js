@@ -1305,6 +1305,9 @@ function revealMedia({ timed = false } = {}) {
     return;
   }
   activeVisual.classList.add("is-visible");
+  if (!isPreview && currentMedia.displayTicket != null && socket?.readyState === 1) {
+    socket.send(JSON.stringify({ type: "mediaDisplayed", payload: currentMedia.displayTicket }));
+  }
   positionMediaText();
   if (!audioMediaTextElement.hidden) audioMediaTextElement.classList.add("is-visible");
   if (timed) {

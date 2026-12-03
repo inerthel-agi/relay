@@ -172,15 +172,21 @@ pub struct AppConfig {
     /// The Relay channel: its messages become notifications and its media go to OBS.
     pub watched_channel_id: String,
     /// More channels fed like the Relay channel, usually in other servers of
-    /// the same bot. Cleanup, the welcome message, lock, AutoMod and `/relay`
+    /// the same bot. Cleanup, lock, AutoMod and `/relay`
     /// commands stay on the Relay channel and its server.
     pub extra_relay_channel_ids: Vec<String>,
     /// Former separate message channel. Only kept, with its cleanup settings,
     /// while it differs from `watched_channel_id` and the user has not chosen one.
     pub former_message_channel_id: String,
     pub media_cleanup_enabled: bool,
+    /// Read-only protection inherited from the saved Relay channel settings.
+    #[serde(
+        deserialize_with = "read_legacy_welcome_id",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub media_welcome_message_id: String,
     pub former_message_cleanup_enabled: bool,
+    #[serde(deserialize_with = "read_legacy_welcome_id")]
     pub former_message_welcome_message_id: String,
     pub music_channel_id: String,
     /// More music request channels, usually in other servers of the same bot.
@@ -392,24 +398,26 @@ impl AppConfig {
         }
         validate_channel_id(&self.watched_channel_id, "watched")?;
         validate_channel_id(&self.former_message_channel_id, "message")?;
-        for (enabled, channel, welcome) in [
-            (
-                self.media_cleanup_enabled,
-                &self.watched_channel_id,
-                &self.media_welcome_message_id,
-            ),
+        for (enabled, channel) in [
+            (self.media_cleanup_enabled, &self.watched_channel_id),
             (
                 self.former_message_cleanup_enabled,
                 &self.former_message_channel_id,
-                &self.former_message_welcome_message_id,
             ),
         ] {
             if enabled && channel.parse::<u64>().ok().filter(|id| *id > 0).is_none() {
                 bail!("24-hour cleanup requires a valid channel.");
             }
-            if !welcome.is_empty() && welcome.parse::<u64>().ok().filter(|id| *id > 0).is_none() {
-                bail!("The protected welcome message ID is invalid.");
-            }
+        }
+        if !self.former_message_welcome_message_id.is_empty()
+            && self
+                .former_message_welcome_message_id
+                .parse::<u64>()
+                .ok()
+                .filter(|id| *id > 0)
+                .is_none()
+        {
+            bail!("The protected welcome message ID is invalid.");
         }
         validate_channel_id(&self.music_channel_id, "music")?;
         validate_channel_id(&self.music_welcome_message_id, "welcome message")?;
@@ -634,6 +642,19 @@ impl AppConfig {
         )
     }
 
+    pub fn set_relay_channel(&mut self, channel_id: String) {
+        if channel_id != self.watched_channel_id {
+            self.media_welcome_message_id.clear();
+            self.watched_channel_id = channel_id;
+        }
+    }
+
+    fn adopt_former_message_channel(&mut self) {
+        self.watched_channel_id = std::mem::take(&mut self.former_message_channel_id);
+        self.media_cleanup_enabled = self.former_message_cleanup_enabled;
+        self.media_welcome_message_id = std::mem::take(&mut self.former_message_welcome_message_id);
+    }
+
     /// Folds the former message channel into the Relay channel when that loses
     /// nothing: only one was set, or both were the same. Two different channels
     /// stay untouched until `choose_relay_channel`. Returns whether it changed.
@@ -642,10 +663,7 @@ impl AppConfig {
             return false;
         }
         if self.watched_channel_id.is_empty() {
-            self.watched_channel_id = std::mem::take(&mut self.former_message_channel_id);
-            self.media_cleanup_enabled = self.former_message_cleanup_enabled;
-            self.media_welcome_message_id =
-                std::mem::take(&mut self.former_message_welcome_message_id);
+            self.adopt_former_message_channel();
         } else if self.watched_channel_id == self.former_message_channel_id {
             self.media_cleanup_enabled |= self.former_message_cleanup_enabled;
             if self.media_welcome_message_id.is_empty() {
@@ -665,10 +683,7 @@ impl AppConfig {
             bail!("There is no Relay channel choice to make.");
         }
         if channel_id == self.former_message_channel_id {
-            self.watched_channel_id = std::mem::take(&mut self.former_message_channel_id);
-            self.media_cleanup_enabled = self.former_message_cleanup_enabled;
-            self.media_welcome_message_id =
-                std::mem::take(&mut self.former_message_welcome_message_id);
+            self.adopt_former_message_channel();
         } else if channel_id != self.watched_channel_id {
             bail!("Choose one of the two former Relay channels.");
         }
@@ -745,6 +760,18 @@ fn validate_widget_size(width: f64, height: f64) -> Result<()> {
 
 fn is_main_or_extra(channel_id: &str, main: &str, extras: &[String]) -> bool {
     !channel_id.is_empty() && (main == channel_id || extras.iter().any(|id| id == channel_id))
+}
+
+fn read_legacy_welcome_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(input)? {
+        serde_json::Value::String(id)
+            if id.bytes().all(|b| b.is_ascii_digit())
+                && id.parse::<u64>().is_ok_and(|id| id > 0) =>
+        {
+            id
+        }
+        _ => String::new(),
+    })
 }
 
 fn validate_channel_id(channel_id: &str, label: &str) -> Result<()> {
@@ -837,8 +864,11 @@ pub fn migrate_legacy_config(config_directory: &Path) -> Result<()> {
                         || !config.former_message_channel_id.is_empty())
                 {
                     current.watched_channel_id = config.watched_channel_id;
+                    current.media_welcome_message_id = config.media_welcome_message_id;
                     if current.former_message_channel_id.is_empty() {
                         current.former_message_channel_id = config.former_message_channel_id;
+                        current.former_message_welcome_message_id =
+                            config.former_message_welcome_message_id;
                     }
                     current.unify_relay_channels();
                     store.save(&current)?;

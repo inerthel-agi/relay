@@ -70,7 +70,14 @@ function finishCurrent() {
 }
 
 function reveal(element) {
-  window.requestAnimationFrame(() => element.classList.add("is-visible"));
+  const sticker = currentSticker;
+  window.requestAnimationFrame(() => {
+    if (sticker !== currentSticker) return;
+    element.classList.add("is-visible");
+    if (element === stickerElement && sticker?.displayTicket != null && socket?.readyState === 1) {
+      socket.send(JSON.stringify({ type: "mediaDisplayed", payload: sticker.displayTicket }));
+    }
+  });
   const duration = Math.min(60000, Math.max(1000, Number(config.stickerDurationMs) || 8000));
   displayTimer = window.setTimeout(finishCurrent, duration);
 }

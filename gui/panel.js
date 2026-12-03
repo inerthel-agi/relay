@@ -2,7 +2,7 @@ import { initializePresetControls } from "./output-presets.mjs";
 import { initializeModules, confirmInline } from "./modules.mjs";
 import { filterConceptsToLines, filterRoleIds, filterRoleIdsToInput, filterWordsToConcepts, privacyListFromInput, privacyListToInput, refusedFilterWords } from "./privacy-filters.mjs";
 import { appendChangelogMarkdown, changelogBodyForLanguage, parseChangelogReleases } from "./changelog-markdown.mjs";
-import { buildDiagnosticReport, sanitizeDiagnosticText, translatedError } from "./diagnostics.mjs";
+import { alertLines, buildDiagnosticReport, cleanupView, runtimeMessage, sanitizeDiagnosticText, translatedError } from "./diagnostics.mjs";
 import { initializeCustomCommands } from "./custom-commands.mjs";
 import { initializeOverview, readStorage } from "./overview.mjs";
 import { initializeSettingsSearch } from "./settings-search.mjs";
@@ -99,7 +99,6 @@ const relayChannelChoiceElement = $("#relay-channel-choice");
 const keepMediaChannelButton = $("#relay-channel-keep-media");
 const keepMessageChannelButton = $("#relay-channel-keep-messages");
 const mediaCleanupEnabledElement = $("#media-cleanup-enabled");
-const mediaWelcomeMessageElement = $("#media-welcome-message");
 const musicChannelElement = $("#music-channel");
 const musicWelcomeElement = $("#music-welcome-message");
 const musicCleanupEnabledElement = $("#music-cleanup-enabled");
@@ -1071,9 +1070,50 @@ function navigateHistory(offset) {
   showPage(navigationHistory[navigationHistoryIndex], { recordHistory: false });
 }
 
+function renderStatusAlerts(alerts, date) {
+  const messages = alertLines(alerts, t, date);
+  const sessionIndex = alerts.findIndex((alert) => alert.source === "session");
+  const list = $("#runtime-alert-list");
+  const signature = JSON.stringify([locale, messages, sessionIndex]);
+  if (list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  list.replaceChildren(...messages.map((text, index) => {
+    const row = document.createElement("li");
+    row.textContent = text;
+    if (index === sessionIndex) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button button--quiet";
+      button.textContent = t("dismissSessionAlert");
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await invoke("dismiss_session_alert");
+          await refreshRuntimeStatus();
+        } catch (error) {
+          notify("error", String(error));
+        } finally {
+          button.disabled = false;
+        }
+      });
+      row.append(" ", button);
+    }
+    return row;
+  }));
+  $("#runtime-alerts").hidden = !messages.length;
+}
+
 function setBotStatus(status) {
   botStatusElement.classList.toggle("is-online", status.connected);
-  botLabelElement.textContent = status.connected ? status.username : status.error ? translatedError(status.error, t) : t("botOffline");
+  const gateway = status.alerts?.find((alert) => alert.source === "discord");
+  botLabelElement.textContent = status.connected ? status.username || t("statusOnline")
+    : gateway ? runtimeMessage(gateway.message, t) : t("botOffline");
+  const date = (ms) => new Date(ms).toLocaleString(locale);
+  renderStatusAlerts(status.alerts || [], date);
+  const view = cleanupView(status, bootstrap?.config, channelElement.value, mediaCleanupEnabledElement.checked, t, date);
+  const summary = $("#channel-cleanup-status");
+  if (summary.textContent !== view.text) summary.textContent = view.text;
+  $("#channel-cleanup-now").disabled = !view.canRun;
   botAvatarElement.hidden = !status.displayAvatarUrl;
   if (status.displayAvatarUrl) {
     botAvatarElement.src = status.displayAvatarUrl;
@@ -1281,7 +1321,6 @@ function finishFormSave(form, revision, stateElement) {
 function applyConfig(config) {
   const drafts = [...dirtyForms].map(captureFormDraft);
   mediaCleanupEnabledElement.checked = Boolean(config.mediaCleanupEnabled);
-  mediaWelcomeMessageElement.value = config.mediaWelcomeMessageId || "";
   durationElement.value = String(config.displayDurationMs / 1000);
   gifDurationElement.value = String((config.gifDurationMs ?? config.displayDurationMs) / 1000);
   stickerDurationElement.value = String((config.stickerDurationMs ?? 8000) / 1000);
@@ -1946,12 +1985,12 @@ function connectPanelSocket() {
 
 function applyBootstrap(nextBootstrap, reconnect = false) {
   bootstrap = nextBootstrap;
-  setBotStatus(bootstrap.bot);
   setServerStatus(bootstrap.server);
   setCredentials(bootstrap.credentials);
   setWidgetState(bootstrap.widget);
   setNotificationWidgetState(bootstrap.notificationWidget);
   applyConfig(bootstrap.config);
+  setBotStatus(bootstrap.bot);
   if (bootstrap.unavailableShortcuts?.length) {
     const names = bootstrap.unavailableShortcuts.map((key) => t(key)).join(", ");
     setSaveState(mediaSaveStateElement, "error", names + " — " + t("shortcutInvalid"));
@@ -1999,7 +2038,6 @@ function readConfigDraft(form, filterOnly = false) {
     const draft = {
       ...extraChannelIds,
       mediaCleanupEnabled: mediaCleanupEnabledElement.checked,
-      mediaWelcomeMessageId: mediaWelcomeMessageElement.value.trim(),
       musicChannelId: musicChannelElement.value,
       musicWelcomeMessageId: musicWelcomeElement.value.trim(),
       musicCleanupEnabled: musicCleanupEnabledElement.checked,
@@ -2077,9 +2115,9 @@ async function saveConfig(stateElement, form, filterOnly = false) {
     await queueConfigSave(async () => {
       // The backend accepts a full config. Merge only this form's captured fields.
       const current = await invoke("get_bootstrap");
-      const nextBootstrap = await invoke("apply_config", {
-        config: { ...current.config, ...draft },
-      });
+      const config = { ...current.config, ...draft };
+      delete config.mediaWelcomeMessageId;
+      const nextBootstrap = await invoke("apply_config", { config });
       let complete = !filterOnly;
       if (filterOnly) {
         try {
@@ -2468,6 +2506,21 @@ musicForm.addEventListener("submit", async (event) => {
   } finally {
     youtubeApiKeyElement.value = "";
   }
+});
+
+for (const control of [channelElement, mediaCleanupEnabledElement]) {
+  control.addEventListener("change", () => { if (bootstrap?.bot) setBotStatus(bootstrap.bot); });
+}
+$("#channel-cleanup-now").addEventListener("click", async () => {
+  const button = $("#channel-cleanup-now");
+  button.disabled = true;
+  try {
+    await invoke("clean_channel_now", { channelId: channelElement.value });
+    $("#channel-cleanup-status").textContent = t("cleanupRunning");
+  } catch (error) {
+    $("#channel-cleanup-status").textContent = runtimeMessage(String(error), t);
+  }
+  // The next status poll re-enables the button when the pass finishes.
 });
 
 let musicCleanupToken;

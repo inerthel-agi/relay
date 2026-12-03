@@ -402,6 +402,7 @@ fn nuke_command_requires_a_text_or_announcement_channel() {
 fn nuke_replaces_configured_channel_references() {
     let mut config = AppConfig {
         watched_channel_id: "1".into(),
+        media_welcome_message_id: "7".into(),
         former_message_channel_id: "1".into(),
         music_channel_id: "2".into(),
         honeypot_channel_id: "1".into(),
@@ -415,6 +416,7 @@ fn nuke_replaces_configured_channel_references() {
     replace_configured_channel_id(&mut config, ChannelId::new(1), ChannelId::new(3));
 
     assert_eq!(config.watched_channel_id, "3");
+    assert!(config.media_welcome_message_id.is_empty());
     assert_eq!(config.former_message_channel_id, "3");
     assert_eq!(config.music_channel_id, "2");
     assert_eq!(config.honeypot_channel_id, "3");
@@ -2166,21 +2168,49 @@ async fn a_gif_dropped_for_an_unknown_member_age_is_logged_once() {
     assert_eq!(logged, 1, "{entries:?}");
 }
 
+#[test]
+fn dismissing_the_previous_session_alert_preserves_active_failures() {
+    let mut status = BotStatus::default();
+    status.set_alert("session", Some("previousUncleanExit".into()));
+    status.dismiss_session_alert();
+    assert!(status.alerts.is_empty());
+    status.set_alert("cleanup", Some("cleanupReadFailed".into()));
+    let at = status.alerts[0].at_ms;
+    status.set_alert("session", Some("previousUncleanExit".into()));
+    status.dismiss_session_alert();
+    status.dismiss_session_alert();
+    assert_eq!(status.alerts.len(), 1);
+    assert_eq!(status.alert("cleanup"), Some("cleanupReadFailed"));
+    assert_eq!(status.alerts[0].at_ms, at);
+}
+
 #[tokio::test]
 async fn a_failed_action_error_clears_when_the_same_action_succeeds() {
     let (_directory, core) = relay_core(relay_config()).await;
-    let error = || async { core.bot_status.read().await.error.clone() };
-    report_action_result(&core, true, PRIVACY_DELETION_FAILED).await;
-    assert_eq!(error().await.as_deref(), Some(PRIVACY_DELETION_FAILED));
-    // Another action's success says nothing about this one.
-    report_action_result(&core, false, AI_IMAGE_DELETION_FAILED).await;
-    assert_eq!(error().await.as_deref(), Some(PRIVACY_DELETION_FAILED));
-    report_action_result(&core, false, PRIVACY_DELETION_FAILED).await;
-    assert_eq!(error().await, None);
-    // A warning that is still true stays.
-    core.bot_status.write().await.error = Some(MISSING_CHANNEL_WARNING.into());
-    report_action_result(&core, false, AUTOMATIC_TIMEOUT_FAILED).await;
-    assert_eq!(error().await.as_deref(), Some(MISSING_CHANNEL_WARNING));
+    report_action_result(&core, true, "privacyDelete", PRIVACY_DELETION_FAILED).await;
+    let first = core.bot_status.read().await.alerts[0].at_ms;
+    report_action_result(&core, true, "imageDelete", AI_IMAGE_DELETION_FAILED).await;
+    report_action_result(&core, true, "privacyDelete", PRIVACY_DELETION_FAILED).await;
+    {
+        let status = core.bot_status.read().await;
+        assert_eq!(status.alerts.len(), 2);
+        assert!(first > 0);
+        assert_eq!(status.alerts[0].at_ms, first);
+    }
+    report_action_result(&core, false, "imageDelete", AI_IMAGE_DELETION_FAILED).await;
+    assert_eq!(
+        core.bot_status.read().await.alert("privacyDelete"),
+        Some(PRIVACY_DELETION_FAILED)
+    );
+    report_action_result(&core, false, "privacyDelete", PRIVACY_DELETION_FAILED).await;
+    assert!(core.bot_status.read().await.alerts.is_empty());
+    core.set_alert("channelAccess", Some(MISSING_CHANNEL_WARNING.into()))
+        .await;
+    report_action_result(&core, false, "moderationTimeout", AUTOMATIC_TIMEOUT_FAILED).await;
+    assert_eq!(
+        core.bot_status.read().await.alert("channelAccess"),
+        Some(MISSING_CHANNEL_WARNING)
+    );
 }
 
 #[tokio::test]
@@ -2658,4 +2688,22 @@ fn music_texts_are_cut_within_discord_limits_with_an_ellipsis() {
     );
     // Multibyte text of exactly the limit is not cut.
     assert_eq!(truncate_text(&"é".repeat(5), 5), "ééééé");
+}
+
+#[test]
+fn gateway_disconnect_and_resume_preserve_other_alerts_and_reset_the_connection_clock() {
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    let mut status = BotStatus::default();
+    status.set_alert("imageCheck", Some("imageCheckUnavailable".into()));
+    set_gateway_connection(&mut status, true, &tx);
+    let first = *rx.borrow();
+    assert!(first.is_some() && status.connected);
+    set_gateway_connection(&mut status, true, &tx);
+    assert_eq!(*rx.borrow(), first);
+    set_gateway_connection(&mut status, false, &tx);
+    assert!(!status.connected && rx.borrow().is_none());
+    assert_eq!(status.alert("discord"), Some("discordReconnecting"));
+    set_gateway_connection(&mut status, true, &tx);
+    assert!(status.connected && status.alert("discord").is_none());
+    assert_eq!(status.alert("imageCheck"), Some("imageCheckUnavailable"));
 }

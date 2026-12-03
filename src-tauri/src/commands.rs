@@ -80,8 +80,6 @@ pub struct PanelConfig {
     #[serde(default)]
     media_cleanup_enabled: bool,
     #[serde(default)]
-    media_welcome_message_id: String,
-    #[serde(default)]
     music_channel_id: String,
     #[serde(default)]
     extra_music_channel_ids: Vec<String>,
@@ -171,6 +169,12 @@ pub async fn get_bootstrap(
     core: State<'_, Arc<AppCore>>,
 ) -> Result<Bootstrap, String> {
     build_bootstrap(&app, &core).await.map_err(display_error)
+}
+
+#[tauri::command]
+pub async fn dismiss_session_alert(core: State<'_, Arc<AppCore>>) -> Result<(), String> {
+    core.bot_status.write().await.dismiss_session_alert();
+    Ok(())
 }
 
 #[tauri::command]
@@ -713,23 +717,6 @@ pub async fn apply_config(
         &config.music_welcome_message_id,
         &config.music_channel_id,
     )?;
-    config.media_welcome_message_id = crate::channel_cleanup::welcome_message_id(
-        &config.media_welcome_message_id,
-        &config.watched_channel_id,
-    )?;
-    if config.media_cleanup_enabled
-        && (!previous.media_cleanup_enabled
-            || previous.watched_channel_id != config.watched_channel_id
-            || previous.media_welcome_message_id != config.media_welcome_message_id)
-    {
-        crate::channel_cleanup::verify_welcome(
-            &core,
-            true,
-            &config.watched_channel_id,
-            &config.media_welcome_message_id,
-        )
-        .await?;
-    }
     if crate::music_cleanup::requires_verification(
         &previous,
         config.music_cleanup_enabled,
@@ -759,10 +746,9 @@ pub async fn apply_config(
     }
     let next = core
         .update_config(|current| {
-            current.watched_channel_id = config.watched_channel_id;
+            current.set_relay_channel(config.watched_channel_id);
             current.extra_relay_channel_ids = config.extra_relay_channel_ids;
             current.media_cleanup_enabled = config.media_cleanup_enabled;
-            current.media_welcome_message_id = config.media_welcome_message_id;
             current.unify_relay_channels();
             current.music_channel_id = config.music_channel_id;
             current.extra_music_channel_ids = config.extra_music_channel_ids;
@@ -947,10 +933,10 @@ pub async fn save_custom_commands(
         Err(_) => {
             if sync_relay_command_schema(&core, &previous).await.is_err() {
                 crate::app_log::error("Custom command rollback failed.");
-                core.bot_status.write().await.error = Some(
+                core.set_alert("commandSchema", Some(
                     "Custom command rollback failed. Reconnect the Discord bot before retrying."
                         .into(),
-                );
+                )).await;
                 return Err(
                     "Unable to save custom commands or restore the previous Discord schema.".into(),
                 );
@@ -1357,6 +1343,7 @@ pub(crate) async fn emit_output_test(
             media: None,
             notification: None,
             sticker: Some(StickerEvent {
+                display_ticket: None,
                 id: "relay-test-sticker".into(),
                 name: "Relay sticker test".into(),
                 format: "png".into(),
@@ -1377,6 +1364,7 @@ pub(crate) async fn emit_output_test(
 
 fn test_media(kind: MediaKind, filename: &str, audio_id: Option<String>) -> MediaEvent {
     MediaEvent {
+        display_ticket: None,
         kind,
         guild_tag: None,
         url: "/overlay-assets/relay-radar.png".into(),

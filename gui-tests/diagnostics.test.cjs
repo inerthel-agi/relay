@@ -55,7 +55,7 @@ test("the report describes the setup without secrets or identifiers", () => {
     bootstrap: {
       config: { port: 4590, watchedChannelId: "123456789012345678", formerMessageChannelId: "", moderationEnabled: true },
       credentials: { configured: true, clientId: "987654321098765432", youtubeConfigured: false },
-      bot: { connected: false, error: "Disallowed gateway intents" },
+      bot: { connected: false, alerts: [{ source: "discord", atMs: 1, message: "Disallowed gateway intents" }, { source: "cleanup", atMs: 2, message: "Missing permission" }] },
       server: { connected: true, overlayClients: 2, outputs: { visual: { obsClients: 1, lastConnectedAt: 1 } } },
       overlayUrl: "http://localhost:4590/obs/visual?secret=private-secret",
       wsUrl: "ws://127.0.0.1:4590/ws?token=panel-token",
@@ -70,7 +70,8 @@ test("the report describes the setup without secrets or identifiers", () => {
   assert.match(report, /Version: 1\.3\.7/);
   assert.match(report, /Relay channel set: yes/);
   assert.match(report, /Relay channel choice pending: no/);
-  assert.match(report, /bot error: Disallowed gateway intents/);
+  assert.match(report, /1970-01-01T00:00:00\.001Z\] discord: Disallowed gateway intents/);
+  assert.match(report, /cleanup: Missing permission/);
   assert.match(report, /visual: obs 1, widget 0/);
   assert.match(report, /bot: to do/);
   assert.doesNotMatch(report, /reactions:/);
@@ -102,4 +103,33 @@ test("known errors use localized descriptions and unknown errors keep their deta
   const fr = require("../gui/translations.mjs").translations.fr;
   assert.equal(translatedError("Relay is paused.", (key) => fr[key]), fr.errPaused);
   assert.equal(translatedError("unrecognized failure", (key) => fr[key]), "unrecognized failure");
+});
+
+test("dated alerts keep their feature and use translated reasons", () => {
+  const { alertLines } = require("../gui/diagnostics.mjs");
+  const fr = require("../gui/translations.mjs").translations.fr;
+  assert.deepEqual(alertLines([
+    { source: "discord", atMs: 10, message: "discordReconnecting" },
+    { source: "imageCheck", atMs: 20, message: "imageCheckUnavailable" },
+  ], (k) => fr[k], String), [
+    "10 · Discord · " + fr.discordReconnecting, "20 · " + fr.aiImageGuard + " · " + fr.imageCheckUnavailable,
+  ]);
+});
+
+test("cleanup shows its last result and next pass and only enables the saved channel", () => {
+  const { cleanupView } = require("../gui/diagnostics.mjs");
+  const en = require("../gui/translations.mjs").translations.en;
+  const config = { watchedChannelId: "2", mediaCleanupEnabled: true };
+  const bot = { connected: true, alerts: [], cleanup: { lastAtMs: 100, deleted: 5, alreadyGone: 2, refused: 1, nextAtMs: 200 } };
+  const view = (channel, enabled) => cleanupView(bot, config, channel, enabled, (key) => en[key], String);
+  assert.deepEqual(view("2", true), { text: "Last pass 100. Deleted 5, already gone 2, skipped 1. Next pass 200.", canRun: true });
+  assert.equal(view("3", true).canRun, false);
+  assert.equal(view("2", false).canRun, false);
+  bot.cleanup.queued = true;
+  assert.equal(view("2", true).canRun, false);
+  bot.cleanup.queued = false;
+  bot.cleanup.running = true;
+  assert.equal(view("2", true).canRun, false);
+  bot.connected = false;
+  assert.match(view("2", true).text, /Bot offline/);
 });

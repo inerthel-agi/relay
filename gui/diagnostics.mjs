@@ -33,6 +33,54 @@ export function translatedError(error, t) {
   return key ? t(key) : String(error);
 }
 
+const runtimeMessages = new Set([
+  "discordReconnecting", "previousUncleanExit", "imageCheckUnavailable", "cleanupReadFailed",
+  "cleanupDeleteFailed", "cleanupSaveFirst", "botOffline",
+]);
+
+const alertAreas = {
+  discord: "navDiscord", channelAccess: "navDiscord", discordResponse: "navDiscordCommands",
+  commandSchema: "navDiscordCommands", customAck: "customCommands", customEdit: "customCommands",
+  customResponse: "customCommands", cleanup: "relayChannel", formerCleanup: "legacyCleanup",
+  imageCheck: "aiImageGuard", imageDelete: "aiImageGuard", privacyDelete: "navModeration",
+  moderationTimeout: "navModeration", honeypot: "honeypotChannel", honeypotNotice: "honeypotChannel",
+  youtubeKey: "navMusic", musicSearch: "navMusic", musicResults: "navMusic", clipModal: "navMusic",
+  loopButton: "navMusic", musicInteraction: "navMusic", musicModal: "navMusic",
+  musicAutoCleanup: "navMusic", musicPurge: "navMusic",
+};
+
+export function runtimeMessage(message, t) {
+  return runtimeMessages.has(message) ? t(message) : translatedError(message, t);
+}
+
+export function alertLines(alerts, t, date) {
+  return alerts.map(({ atMs, source, message }) => [
+    date(atMs), alertAreas[source] && t(alertAreas[source]), runtimeMessage(message, t),
+  ].filter(Boolean).join(" · "));
+}
+
+export function cleanupView(bot, config, channel, enabled, t, date) {
+  const cleanup = bot.cleanup || {};
+  const saved = Boolean(config?.mediaCleanupEnabled && channel && channel === config.watchedChannelId && enabled);
+  const busy = cleanup.running || cleanup.queued;
+  const lines = [];
+  if (cleanup.lastAtMs && (!cleanup.channelId || cleanup.channelId === channel)) {
+    lines.push(t("cleanupLastSweep").replace("{time}", date(cleanup.lastAtMs))
+      .replace("{deleted}", cleanup.deleted).replace("{gone}", cleanup.alreadyGone).replace("{refused}", cleanup.refused));
+  }
+  if (!saved) {
+    lines.push(t(enabled ? "cleanupSaveFirst" : "cleanupOff"));
+  } else if (!bot.connected) {
+    lines.push(t("botOffline"));
+  } else {
+    if (busy) lines.push(t("cleanupRunning"));
+    const error = bot.alerts?.find((alert) => alert.source === "cleanup");
+    if (error) lines.push(runtimeMessage(error.message, t));
+    if (cleanup.nextAtMs && !busy) lines.push(t("cleanupNextSweep").replace("{time}", date(cleanup.nextAtMs)));
+  }
+  return { text: lines.join(" "), canRun: saved && bot.connected && !busy };
+}
+
 // Removes anything that could identify or unlock the user's setup.
 export function sanitizeDiagnosticText(value) {
   return String(value ?? "")
@@ -66,7 +114,8 @@ export function buildDiagnosticReport({ version, bootstrap = {}, interfaceState 
     "Discord",
     `  credentials saved: ${yesNo(bootstrap.credentials?.configured)}`,
     `  bot connected: ${yesNo(bootstrap.bot?.connected)}`,
-    `  bot error: ${sanitizeDiagnosticText(bootstrap.bot?.error) || "none"}`,
+    ...(bootstrap.bot?.alerts || []).map(({ atMs, source, message }) =>
+      `  [${new Date(atMs).toISOString()}] ${source}: ${sanitizeDiagnosticText(message)}`),
     `  visible channels: ${(bootstrap.channels || []).length}`,
     `  Relay channel set: ${yesNo(config.watchedChannelId)}`,
     `  Relay channel choice pending: ${yesNo(config.watchedChannelId && config.formerMessageChannelId && config.watchedChannelId !== config.formerMessageChannelId)}`,

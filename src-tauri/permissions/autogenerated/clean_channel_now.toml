@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clean-channel-now"
+description = "Enables the clean_channel_now command without any pre-configured scope."
+commands.allow = ["clean_channel_now"]
+
+[[permission]]
+identifier = "deny-clean-channel-now"
+description = "Denies the clean_channel_now command without any pre-configured scope."
+commands.deny = ["clean_channel_now"]

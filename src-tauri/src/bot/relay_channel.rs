@@ -276,6 +276,7 @@ async fn relay_channel_message(
         core.submit_sticker_with_ticket_and_roles(
             stage_ticket,
             StickerEvent {
+                display_ticket: None,
                 id: sticker.id.to_string(),
                 name: sticker.name.clone(),
                 format: format.into(),
@@ -302,6 +303,7 @@ async fn relay_channel_message(
             None
         };
         let mut event = MediaEvent {
+            display_ticket: None,
             kind,
             url: attachment.url.clone(),
             proxy_url: attachment.proxy_url.clone(),

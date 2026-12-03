@@ -1337,13 +1337,18 @@ pub async fn handle_custom_component(
     let Some((confirm, token)) = parse_component_action(&component.data.custom_id) else {
         return false;
     };
-    if component
+    let failed = component
         .create_response(&context.http, CreateInteractionResponse::Acknowledge)
         .await
-        .is_err()
-    {
-        core.bot_status.write().await.error =
-            Some("Discord did not acknowledge a custom command confirmation.".into());
+        .is_err();
+    crate::bot::report_action_result(
+        core,
+        failed,
+        "customAck",
+        "Discord did not acknowledge a custom command confirmation.",
+    )
+    .await;
+    if failed {
         return true;
     }
 
@@ -1352,10 +1357,14 @@ pub async fn handle_custom_component(
         .content(response.content)
         .allowed_mentions(CreateAllowedMentions::new())
         .components(Vec::new());
-    if component.edit_response(&context.http, edit).await.is_err() {
-        core.bot_status.write().await.error =
-            Some("Discord did not update a custom command confirmation response.".into());
-    }
+    let failed = component.edit_response(&context.http, edit).await.is_err();
+    crate::bot::report_action_result(
+        core,
+        failed,
+        "customEdit",
+        "Discord did not update a custom command confirmation response.",
+    )
+    .await;
     true
 }
 

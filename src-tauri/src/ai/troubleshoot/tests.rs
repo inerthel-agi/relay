@@ -28,15 +28,16 @@ fn the_report_holds_states_counts_and_codes_but_nothing_private() {
         ..AppConfig::default()
     };
     config.moderation.trusted_user_ids = vec!["223456789012345678".into()];
-    let bot = BotStatus {
+    let mut bot = BotStatus {
         connected: false,
         username: Some("StreamBot#0001".into()),
         display_avatar_url: Some("https://cdn.discordapp.com/avatars/1/secretavatar.png".into()),
-        error: Some(
+        ..BotStatus::default()
+    };
+    bot.set_alert("discord", Some(
             r"Login failed: MTIzNDU2Nzg5MDEyMzQ1Njc4.GabcdE.secrettokenpartthatislong123 in C:\Users\alice\AppData"
                 .into(),
-        ),
-    };
+        ));
     let server = ServerStatus {
         connected: true,
         overlay_clients: 1,

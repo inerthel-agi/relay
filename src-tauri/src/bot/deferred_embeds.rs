@@ -292,6 +292,7 @@ pub(super) async fn submit_deferred_embeds(
             content_type = sniff_media_type(bytes, content_type);
         }
         let event = MediaEvent {
+            display_ticket: None,
             kind: MediaKind::Gif,
             url: embed.url,
             proxy_url: embed.proxy_url,

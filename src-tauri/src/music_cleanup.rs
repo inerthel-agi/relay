@@ -210,6 +210,7 @@ pub async fn delete(core: &AppCore, http: &Http, channel: u64, message: u64) {
     crate::bot::report_action_result(
         core,
         failed,
+        "musicAutoCleanup",
         "Music message cleanup failed. Check View Channel, Read Message History and Manage Messages permissions.",
     )
     .await;
@@ -360,6 +361,7 @@ pub async fn confirm_music_cleanup(
     crate::bot::report_action_result(
         &core,
         result.failed > 0,
+        "musicPurge",
         "Music cleanup stopped after a Discord deletion error. Check bot permissions.",
     )
     .await;

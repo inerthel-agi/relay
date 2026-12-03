@@ -143,3 +143,18 @@ test("returning to the current sticker port cancels a pending move", () => {
   assert.equal(sockets.length, 1);
   assert.deepEqual(delays, [1000]);
 });
+
+test("only a loaded Discord sticker acknowledges display, never its fallback", () => {
+  for (const loaded of [true, false]) {
+    const { elements, socket } = createHarness();
+    socket.emit("message", JSON.stringify({ type: "sticker", payload: {
+      format: "png", name: "Sample", url: "/sample.png", displayTicket: 55,
+    } }));
+    socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: true } }));
+    const acks = () => socket.sent.filter(({ type }) => type === "mediaDisplayed");
+    assert.deepEqual(acks(), []);
+    if (loaded) elements["#sticker"].onload();
+    else elements["#sticker"].onerror();
+    assert.deepEqual(acks(), loaded ? [{ type: "mediaDisplayed", payload: 55 }] : []);
+  }
+});

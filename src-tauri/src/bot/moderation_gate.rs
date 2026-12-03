@@ -184,7 +184,7 @@ pub(super) async fn block_and_delete_message_if_needed(
             .delete_message(http, message.id)
             .await
             .is_err();
-        report_action_result(core, failed, PRIVACY_DELETION_FAILED).await;
+        report_action_result(core, failed, "privacyDelete", PRIVACY_DELETION_FAILED).await;
     }
     follow_up_block(core, http, message, report, config).await;
     true
@@ -199,14 +199,16 @@ pub(super) const AUTOMATIC_TIMEOUT_FAILED: &str =
 
 /// Shows a failed Discord action in the panel until the same action succeeds
 /// again. Any other error message is left alone.
-pub(crate) async fn report_action_result(core: &AppCore, failed: bool, error: &'static str) {
-    let mut status = core.bot_status.write().await;
+pub(crate) async fn report_action_result(
+    core: &AppCore,
+    failed: bool,
+    source: &'static str,
+    error: &'static str,
+) {
     if failed {
         crate::app_log::warn(error);
-        status.error = Some(error.into());
-    } else if status.error.as_deref() == Some(error) {
-        status.error = None;
     }
+    core.set_alert(source, failed.then(|| error.into())).await;
 }
 
 /// AI image check of one media of a member, after the local scan. Returns
@@ -258,6 +260,14 @@ pub(super) async fn ai_image_check(
         &language,
     )
     .await;
+    match &outcome {
+        Outcome::Skip | Outcome::Hold(image_guard::HOLD_NOT_SENT) => {}
+        Outcome::Hold(image_guard::HOLD_UNCHECKED) => {
+            core.set_alert("imageCheck", Some("imageCheckUnavailable".into()))
+                .await
+        }
+        _ => core.set_alert("imageCheck", None).await,
+    }
     match outcome {
         Outcome::Skip | Outcome::Clear => false,
         Outcome::Release => {
@@ -278,7 +288,7 @@ pub(super) async fn ai_image_check(
                     .delete_message(http, message.id)
                     .await
                     .is_err();
-                report_action_result(core, failed, AI_IMAGE_DELETION_FAILED).await;
+                report_action_result(core, failed, "imageDelete", AI_IMAGE_DELETION_FAILED).await;
             }
             let report = privacy::PrivacyReport::suspicious(reason);
             follow_up_block(core, http, message, &report, &config).await;
@@ -381,7 +391,13 @@ async fn follow_up_block(
         if result.is_ok() {
             core.record_moderation(lane, LogAction::TimedOut, "escalation", Some(author_id));
         }
-        report_action_result(core, result.is_err(), AUTOMATIC_TIMEOUT_FAILED).await;
+        report_action_result(
+            core,
+            result.is_err(),
+            "moderationTimeout",
+            AUTOMATIC_TIMEOUT_FAILED,
+        )
+        .await;
     }
 }
 

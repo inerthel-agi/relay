@@ -18,3 +18,8 @@ pub fn now_secs() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+
+/// Discord snowflakes contain the creation time in milliseconds since 2015.
+pub fn discord_timestamp_ms(id: u64) -> u64 {
+    (id >> 22) + 1_420_070_400_000
+}

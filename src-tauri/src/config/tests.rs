@@ -16,7 +16,7 @@ fn creates_and_round_trips_default_config() {
         extra_relay_channel_ids: vec!["723456789012345678".into()],
         former_message_channel_id: "223456789012345678".into(),
         media_cleanup_enabled: true,
-        media_welcome_message_id: "623456789012345678".into(),
+        media_welcome_message_id: MEDIA_WELCOME.into(),
         former_message_cleanup_enabled: true,
         former_message_welcome_message_id: String::new(),
         music_channel_id: "323456789012345678".into(),
@@ -792,6 +792,51 @@ fn load_three_times(path: &Path) -> AppConfig {
 }
 
 #[test]
+fn invalid_legacy_welcome_ids_do_not_replace_the_saved_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let store = ConfigStore::new(path.clone());
+    for invalid in [
+        serde_json::json!("not-an-id"),
+        serde_json::json!("0"),
+        serde_json::json!("18446744073709551616"),
+        serde_json::json!(42),
+        serde_json::Value::Null,
+    ] {
+        let saved = serde_json::json!({
+            "watchedChannelId": MEDIA_CHANNEL, "mediaCleanupEnabled": true,
+            "mediaWelcomeMessageId": invalid, "port": 5001,
+        });
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let config = store.load().unwrap();
+        assert_eq!(config.watched_channel_id, MEDIA_CHANNEL);
+        assert!(config.media_cleanup_enabled);
+        assert_eq!(config.port, 5001);
+        assert!(config.media_welcome_message_id.is_empty());
+    }
+}
+
+#[test]
+fn the_legacy_welcome_belongs_to_the_saved_relay_channel() {
+    let mut config = AppConfig {
+        watched_channel_id: MEDIA_CHANNEL.into(),
+        media_welcome_message_id: MEDIA_WELCOME.into(),
+        ..AppConfig::default()
+    };
+    config.set_relay_channel(MEDIA_CHANNEL.into());
+    assert_eq!(config.media_welcome_message_id, MEDIA_WELCOME);
+    config.set_relay_channel(MESSAGE_CHANNEL.into());
+    assert!(config.media_welcome_message_id.is_empty());
+    config.set_relay_channel(MEDIA_CHANNEL.into());
+    assert!(
+        serde_json::to_value(&config)
+            .unwrap()
+            .get("mediaWelcomeMessageId")
+            .is_none()
+    );
+}
+
+#[test]
 fn a_single_former_message_channel_becomes_the_relay_channel() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.json");
@@ -860,6 +905,21 @@ fn two_identical_former_channels_are_unified() {
     assert!(config.former_message_channel_id.is_empty());
     assert!(config.media_cleanup_enabled);
     assert_eq!(config.media_welcome_message_id, MESSAGE_WELCOME);
+
+    // If both IDs were configured for this channel, the Relay setting already took precedence in 1.5.8.
+    write_former_config(
+        &path,
+        serde_json::json!({
+            "watchedChannelId": MEDIA_CHANNEL,
+            "ttsChannelId": MEDIA_CHANNEL,
+            "mediaWelcomeMessageId": MEDIA_WELCOME,
+            "ttsWelcomeMessageId": MESSAGE_WELCOME,
+        }),
+    );
+    assert_eq!(
+        load_three_times(&path).media_welcome_message_id,
+        MEDIA_WELCOME
+    );
 }
 
 #[test]
@@ -879,6 +939,7 @@ fn two_different_former_channels_wait_for_an_explicit_choice() {
     let config = load_three_times(&path);
     assert_saved_with_current_names(&path);
     assert!(config.relay_channel_conflict());
+    assert_eq!(config.former_message_welcome_message_id, MESSAGE_WELCOME);
     assert_eq!(config.watched_channel_id, MEDIA_CHANNEL);
     assert_eq!(config.former_message_channel_id, MESSAGE_CHANNEL);
     assert!(config.former_message_cleanup_enabled);
@@ -1090,7 +1151,9 @@ fn legacy_directory_migration_never_brings_back_a_former_message_channel() {
         &legacy_directory.join("config.json"),
         serde_json::json!({
             "watchedChannelId": "523456789012345678",
+            "mediaWelcomeMessageId": MEDIA_WELCOME,
             "ttsChannelId": MESSAGE_CHANNEL,
+            "ttsWelcomeMessageId": MESSAGE_WELCOME,
         }),
     );
     ConfigStore::new(relay_directory.join("config.json"))
@@ -1115,6 +1178,8 @@ fn legacy_directory_migration_never_brings_back_a_former_message_channel() {
     migrate_legacy_config(&relay_directory).unwrap();
     let config = load_three_times(&relay_directory.join("config.json"));
     assert_eq!(config.watched_channel_id, "523456789012345678");
+    assert_eq!(config.media_welcome_message_id, MEDIA_WELCOME);
+    assert_eq!(config.former_message_welcome_message_id, MESSAGE_WELCOME);
     assert_eq!(config.former_message_channel_id, MESSAGE_CHANNEL);
     assert!(config.relay_channel_conflict());
     // Once chosen, later launches keep the choice.

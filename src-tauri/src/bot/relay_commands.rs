@@ -157,9 +157,16 @@ pub async fn sync_relay_command_schema(core: &Arc<AppCore>, config: &AppConfig) 
     if !core.bot_status.read().await.connected {
         bail!("the Discord bot is not connected");
     }
-    Command::set_global_commands(&http, vec![relay_command(config)])
-        .await
-        .context("failed to synchronize the Relay command schema")?;
+    let result = Command::set_global_commands(&http, vec![relay_command(config)]).await;
+    core.set_alert(
+        "commandSchema",
+        result
+            .as_ref()
+            .err()
+            .map(|error| format!("Command registration failed: {error}")),
+    )
+    .await;
+    result.context("failed to synchronize the Relay command schema")?;
     Ok(())
 }
 
@@ -254,7 +261,7 @@ pub(super) async fn handle_relay(
             if config.relay_channel_conflict() {
                 return Ok(RELAY_CHANNEL_CHOICE_PENDING.into());
             }
-            core.update_config(|config| config.watched_channel_id = channel_id.clone())
+            core.update_config(|config| config.set_relay_channel(channel_id.clone()))
                 .await?;
             Ok(format!(
                 "Relay channel set to <#{channel_id}>. Its messages and media are relayed."
@@ -703,8 +710,8 @@ pub(super) fn replace_configured_channel_id(
     let old_channel_id = old_channel_id.to_string();
     let replacement_channel_id = replacement_channel_id.to_string();
     if config.watched_channel_id == old_channel_id {
+        config.set_relay_channel(replacement_channel_id.clone());
         config.media_cleanup_enabled = false;
-        config.media_welcome_message_id.clear();
     }
     if config.former_message_channel_id == old_channel_id {
         config.former_message_cleanup_enabled = false;
@@ -715,7 +722,6 @@ pub(super) fn replace_configured_channel_id(
         config.music_welcome_message_id.clear();
     }
     for channel_id in [
-        &mut config.watched_channel_id,
         &mut config.former_message_channel_id,
         &mut config.music_channel_id,
         &mut config.honeypot_channel_id,
@@ -755,13 +761,14 @@ async fn clear_channel_messages(
             break;
         }
         before = messages.last().map(|message| message.id);
-        let now = now_ms() / 1_000;
-        let (recent, old): (Vec<MessageId>, Vec<MessageId>) = messages
+        let now = crate::clock::now_secs();
+        let candidates = messages
             .iter()
             .take(limit - deleted)
             .filter(|message| clear_candidate(message.id, protected))
-            .map(|message| message.id)
-            .partition(|message_id| is_bulk_deletable(*message_id, now));
+            .map(|message| message.id);
+        // Keep the manual purge's existing one-hour margin for a request near the Discord limit.
+        let (recent, old) = deletion_groups(candidates, now + 60 * 60);
 
         if recent.len() >= 2 {
             channel_id.delete_messages(http, &recent).await?;
@@ -797,7 +804,7 @@ async fn delete_one(
 }
 
 /// Discord error 10008: the message does not exist (any more).
-pub(super) fn is_unknown_message(error: &serenity::Error) -> bool {
+pub(crate) fn is_unknown_message(error: &serenity::Error) -> bool {
     matches!(
         error,
         serenity::Error::Http(serenity::http::HttpError::UnsuccessfulRequest(response))
@@ -809,10 +816,17 @@ pub(super) fn clear_candidate(message_id: MessageId, protected: Option<u64>) -> 
     Some(message_id.get()) != protected
 }
 
+pub(crate) fn deletion_groups(
+    ids: impl Iterator<Item = MessageId>,
+    now: u64,
+) -> (Vec<MessageId>, Vec<MessageId>) {
+    ids.partition(|id| is_bulk_deletable(*id, now))
+}
+
 pub(super) fn is_bulk_deletable(message_id: MessageId, now_seconds: u64) -> bool {
-    const SAFE_BULK_DELETE_AGE_SECONDS: u64 = 13 * 24 * 60 * 60 + 23 * 60 * 60;
+    const BULK_DELETE_AGE_SECONDS: u64 = 14 * 24 * 60 * 60;
     let created = message_id.created_at().unix_timestamp().max(0) as u64;
-    now_seconds.saturating_sub(created) < SAFE_BULK_DELETE_AGE_SECONDS
+    now_seconds.saturating_sub(created) < BULK_DELETE_AGE_SECONDS
 }
 
 pub(super) fn command_enabled(config: &AppConfig, command: &str) -> bool {

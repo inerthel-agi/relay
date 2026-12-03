@@ -145,6 +145,7 @@ async fn app_core_restores_persisted_interface_preferences() {
 
 fn media(kind: MediaKind, message_id: &str) -> MediaEvent {
     MediaEvent {
+        display_ticket: None,
         kind,
         guild_tag: None,
         url: "https://cdn.discordapp.com/media".into(),
@@ -168,6 +169,7 @@ fn media(kind: MediaKind, message_id: &str) -> MediaEvent {
 
 fn sticker(message_id: &str) -> StickerEvent {
     StickerEvent {
+        display_ticket: None,
         id: format!("sticker-{message_id}"),
         name: "Test sticker".into(),
         format: "png".into(),
@@ -1839,4 +1841,32 @@ async fn the_artwork_cache_stays_under_its_byte_limit() {
     assert!(total <= ARTWORK_CACHE_BYTE_LIMIT, "{total}");
     // The newest covers are the ones kept.
     assert_eq!(cache.front().unwrap().id, "cover-5");
+}
+
+#[tokio::test]
+async fn unchanged_config_neither_writes_nor_broadcasts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let core = AppCore::load(path.clone()).unwrap();
+    let mut events = core.relay_tx.subscribe();
+    core.update_config(|cfg| cfg.show_author = !cfg.show_author)
+        .await
+        .unwrap();
+    let saved = std::fs::read(&path).unwrap();
+    assert!(matches!(events.try_recv(), Ok(RelayEvent::Config(_))));
+    // An attempted write cannot succeed at this path, even on a fast filesystem.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let current = core.config.read().await.clone();
+    assert_eq!(core.update_config(|_| {}).await.unwrap(), current);
+    assert!(events.try_recv().is_err());
+    assert!(
+        core.update_config(|cfg| cfg.show_author = !cfg.show_author)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        *core.config.read().await,
+        serde_json::from_slice::<AppConfig>(&saved).unwrap()
+    );
 }

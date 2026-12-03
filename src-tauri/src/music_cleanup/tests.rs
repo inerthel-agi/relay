@@ -61,7 +61,7 @@ async fn automatic_cleanup_does_not_request_deletion_for_protected_or_foreign_me
     let http = Http::new("unused-test-token");
     delete(&core, &http, 2, 7).await;
     delete(&core, &http, 3, 8).await;
-    assert!(core.bot_status.read().await.error.is_none());
+    assert!(core.bot_status.read().await.alerts.is_empty());
 }
 
 #[test]

@@ -191,7 +191,7 @@ pub async fn check(core: &Arc<AppCore>) -> Result<DiscordSetupReport> {
     let Some((http, cache)) = runtime.filter(|_| status.connected) else {
         return Ok(DiscordSetupReport {
             bot_connected: false,
-            message_content_intent: intent_from_error(status.error.as_deref()),
+            message_content_intent: intent_from_error(status.alert("discord")),
             checks: Vec::new(),
         });
     };

@@ -15,6 +15,8 @@ use crate::model::{NotificationEvent, RelayEvent};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const CLAIM_TIMEOUT: Duration = Duration::from_secs(3);
+// An absent output never acknowledges a display. Retain recent samples for slow pages.
+const UNREPORTED_DISPLAY_LIMIT: usize = 256;
 /// A reserved item still not ready after this many ready timeouts (5 min)
 /// was lost by its caller. Longer than any check, download or HEVC transcode.
 const ABANDON_AFTER_READY_TIMEOUTS: u32 = 15;
@@ -35,7 +37,7 @@ pub struct StageOrderKey {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct StageTicket(u64);
+pub struct StageTicket(pub(crate) u64);
 
 /// What became of an item handed to the stage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,6 +87,7 @@ struct SchedulerState {
     message_queue_limit: usize,
     ordered: BTreeMap<StageOrderKey, StageTicket>,
     entries: HashMap<StageTicket, TicketEntry>,
+    pending_displays: BTreeMap<u64, u64>,
     /// Text cards have their own place on screen; media, stickers and music
     /// share the other one. At most one item per place.
     active: Vec<ActiveTicket>,
@@ -402,6 +405,12 @@ impl StageScheduler {
         self.try_dispatch().await;
     }
 
+    /// Consume the first acknowledgement, even if a slow output missed the stage claim timeout.
+    pub async fn media_display_delay(&self, ticket: u64, displayed_at_ms: u64) -> Option<u64> {
+        let mut state = self.inner.state.lock().await;
+        displayed_at_ms.checked_sub(state.pending_displays.remove(&ticket)?)
+    }
+
     pub async fn stage_state(&self, media_busy: bool, music_busy: bool, notification_busy: bool) {
         {
             let mut state = self.inner.state.lock().await;
@@ -590,6 +599,7 @@ impl StageScheduler {
         state.ordered.clear();
         state.entries.clear();
         state.active.clear();
+        state.pending_displays.clear();
     }
 
     /// Skip ends everything on screen: the pages hide the text card too.
@@ -601,6 +611,7 @@ impl StageScheduler {
             }
             for active in std::mem::take(&mut state.active) {
                 state.entries.remove(&active.ticket);
+                state.pending_displays.remove(&active.ticket.0);
             }
         }
         self.try_dispatch().await;
@@ -619,8 +630,24 @@ impl StageScheduler {
                 };
                 let entry = state.entries.get_mut(&ticket).expect("ready stage ticket");
                 let event = entry.event.take().expect("ready stage event");
+                let discord_posted_at_ms = match &event {
+                    RelayEvent::Media(media) if media.display_ticket == Some(ticket.0) => {
+                        media.message_id.parse().ok()
+                    }
+                    RelayEvent::Sticker(sticker) if sticker.display_ticket == Some(ticket.0) => {
+                        sticker.message_id.parse().ok()
+                    }
+                    _ => None,
+                }
+                .map(crate::clock::discord_timestamp_ms);
                 let lane = entry.lane;
                 state.ordered.remove(&key);
+                if let Some(posted_at) = discord_posted_at_ms {
+                    state.pending_displays.insert(ticket.0, posted_at);
+                    if state.pending_displays.len() > UNREPORTED_DISPLAY_LIMIT {
+                        state.pending_displays.pop_first();
+                    }
+                }
                 state.active.push(ActiveTicket {
                     ticket,
                     lane,

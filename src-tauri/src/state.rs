@@ -77,6 +77,7 @@ pub struct CachedMedia {
 
 pub struct BotRuntime {
     pub shard_manager: Arc<ShardManager>,
+    pub cleanup_now: mpsc::Sender<(u64, u64)>,
     pub task: JoinHandle<()>,
     pub http: Arc<Http>,
     pub cache: Arc<Cache>,
@@ -162,6 +163,10 @@ pub struct AppCore {
 }
 
 impl AppCore {
+    pub async fn set_alert(&self, source: &'static str, message: Option<String>) {
+        self.bot_status.write().await.set_alert(source, message);
+    }
+
     /// HTTP client of the running Discord bot, if the bot has started.
     pub async fn discord_http(&self) -> Option<Arc<Http>> {
         self.bot_runtime
@@ -264,7 +269,8 @@ impl AppCore {
             .await
     }
 
-    pub async fn complete_media(&self, ticket: StageTicket, event: MediaEvent) -> Readiness {
+    pub async fn complete_media(&self, ticket: StageTicket, mut event: MediaEvent) -> Readiness {
+        event.display_ticket = Some(ticket.0);
         let message_id = event.message_id.clone();
         let readiness = self
             .stage_scheduler
@@ -274,7 +280,8 @@ impl AppCore {
         readiness
     }
 
-    pub async fn complete_sticker(&self, ticket: StageTicket, event: StickerEvent) {
+    pub async fn complete_sticker(&self, ticket: StageTicket, mut event: StickerEvent) {
+        event.display_ticket = Some(ticket.0);
         let message_id = event.message_id.clone();
         let readiness = self
             .stage_scheduler
@@ -332,7 +339,7 @@ impl AppCore {
 
     pub async fn set_config(&self, config: AppConfig) -> Result<()> {
         let _mutation = self.config_mutation.lock().await;
-        self.persist_config(config).await
+        self.persist_config(&config).await
     }
 
     /// Applies a partial mutation while holding the mutation lock across the
@@ -344,16 +351,20 @@ impl AppCore {
         let _mutation = self.config_mutation.lock().await;
         let mut config = self.config.read().await.clone();
         mutate(&mut config);
-        self.persist_config(config.clone()).await?;
+        self.persist_config(&config).await?;
         Ok(config)
     }
 
-    async fn persist_config(&self, config: AppConfig) -> Result<()> {
+    async fn persist_config(&self, config: &AppConfig) -> Result<()> {
+        if config == &*self.config.read().await {
+            return Ok(());
+        }
         config.validate()?;
         let store = self.config_store.clone();
         let to_save = config.clone();
         tokio::task::spawn_blocking(move || store.save(&to_save)).await??;
-        *self.config.write().await = config.clone();
+        let previous = std::mem::replace(&mut *self.config.write().await, config.clone());
+        crate::channel_cleanup::settings_changed(self, &previous, config).await;
         let mut pending = self.pending_media.write().await;
         let mut removed = Vec::new();
         // Privacy and moderation holds are independent from manual review
@@ -361,7 +372,7 @@ impl AppCore {
         pending.retain(|item| {
             let keep = item.privacy_classification.is_some()
                 || item.hold_reason.is_some()
-                || (config.moderation_enabled && media_type_allowed(&config, item.media.kind));
+                || (config.moderation_enabled && media_type_allowed(config, item.media.kind));
             if !keep {
                 removed.push(item.author_id.clone());
             }
@@ -387,7 +398,9 @@ impl AppCore {
             .write()
             .await
             .retain(|pending_id, _| pending_ids.contains(pending_id));
-        let _ = self.relay_tx.send(RelayEvent::Config(Box::new(config)));
+        let _ = self
+            .relay_tx
+            .send(RelayEvent::Config(Box::new(config.clone())));
         Ok(())
     }
 
@@ -632,6 +645,7 @@ impl AppCore {
             _ => "image/png",
         };
         let media = MediaEvent {
+            display_ticket: None,
             kind: media_kind,
             guild_tag: None,
             url: sticker.url.clone(),

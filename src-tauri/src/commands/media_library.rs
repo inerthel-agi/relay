@@ -193,6 +193,7 @@ fn preview(asset: MediaLibraryAsset) -> MediaLibraryPreview {
 fn library_event(item: MediaLibraryItem, url: String) -> MediaEvent {
     let timestamp = crate::clock::now_ms();
     MediaEvent {
+        display_ticket: None,
         kind: item.kind,
         guild_tag: None,
         url: url.clone(),

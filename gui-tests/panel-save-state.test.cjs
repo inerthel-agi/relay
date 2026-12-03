@@ -60,7 +60,7 @@ function fixture() {
   const config = {
     watchedChannelId: "media", formerMessageChannelId: "", musicChannelId: "", honeypotChannelId: "",
     mediaCleanupEnabled: false, formerMessageCleanupEnabled: false, musicCleanupEnabled: false,
-    mediaWelcomeMessageId: "", formerMessageWelcomeMessageId: "", musicWelcomeMessageId: "",
+    mediaWelcomeMessageId: "323456789012345678", formerMessageWelcomeMessageId: "", musicWelcomeMessageId: "",
     moderationEnabled: false, privacyScanEnabled: false, voiceScanEnabled: false, showMediaTextObs: false,
     showMediaTextWidget: false, widgetSoundEnabled: false,
     port: 4590, displayDurationMs: 8000, gifDurationMs: 8000, stickerDurationMs: 8000,
@@ -148,7 +148,7 @@ test("the Discord channels form saves every channel together", async () => {
   const f = fixture();
   f.edit("channel", "media-2");
   f.edit("media-cleanup-enabled", true);
-  f.edit("media-welcome-message", "welcome");
+  f.edit("music-welcome-message", "welcome");
   f.edit("music-channel", "music");
   f.edit("music-cleanup-enabled", true);
   f.edit("honeypot-channel", "trap");
@@ -159,7 +159,8 @@ test("the Discord channels form saves every channel together", async () => {
   const saved = f.calls.find((call) => call.command === "apply_config").args.config;
   assert.equal(saved.watchedChannelId, "media-2");
   assert.equal(saved.mediaCleanupEnabled, true);
-  assert.equal(saved.mediaWelcomeMessageId, "welcome");
+  assert.equal(saved.musicWelcomeMessageId, "welcome");
+  assert.equal("mediaWelcomeMessageId" in saved, false);
   // The former message channel is never edited by the panel forms.
   assert.equal(saved.formerMessageChannelId, "");
   assert.equal(saved.musicChannelId, "music");

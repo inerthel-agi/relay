@@ -260,6 +260,7 @@ enum OutputClientMessage {
     MusicEnded(MusicEndedEvent),
     NotificationState(Box<NotificationStateReport>),
     MediaClock(MediaClockReport),
+    MediaDisplayed(u64),
     StageClock(StageClockReport),
     /// An uncaught error of the page, written to `relay.log`.
     ClientError(String),
@@ -743,6 +744,13 @@ async fn handle_socket(
                                         .core
                                         .clear_notification_output(client_id, report.id.as_deref())
                                         .await;
+                                }
+                            }
+                            OutputClientMessage::MediaDisplayed(ticket) if output.is_some_and(|o|
+                                matches!(o.client, OutputClient::Obs | OutputClient::Widget)
+                                && matches!(o.source, OutputSource::Visual | OutputSource::Audio | OutputSource::All | OutputSource::Sticker)) => {
+                                if let Some(ms) = state.core.stage_scheduler.media_display_delay(ticket, now_ms()).await {
+                                    crate::app_log::info(format_args!("Discord media to first display: {ms} ms"));
                                 }
                             }
                             OutputClientMessage::MediaClock(clock)

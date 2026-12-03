@@ -8,7 +8,8 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, Once, OnceLock, PoisonError},
+    time::Instant,
 };
 
 const FILE_NAME: &str = "relay.log";
@@ -33,6 +34,48 @@ fn log() -> MutexGuard<'static, Log> {
 /// in memory as the last error.
 pub fn init(directory: &Path) {
     log().path = Some(directory.join(FILE_NAME));
+}
+
+const SESSION_MARKER: &str = "session.running";
+static STARTED: OnceLock<Instant> = OnceLock::new();
+static FIRST_WINDOW: Once = Once::new();
+static FIRST_CONNECTION: Once = Once::new();
+
+pub fn start_clock() {
+    STARTED.get_or_init(Instant::now);
+}
+
+fn milestone(once: &Once, name: &str) {
+    if let Some(started) = STARTED.get() {
+        once.call_once(|| {
+            info(format_args!(
+                "Startup to {name}: {} ms",
+                started.elapsed().as_millis()
+            ))
+        });
+    }
+}
+
+pub fn window_shown() {
+    milestone(&FIRST_WINDOW, "window shown");
+}
+
+pub fn bot_connected() {
+    milestone(&FIRST_CONNECTION, "Discord connected");
+}
+
+/// Created only by the primary instance, after single-instance arbitration.
+pub fn begin_session(directory: &Path) -> std::io::Result<bool> {
+    fs::create_dir_all(directory)?;
+    match fs::File::create_new(directory.join(SESSION_MARKER)) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn end_session(directory: &Path) -> std::io::Result<()> {
+    fs::remove_file(directory.join(SESSION_MARKER))
 }
 
 /// The folder holding the log files, once known.
@@ -172,6 +215,24 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_session_without_a_clean_exit_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!begin_session(dir.path()).unwrap());
+        assert!(begin_session(dir.path()).unwrap());
+        end_session(dir.path()).unwrap();
+        assert!(!begin_session(dir.path()).unwrap());
+    }
+
+    #[test]
+    fn each_startup_milestone_is_recorded_once() {
+        start_clock();
+        let once = Once::new();
+        milestone(&once, "test milestone");
+        assert!(once.is_completed());
+        once.call_once(|| panic!("duplicate timing"));
+    }
 
     #[test]
     fn timestamps_are_utc_iso_8601() {

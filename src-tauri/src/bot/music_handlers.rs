@@ -40,15 +40,21 @@ pub(super) async fn handle_music_message(
     }
 
     let strings = music_locale(core).await;
-    let api_key = match load_youtube_api_key() {
+    let saved_key = load_youtube_api_key();
+    report_action_result(
+        core,
+        saved_key.is_err(),
+        "youtubeKey",
+        "Unable to read the saved YouTube API key.",
+    )
+    .await;
+    let api_key = match saved_key {
         Ok(Some(api_key)) => api_key,
         Ok(None) => {
             music_notice(core, http, message.channel_id, strings.not_configured).await;
             return;
         }
         Err(_) => {
-            core.bot_status.write().await.error =
-                Some("Unable to read the saved YouTube API key.".into());
             music_notice(core, http, message.channel_id, strings.search_unavailable).await;
             return;
         }
@@ -95,12 +101,13 @@ pub(super) async fn handle_music_message(
             }
         }
     };
+    core.set_alert("musicSearch", found.as_ref().err().map(ToString::to_string))
+        .await;
     let mut results = match found {
         Ok(results) => results,
         Err(error) => {
             let detail = error.to_string();
             crate::app_log::warn(format_args!("Music search: {detail}"));
-            core.bot_status.write().await.error = Some(detail.clone());
             let reply = if detail.to_ascii_lowercase().contains("quota") {
                 strings.quota_exceeded
             } else {
@@ -171,15 +178,17 @@ pub(super) async fn handle_music_message(
             .placeholder(strings.choose_placeholder),
         )])
         .allowed_mentions(CreateAllowedMentions::new());
-    match message.channel_id.send_message(http, message_builder).await {
-        Ok(reply) => {
-            crate::music_cleanup::expire_message(core, http, reply.channel_id.get(), reply.id.get())
-                .await
-        }
-        Err(_) => {
-            core.bot_status.write().await.error =
-                Some("Discord rejected the YouTube search results.".into())
-        }
+    let posted = message.channel_id.send_message(http, message_builder).await;
+    report_action_result(
+        core,
+        posted.is_err(),
+        "musicResults",
+        "Discord rejected the YouTube search results.",
+    )
+    .await;
+    if let Ok(reply) = posted {
+        crate::music_cleanup::expire_message(core, http, reply.channel_id.get(), reply.id.get())
+            .await;
     }
 }
 
@@ -327,14 +336,17 @@ pub(super) async fn handle_music_component(
                             .max_length(12),
                         ),
                     ]);
-                    if component
+                    let failed = component
                         .create_response(&context.http, CreateInteractionResponse::Modal(modal))
                         .await
-                        .is_err()
-                    {
-                        core.bot_status.write().await.error =
-                            Some("Discord rejected the custom clip modal.".into());
-                    }
+                        .is_err();
+                    report_action_result(
+                        core,
+                        failed,
+                        "clipModal",
+                        "Discord rejected the custom clip modal.",
+                    )
+                    .await;
                 }
                 SelectionTake::NotOwner => {
                     respond_music_component(
@@ -482,14 +494,17 @@ pub(super) async fn handle_music_component(
                         music_control_components(control_id, looping, &strings)
                     }),
                 );
-                if component
+                let failed = component
                     .create_response(&context.http, response)
                     .await
-                    .is_err()
-                {
-                    core.bot_status.write().await.error =
-                        Some("Unable to update the Loop button.".into());
-                }
+                    .is_err();
+                report_action_result(
+                    core,
+                    failed,
+                    "loopButton",
+                    "Unable to update the Loop button.",
+                )
+                .await;
             }
             Err(_) => {
                 respond_music_component(
@@ -547,14 +562,17 @@ pub(super) async fn respond_music_component(
             .components(components)
             .allowed_mentions(CreateAllowedMentions::new()),
     );
-    if component
+    let failed = component
         .create_response(&context.http, response)
         .await
-        .is_err()
-    {
-        core.bot_status.write().await.error =
-            Some("Discord rejected the music interaction.".into());
-    }
+        .is_err();
+    report_action_result(
+        core,
+        failed,
+        "musicInteraction",
+        "Discord rejected the music interaction.",
+    )
+    .await;
 }
 
 fn music_start_rejection_message(strings: &MusicStrings, result: &MusicStartResult) -> String {
@@ -894,14 +912,17 @@ pub(super) async fn respond_music_modal(
             .ephemeral(true)
             .allowed_mentions(CreateAllowedMentions::new()),
     );
-    if modal
+    let failed = modal
         .create_response(&context.http, response)
         .await
-        .is_err()
-    {
-        core.bot_status.write().await.error =
-            Some("Discord rejected the music modal response.".into());
-    }
+        .is_err();
+    report_action_result(
+        core,
+        failed,
+        "musicModal",
+        "Discord rejected the music modal response.",
+    )
+    .await;
 }
 
 pub(super) fn music_requester_name(user: &User) -> String {

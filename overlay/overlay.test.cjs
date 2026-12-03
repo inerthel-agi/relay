@@ -2180,3 +2180,16 @@ test("a message that is valid JSON but not an object is ignored", () => {
   assert.doesNotThrow(() => socket.emit("message", "null"));
   assert.doesNotThrow(() => socket.emit("message", "42"));
 });
+
+test("a Discord image acknowledges its display ticket only when the image is shown", () => {
+  const page = createHarness("?secret=private", "visual");
+  sendMediaClock(page);
+  sendMedia(page, { kind: "image", url: "/sample.png", displayTicket: 42 });
+  sendMediaGrant(page, true, { videoBusy: true });
+  const acks = () => page.socket.sent.filter((message) => message.type === "mediaDisplayed");
+  assert.deepEqual(acks(), []);
+  page.elements["#image"].emit("load");
+  assert.deepEqual(acks(), [{ type: "mediaDisplayed", payload: 42 }]);
+  page.elements["#image"].emit("load");
+  assert.equal(acks().length, 1);
+});

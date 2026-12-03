@@ -32,6 +32,8 @@ pub enum MediaKind {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaEvent {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub display_ticket: Option<u64>,
     pub kind: MediaKind,
     pub url: String,
     pub proxy_url: String,
@@ -214,6 +216,8 @@ pub struct PendingText {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StickerEvent {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub display_ticket: Option<u64>,
     pub id: String,
     pub name: String,
     pub format: String,
@@ -278,9 +282,47 @@ pub struct OutputTestEvent {
 #[serde(rename_all = "camelCase")]
 pub struct BotStatus {
     pub connected: bool,
+    #[serde(skip)]
+    pub connection_generation: u64,
     pub username: Option<String>,
     pub display_avatar_url: Option<String>,
-    pub error: Option<String>,
+    pub alerts: Vec<StatusAlert>,
+    pub cleanup: crate::channel_cleanup::CleanupStatus,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusAlert {
+    pub source: &'static str,
+    pub message: String,
+    pub at_ms: u64,
+}
+
+impl BotStatus {
+    pub fn dismiss_session_alert(&mut self) {
+        self.set_alert("session", None);
+    }
+
+    pub fn alert(&self, source: &str) -> Option<&str> {
+        self.alerts
+            .iter()
+            .find(|alert| alert.source == source)
+            .map(|alert| alert.message.as_str())
+    }
+
+    pub fn set_alert(&mut self, source: &'static str, message: Option<String>) {
+        if self.alert(source) == message.as_deref() {
+            return;
+        }
+        self.alerts.retain(|alert| alert.source != source);
+        if let Some(message) = message {
+            self.alerts.push(StatusAlert {
+                source,
+                message,
+                at_ms: crate::clock::now_ms(),
+            });
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]

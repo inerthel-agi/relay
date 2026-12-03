@@ -22,7 +22,7 @@ use serenity::{
     async_trait,
     cache::Cache,
     client::ClientBuilder,
-    gateway::ActivityData,
+    gateway::{ActivityData, ConnectionStage, ShardStageUpdateEvent},
     http::Http,
 };
 
@@ -63,6 +63,7 @@ const MUSIC_CUSTOM_END_ID: &str = "end";
 
 struct Handler {
     core: Arc<AppCore>,
+    connection: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
 }
 
 const HONEYPOT_AUDIT_REASON: &str =
@@ -81,8 +82,11 @@ async fn enforce_honeypot_action(
     action: HoneypotAction,
 ) {
     let Some(guild_id) = message.guild_id else {
-        core.bot_status.write().await.error =
-            Some("Compromised account trap ignored a non-server message.".into());
+        core.set_alert(
+            "honeypot",
+            Some("Compromised account trap ignored a non-server message.".into()),
+        )
+        .await;
         return;
     };
 
@@ -141,8 +145,11 @@ async fn enforce_honeypot_action(
     }
 
     let deletion_failed = message.delete(&context.http).await.is_err();
-    core.bot_status.write().await.error =
-        honeypot_outcome_error(dm_delivered, action_result.is_err(), deletion_failed);
+    core.set_alert(
+        "honeypot",
+        honeypot_outcome_error(dm_delivered, action_result.is_err(), deletion_failed),
+    )
+    .await;
 }
 
 const HONEYPOT_NOTICE_FAILED: &str = "Trap channel warning could not be posted. Verify Send Messages and Read Message History there.";
@@ -159,9 +166,11 @@ pub(crate) async fn ensure_honeypot_notices(core: &AppCore, http: &Http) {
         .map(ChannelId::new)
         .collect();
     if channels.is_empty() {
+        core.set_alert("honeypotNotice", None).await;
         return;
     }
     let Ok(bot) = http.get_current_user().await else {
+        report_action_result(core, true, "honeypotNotice", HONEYPOT_NOTICE_FAILED).await;
         return;
     };
     let mut failed = false;
@@ -170,7 +179,7 @@ pub(crate) async fn ensure_honeypot_notices(core: &AppCore, http: &Http) {
             .await
             .is_err();
     }
-    report_action_result(core, failed, HONEYPOT_NOTICE_FAILED).await;
+    report_action_result(core, failed, "honeypotNotice", HONEYPOT_NOTICE_FAILED).await;
 }
 
 /// The trap deletes every other message, so the warning stays among the latest.
@@ -250,8 +259,63 @@ fn honeypot_outcome_error(
     (!errors.is_empty()).then(|| format!("Compromised account trap: {}", errors.join(" ")))
 }
 
+fn set_gateway_connection(
+    status: &mut BotStatus,
+    connected: bool,
+    connection: &tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
+) {
+    if status.connected == connected {
+        return;
+    }
+    status.connected = connected;
+    if connected {
+        status.connection_generation += 1;
+        if status.alert("discord") == Some("discordReconnecting") {
+            crate::app_log::info("Discord gateway reconnected");
+        } else {
+            crate::app_log::info("Discord gateway connected");
+        }
+        crate::app_log::bot_connected();
+        status.set_alert("discord", None);
+    } else {
+        crate::app_log::warn("Discord gateway disconnected");
+        status.set_alert("discord", Some("discordReconnecting".into()));
+        status.cleanup.next_at_ms = None;
+        status.cleanup.queued = false;
+    }
+    connection.send_replace(connected.then(tokio::time::Instant::now));
+}
+
+impl Handler {
+    async fn sync_gateway(&self, http: &Arc<Http>) {
+        let runtime = self.core.bot_runtime.lock().await;
+        let Some(runtime) = runtime
+            .as_ref()
+            .filter(|runtime| !runtime.task.is_finished() && Arc::ptr_eq(&runtime.http, http))
+        else {
+            return;
+        };
+        let connected = runtime
+            .shard_manager
+            .runners
+            .lock()
+            .await
+            .values()
+            .any(|runner| runner.stage == ConnectionStage::Connected);
+        set_gateway_connection(
+            &mut *self.core.bot_status.write().await,
+            connected,
+            &self.connection,
+        );
+    }
+}
+
 #[async_trait]
 impl EventHandler for Handler {
+    async fn shard_stage_update(&self, context: Context, _: ShardStageUpdateEvent) {
+        self.sync_gateway(&context.http).await;
+    }
+
     async fn ready(&self, context: Context, ready: Ready) {
         let config = self.core.config.read().await.clone();
         let (activity, status) = presence_from_config(&config);
@@ -260,12 +324,18 @@ impl EventHandler for Handler {
             .user
             .avatar_url()
             .unwrap_or_else(|| ready.user.default_avatar_url());
-        *self.core.bot_status.write().await = BotStatus {
-            connected: true,
-            username: Some(ready.user.name.clone()),
-            display_avatar_url: Some(avatar),
-            error: None,
-        };
+        {
+            let runtime = self.core.bot_runtime.lock().await;
+            if !runtime
+                .as_ref()
+                .is_some_and(|runtime| Arc::ptr_eq(&runtime.http, &context.http))
+            {
+                return;
+            }
+            let mut status = self.core.bot_status.write().await;
+            status.username = Some(ready.user.name.clone());
+            status.display_avatar_url = Some(avatar);
+        }
 
         let guild_ids = ready.guilds.iter().map(|guild| guild.id).collect();
         let channels =
@@ -274,13 +344,16 @@ impl EventHandler for Handler {
         warn_if_watched_channel_missing(&self.core).await;
         spawn_honeypot_notices(self.core.clone(), context.http.clone());
 
-        if let Err(error) =
-            Command::set_global_commands(&context.http, vec![relay_command(&config)]).await
-        {
-            // Non-fatal: the gateway stays connected, so keep the online status.
-            self.core.bot_status.write().await.error =
-                Some(format!("Command registration failed: {error}"));
-        }
+        let result =
+            Command::set_global_commands(&context.http, vec![relay_command(&config)]).await;
+        self.core
+            .set_alert(
+                "commandSchema",
+                result
+                    .err()
+                    .map(|error| format!("Command registration failed: {error}")),
+            )
+            .await;
     }
 
     async fn message(&self, context: Context, message: Message) {
@@ -368,17 +441,20 @@ impl EventHandler for Handler {
         if let Some(response) =
             custom_commands::handle_custom_command(&self.core, &context, &command).await
         {
-            if command
+            let failed = command
                 .create_response(
                     &context.http,
                     CreateInteractionResponse::Message(response.into_message()),
                 )
                 .await
-                .is_err()
-            {
-                self.core.bot_status.write().await.error =
-                    Some("Discord did not accept a custom command response.".into());
-            }
+                .is_err();
+            report_action_result(
+                &self.core,
+                failed,
+                "customResponse",
+                "Discord did not accept a custom command response.",
+            )
+            .await;
             return;
         }
 
@@ -394,8 +470,12 @@ impl EventHandler for Handler {
         );
         if let Err(error) = command.create_response(&context.http, defer).await {
             // Non-fatal: the gateway stays connected, so keep the online status.
-            self.core.bot_status.write().await.error =
-                Some(format!("Discord response failed: {error}"));
+            self.core
+                .set_alert(
+                    "discordResponse",
+                    Some(format!("Discord response failed: {error}")),
+                )
+                .await;
             return;
         }
         let content = handle_relay(&self.core, &context.http, &command)
@@ -407,10 +487,15 @@ impl EventHandler for Handler {
         let edit = EditInteractionResponse::new()
             .content(content)
             .allowed_mentions(CreateAllowedMentions::new());
-        if let Err(error) = command.edit_response(&context.http, edit).await {
-            self.core.bot_status.write().await.error =
-                Some(format!("Discord response failed: {error}"));
-        }
+        let result = command.edit_response(&context.http, edit).await;
+        self.core
+            .set_alert(
+                "discordResponse",
+                result
+                    .err()
+                    .map(|error| format!("Discord response failed: {error}")),
+            )
+            .await;
     }
 }
 
@@ -430,15 +515,14 @@ use music_handlers::*;
 pub(crate) use music_handlers::{refresh_music_card, refresh_pending_music_cards};
 pub(crate) use reaction_access::{ReactionAccessOptions, get_reaction_access_options};
 use relay_channel::*;
-pub(crate) use relay_commands::clear_selected_channel;
 pub use relay_commands::sync_relay_command_schema;
 use relay_commands::*;
+pub(crate) use relay_commands::{clear_selected_channel, deletion_groups, is_unknown_message};
 
 pub async fn start_bot(core: Arc<AppCore>) -> Result<bool> {
     let _starting = core.bot_start.lock().await;
     let Some((credentials, _source)) = load_discord_credentials()? else {
         stop_bot(&core).await;
-        *core.bot_status.write().await = BotStatus::default();
         return Ok(false);
     };
 
@@ -449,8 +533,13 @@ pub async fn start_bot(core: Arc<AppCore>) -> Result<bool> {
     let http = serenity::http::HttpBuilder::new(&credentials.token)
         .client(discord_http_client()?)
         .build();
+    let (connection, connected) = tokio::sync::watch::channel(None);
+    let monitor = Arc::new(Handler {
+        core: core.clone(),
+        connection,
+    });
     let mut client = ClientBuilder::new_with_http(http, intents)
-        .event_handler(Handler { core: core.clone() })
+        .event_handler_arc(monitor.clone())
         .await
         .context("failed to create the Discord client")?;
     stop_bot(&core).await;
@@ -459,18 +548,33 @@ pub async fn start_bot(core: Arc<AppCore>) -> Result<bool> {
     let cache = client.cache.clone();
     let status_core = core.clone();
     let cleanup_http = http.clone();
+    let monitor_http = http.clone();
+    let (cleanup_now, requested) = tokio::sync::mpsc::channel(1);
+    let mut runtime = core.bot_runtime.lock().await;
     let task = tokio::spawn(async move {
         tokio::select! {
             result = client.start() => {
+                let mut status = status_core.bot_status.write().await;
+                set_gateway_connection(&mut status, false, &monitor.connection);
+                status.cleanup.running = false;
+                status.cleanup.queued = false;
                 if let Err(error) = result {
-                    set_bot_error(&status_core, format!("Discord connection failed: {error}")).await;
+                    crate::app_log::error(format_args!("Discord connection failed: {error}"));
+                    status.set_alert("discord", Some(format!("Discord connection failed: {error}")));
                 }
             }
-            _ = crate::channel_cleanup::run(status_core.clone(), cleanup_http) => {}
+            _ = crate::channel_cleanup::run(status_core.clone(), cleanup_http, connected, requested) => {}
+            // Serenity can restart a runner after a missed heartbeat without dispatching a stage event.
+            _ = async {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    monitor.sync_gateway(&monitor_http).await;
+                }
+            } => {}
         }
-        status_core.bot_status.write().await.connected = false;
     });
-    *core.bot_runtime.lock().await = Some(BotRuntime {
+    *runtime = Some(BotRuntime {
+        cleanup_now,
         shard_manager,
         task,
         http,
@@ -600,21 +704,29 @@ async fn warn_if_watched_channel_missing(core: &Arc<AppCore>) {
                     .any(|channel| channel.id == *configured_channel)
         })
     };
-    let mut status = core.bot_status.write().await;
-    if missing {
-        crate::app_log::warn(MISSING_CHANNEL_WARNING);
-        status.error = Some(MISSING_CHANNEL_WARNING.into());
-    } else if status.error.as_deref() == Some(MISSING_CHANNEL_WARNING) {
-        status.error = None;
-    }
+    report_action_result(core, missing, "channelAccess", MISSING_CHANNEL_WARNING).await;
 }
 
 pub async fn stop_bot(core: &Arc<AppCore>) {
-    if let Some(runtime) = core.bot_runtime.lock().await.take() {
+    let previous = core.bot_runtime.lock().await.take();
+    if let Some(runtime) = previous {
         runtime.shard_manager.shutdown_all().await;
         runtime.task.abort();
+        let _ = runtime.task.await;
     }
-    *core.bot_status.write().await = BotStatus::default();
+    {
+        let mut status = core.bot_status.write().await;
+        if status.connected {
+            crate::app_log::info("Discord gateway disconnected");
+        }
+        status.connected = false;
+        status.username = None;
+        status.display_avatar_url = None;
+        status.cleanup.next_at_ms = None;
+        status.cleanup.running = false;
+        status.cleanup.queued = false;
+        status.set_alert("discord", None);
+    }
     core.channels.write().await.clear();
 }
 
@@ -678,13 +790,6 @@ fn discord_http_client() -> Result<reqwest::Client> {
         .timeout(Duration::from_secs(30))
         .build()
         .context("failed to build the Discord HTTP client")
-}
-
-async fn set_bot_error(core: &Arc<AppCore>, error: String) {
-    crate::app_log::error(format_args!("Discord: {error}"));
-    let mut status = core.bot_status.write().await;
-    status.connected = false;
-    status.error = Some(error);
 }
 
 #[cfg(test)]
