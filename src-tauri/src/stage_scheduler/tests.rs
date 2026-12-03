@@ -669,3 +669,149 @@ async fn delayed_display_still_counts_after_the_claim_timeout() {
         Some(5_000)
     );
 }
+
+#[tokio::test]
+async fn soft_pause_delivers_by_arrival_across_lanes_after_checks_complete() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    stage.set_soft_paused(true).await.unwrap();
+    let first = stage.reserve(20, "20", 0, StageLane::Notification).await;
+    let second = stage.reserve(10, "10", 0, StageLane::Media).await;
+    stage.ready(second, media(10, "10")).await;
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+        stage.soft_state().await,
+        SoftPauseState {
+            paused: true,
+            waiting: 2
+        }
+    );
+    stage.set_soft_paused(false).await.unwrap();
+    assert!(rx.try_recv().is_err());
+    stage.ready(first, notification(20, "20")).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Notification(item)) if item.id == "20"));
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(item)) if item.message_id == "10"));
+}
+
+#[tokio::test]
+async fn soft_pause_preserves_current_item_caps_at_fifty_and_panic_discards_the_buffer() {
+    let (tx, mut rx) = broadcast::channel(64);
+    let stage = StageScheduler::new(tx);
+    stage.enqueue(media(1, "1"), StageLane::Media).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    stage.set_soft_paused(true).await.unwrap();
+    assert!(stage.media_on_screen().await);
+    for id in 2..52 {
+        assert_ne!(
+            stage
+                .enqueue(media(id, &id.to_string()), StageLane::Media)
+                .await
+                .0,
+            0
+        );
+    }
+    let full = stage.reserve(52, "52", 1, StageLane::Media).await;
+    assert_eq!(
+        stage.ready(full, media(52, "52")).await,
+        Readiness::Dropped("queue_full")
+    );
+    assert_eq!(stage.soft_state().await.waiting, 50);
+    assert!(rx.try_recv().is_err());
+    stage.set_paused(true);
+    stage.drop_soft_for_panic().await;
+    stage.clear().await;
+    assert_eq!(stage.set_soft_paused(false).await, Err("livePanicActive"));
+    stage.set_paused(false);
+    assert_eq!(stage.soft_state().await, SoftPauseState::default());
+    stage.pump().await;
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_paused_music_reservation_survives_the_abandonment_timeout() {
+    let (tx, mut rx) = broadcast::channel(8);
+    let stage = StageScheduler::with_timeouts(tx, Duration::from_millis(2), Duration::from_secs(2));
+    stage.set_soft_paused(true).await.unwrap();
+    let track = stage.reserve(1, "1", 300, StageLane::Music).await;
+    tokio::time::sleep(Duration::from_millis(45)).await;
+    assert!(stage.is_soft_ticket(track).await);
+    stage.ready(track, music("track", "Track")).await;
+    stage.set_soft_paused(false).await.unwrap();
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::MusicPlay(_))));
+}
+
+#[tokio::test]
+async fn panic_invalidates_a_deferred_start_even_after_immediate_resume() {
+    let (tx, _) = broadcast::channel(8);
+    let stage = StageScheduler::new(tx);
+    stage.set_soft_paused(true).await.unwrap();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+    let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+    let copy = stage.clone();
+    stage
+        .start_or_defer(
+            DeferredKind::Reaction,
+            25,
+            None,
+            false,
+            move |order| {
+                Box::pin(async move {
+                    started_tx.send(()).unwrap();
+                    resume_rx.await.unwrap();
+                    let result = copy
+                        .start_or_defer(
+                            DeferredKind::Reaction,
+                            25,
+                            Some(order),
+                            true,
+                            |_| Box::pin(async {}),
+                            || panic!("discarded work replayed"),
+                        )
+                        .await;
+                    result_tx.send(result).unwrap();
+                })
+            },
+            || panic!("a paused item started"),
+        )
+        .await
+        .unwrap();
+    stage.set_soft_paused(false).await.unwrap();
+    started_rx.await.unwrap();
+    stage.set_paused(true);
+    stage.drop_soft_for_panic().await;
+    stage.clear().await;
+    stage.set_paused(false);
+    resume_tx.send(()).unwrap();
+    assert_eq!(result_rx.await.unwrap(), Err("liveQueueCancelled"));
+}
+
+#[tokio::test]
+async fn an_explicit_music_reorder_during_pause_keeps_the_promoted_track_playable() {
+    let (tx, mut rx) = broadcast::channel(8);
+    let stage = StageScheduler::new(tx);
+    stage.set_soft_paused(true).await.unwrap();
+    let a = stage.reserve(1, "1", 300, StageLane::Music).await;
+    let b = stage.reserve(2, "2", 300, StageLane::Music).await;
+    assert!(stage.reorder_music(&[b, a]).await);
+    stage.ready(b, music("b", "Second")).await;
+    stage.set_soft_paused(false).await.unwrap();
+    assert!(matches!(rx.try_recv(),Ok(RelayEvent::MusicPlay(track)) if track.playback_id=="b"));
+}
+
+#[tokio::test]
+async fn per_member_waiting_counts_visual_media_and_releases_the_slot_on_display() {
+    let (tx, _) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    stage.set_soft_paused(true).await.unwrap();
+    let mut audio = media(1, "10");
+    if let RelayEvent::Media(item) = &mut audio {
+        item.kind = MediaKind::Audio;
+    }
+    stage.enqueue(audio, StageLane::Media).await;
+    stage.enqueue(media(2, "20"), StageLane::Media).await;
+    assert_eq!(stage.waiting_media().await, HashMap::from([(20, 1)]));
+    stage.set_soft_paused(false).await.unwrap();
+    stage.skip_active().await;
+    assert!(stage.waiting_media().await.is_empty());
+}

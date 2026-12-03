@@ -163,9 +163,52 @@ pub enum NotificationSound {
     Custom,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LiveComfortSettings {
+    pub review_overlay_enabled: bool,
+    pub approve_shortcut: String,
+    pub reject_shortcut: String,
+    pub pause_shortcut: String,
+    pub media_member_cooldown_seconds: u32,
+    pub media_member_max_pending: u16,
+    pub featured_message_enabled: bool,
+    pub featured_duration_seconds: u16,
+    pub featured_role_ids: Vec<String>,
+}
+
+impl Default for LiveComfortSettings {
+    fn default() -> Self {
+        Self {
+            review_overlay_enabled: false,
+            approve_shortcut: "control+alt+KeyA".into(),
+            reject_shortcut: "control+alt+KeyR".into(),
+            pause_shortcut: String::new(),
+            media_member_cooldown_seconds: 0,
+            media_member_max_pending: 0,
+            featured_message_enabled: false,
+            featured_duration_seconds: 20,
+            featured_role_ids: Vec::new(),
+        }
+    }
+}
+
+impl LiveComfortSettings {
+    pub fn validate(&self) -> Result<()> {
+        if self.featured_duration_seconds == 0 {
+            bail!("The featured duration must be positive.");
+        }
+        for id in &self.featured_role_ids {
+            validate_snowflake_id(id, "featured role")?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppConfig {
+    pub live_comfort: LiveComfortSettings,
     pub music_max_pending_per_user: u8,
     pub music_reject_duplicate_pending: bool,
     pub reactions: crate::reactions::ReactionSettings,
@@ -284,6 +327,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            live_comfort: LiveComfortSettings::default(),
             music_max_pending_per_user: 3,
             music_reject_duplicate_pending: true,
             reactions: crate::reactions::ReactionSettings::default(),
@@ -380,6 +424,7 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
+        self.live_comfort.validate()?;
         if self.music_max_pending_per_user > 10 {
             bail!("Music requests per member must be between 0 and 10.");
         }

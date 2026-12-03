@@ -188,6 +188,7 @@ async fn the_runtime_status_counts_held_texts_for_the_tray() {
         locked: false,
     };
     let status = RuntimeStatus {
+        unavailable_shortcuts: vec![],
         bot: BotStatus::default(),
         server: ServerStatus::default(),
         channels: vec![],
@@ -199,6 +200,7 @@ async fn the_runtime_status_counts_held_texts_for_the_tray() {
         pending_media: vec![],
         pending_text_count: pending_text_count(&core).await,
         queue: vec![],
+        soft_pause: Default::default(),
         outputs_paused: false,
         last_logged_error: None,
     };

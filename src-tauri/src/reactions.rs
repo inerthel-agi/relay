@@ -159,6 +159,7 @@ pub struct TriggerResult {
     pub position: usize,
 }
 
+#[derive(Clone)]
 struct PendingReaction {
     definition: ReactionDefinition,
     member: Option<(u64, String, Vec<String>)>,
@@ -206,20 +207,20 @@ impl ReactionRuntime {
         playback
     }
 
-    fn submit(
+    fn check(
         &mut self,
         settings: &ReactionSettings,
-        definition: ReactionDefinition,
-        member: Option<(u64, String, Vec<String>)>,
+        definition: &ReactionDefinition,
+        member: &Option<(u64, String, Vec<String>)>,
         now: Instant,
-    ) -> Result<TriggerResult> {
+    ) -> Result<()> {
         if !settings.enabled || !definition.enabled {
             bail!("Reactions are disabled.");
         }
         if self.active.is_some() && self.pending.len() >= MAX_PENDING_REACTIONS {
             bail!("Reaction queue is full.");
         }
-        if let Some((member, _, _)) = &member {
+        if let Some((member, _, _)) = member {
             if self.last_global.is_some_and(|last| {
                 now.duration_since(last).as_secs() < u64::from(settings.global_cooldown_seconds)
             }) || self.last_members.get(member).is_some_and(|last| {
@@ -232,19 +233,40 @@ impl ReactionRuntime {
             if self.last_members.len() >= 4096 && !self.last_members.contains_key(member) {
                 bail!("Reaction requests are temporarily full.");
             }
+        }
+        Ok(())
+    }
+
+    fn charge(&mut self, member: Option<u64>, now: Instant) {
+        if let Some(member) = member {
             self.last_global = Some(now);
-            self.last_members.insert(*member, now);
+            self.last_members.insert(member, now);
         }
+    }
+
+    fn accept(&mut self, settings: &ReactionSettings, request: PendingReaction) -> TriggerResult {
         if self.active.is_some() {
-            self.pending
-                .push_back(PendingReaction { definition, member });
-            Ok(TriggerResult {
+            self.pending.push_back(request);
+            TriggerResult {
                 position: self.pending.len(),
-            })
+            }
         } else {
-            self.begin(settings, definition);
-            Ok(TriggerResult { position: 0 })
+            self.begin(settings, request.definition);
+            TriggerResult { position: 0 }
         }
+    }
+
+    #[cfg(test)]
+    fn submit(
+        &mut self,
+        settings: &ReactionSettings,
+        definition: ReactionDefinition,
+        member: Option<(u64, String, Vec<String>)>,
+        now: Instant,
+    ) -> Result<TriggerResult> {
+        self.check(settings, &definition, &member, now)?;
+        self.charge(member.as_ref().map(|m| m.0), now);
+        Ok(self.accept(settings, PendingReaction { definition, member }))
     }
 }
 
@@ -259,10 +281,103 @@ fn publish_start(core: &Arc<AppCore>, playback: ReactionPlayback) {
     });
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "an accepted reaction at position 0 is the active one, under the same lock"
-)]
+fn start_or_wait<'a>(
+    core: &'a Arc<AppCore>,
+    runtime: &'a mut ReactionRuntime,
+    settings: &'a ReactionSettings,
+    request: PendingReaction,
+    resume_order: Option<u64>,
+    already_waiting: bool,
+) -> futures_util::future::BoxFuture<'a, Result<TriggerResult>> {
+    Box::pin(async move {
+        let saved = request.clone();
+        let weak = Arc::downgrade(core);
+        let later = move |order| -> futures_util::future::BoxFuture<'static, ()> {
+            Box::pin(async move {
+                let Some(core) = weak.upgrade() else { return };
+                let mut runtime = core.reactions.lock().await;
+                let settings = core.config.read().await.reactions.clone();
+                let Some(definition) = settings.definitions.iter().find(|def| {
+                    def.id == saved.definition.id
+                        && def.enabled
+                        && def.sound_id == saved.definition.sound_id
+                }) else {
+                    return;
+                };
+                if !settings.enabled
+                    || saved
+                        .member
+                        .as_ref()
+                        .is_some_and(|(_, channel, roles)| !settings.authorize(channel, roles))
+                    || !core
+                        .data_directory
+                        .join("reactions")
+                        .join(&definition.sound_id)
+                        .is_file()
+                {
+                    return;
+                }
+                let connected = {
+                    let status = core.server_status.read().await;
+                    status.outputs.reaction.obs_clients + status.outputs.reaction.widget_clients > 0
+                };
+                if connected {
+                    let request = PendingReaction {
+                        definition: definition.clone(),
+                        member: saved.member,
+                    };
+                    let _ =
+                        start_or_wait(&core, &mut runtime, &settings, request, Some(order), true)
+                            .await;
+                }
+            })
+        };
+        let capacity = MAX_PENDING_REACTIONS.saturating_sub(runtime.pending.len());
+        let mut result = TriggerResult { position: 0 };
+        let queued = core
+            .stage_scheduler
+            .start_or_defer(
+                crate::stage_scheduler::DeferredKind::Reaction,
+                capacity,
+                resume_order,
+                already_waiting,
+                later,
+                || {
+                    result = runtime.accept(settings, request);
+                    if result.position == 0
+                        && let Some(playback) = runtime.active.clone()
+                    {
+                        publish_start(core, playback);
+                    }
+                },
+            )
+            .await
+            .map_err(anyhow::Error::msg)?;
+        if let Some(position) = queued {
+            result.position = position;
+        }
+        Ok(result)
+    })
+}
+
+pub(crate) async fn change_soft_pause(
+    core: &Arc<AppCore>,
+    requested: Option<bool>,
+) -> Result<crate::stage_scheduler::SoftPauseState, &'static str> {
+    let mut runtime = core.reactions.lock().await;
+    core.stage_scheduler.change_soft_pause(requested).await?;
+    if core.stage_scheduler.soft_state().await.paused && !runtime.pending.is_empty() {
+        // These sounds already have a place. Move them ahead of new reactions without charging twice.
+        let settings = core.config.read().await.reactions.clone();
+        for request in std::mem::take(&mut runtime.pending) {
+            start_or_wait(core, &mut runtime, &settings, request, None, true)
+                .await
+                .map_err(|_| "livePanicActive")?;
+        }
+    }
+    Ok(core.stage_scheduler.soft_state().await)
+}
+
 pub async fn trigger(
     core: &Arc<AppCore>,
     id: &str,
@@ -301,13 +416,19 @@ pub async fn trigger(
             bail!("No reaction output is connected.");
         }
     }
-    let result = runtime.submit(&settings, definition, member, Instant::now())?;
-    if result.position == 0 {
-        publish_start(
-            core,
-            runtime.active.clone().expect("accepted reaction started"),
-        );
-    }
+    let now = Instant::now();
+    runtime.check(&settings, &definition, &member, now)?;
+    let member_id = member.as_ref().map(|m| m.0);
+    let result = start_or_wait(
+        core,
+        &mut runtime,
+        &settings,
+        PendingReaction { definition, member },
+        None,
+        false,
+    )
+    .await?;
+    runtime.charge(member_id, now);
     Ok(result)
 }
 
@@ -375,9 +496,18 @@ pub async fn stop(core: &Arc<AppCore>, expected: Option<&str>) {
         {
             continue;
         }
-        let playback = runtime.begin(&settings, definition);
-        publish_start(core, playback);
-        return;
+        let request = PendingReaction {
+            definition,
+            member: request.member,
+        };
+        match start_or_wait(core, &mut runtime, &settings, request.clone(), None, true).await {
+            Ok(result) if result.position == 0 => return,
+            Ok(_) => {}
+            Err(_) => {
+                runtime.pending.push_front(request);
+            }
+        }
+        break;
     }
     let _ = core.relay_tx.send(RelayEvent::Reaction(None));
 }
@@ -460,6 +590,78 @@ mod tests {
             volume: 70,
             enabled: true,
         }
+    }
+    #[tokio::test]
+    async fn pause_keeps_older_reactions_ahead_of_new_ones_and_does_not_interrupt_the_active_sound()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let core = AppCore::load(dir.path().join("config.json")).unwrap();
+        let sounds = dir.path().join("reactions");
+        std::fs::create_dir_all(&sounds).unwrap();
+        let defs = [definition(), definition(), definition()];
+        for item in &defs {
+            std::fs::write(sounds.join(&item.sound_id), b"fixture").unwrap();
+        }
+        core.config.write().await.reactions = ReactionSettings {
+            enabled: true,
+            definitions: defs.to_vec(),
+            ..Default::default()
+        };
+        core.server_status
+            .write()
+            .await
+            .outputs
+            .reaction
+            .obs_clients = 1;
+        trigger(&core, &defs[0].id, None).await.unwrap();
+        trigger(&core, &defs[1].id, None).await.unwrap();
+        let playing = core
+            .reactions
+            .lock()
+            .await
+            .active
+            .as_ref()
+            .unwrap()
+            .playback_id
+            .clone();
+        assert_eq!(
+            change_soft_pause(&core, Some(true)).await.unwrap().waiting,
+            1
+        );
+        assert!(trigger(&core, &defs[2].id, None).await.unwrap().position > 0);
+        assert_eq!(
+            core.reactions
+                .lock()
+                .await
+                .active
+                .as_ref()
+                .unwrap()
+                .playback_id,
+            playing
+        );
+        stop(&core, Some(&playing)).await;
+        assert!(core.reactions.lock().await.active.is_none());
+        let mut events = core.relay_tx.subscribe();
+        change_soft_pause(&core, Some(false)).await.unwrap();
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let RelayEvent::Reaction(Some(first)) = event else {
+            panic!("expected first held reaction")
+        };
+        assert_eq!(first.reaction.sound_id, defs[1].sound_id);
+        stop(&core, Some(&first.playback_id)).await;
+        let next = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if let RelayEvent::Reaction(Some(item)) = events.recv().await.unwrap() {
+                    break item;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(next.reaction.sound_id, defs[2].sound_id);
     }
     #[test]
     fn access_is_explicit() {

@@ -1,7 +1,7 @@
 use super::*;
 
 /// Names shown on stream go through the word filter ("Anonymous" when they match).
-fn message_author(message: &Message, config: &AppConfig) -> AuthorIdentity {
+pub(super) fn message_author(message: &Message, config: &AppConfig) -> AuthorIdentity {
     crate::moderation::anonymous_author(
         AuthorIdentity {
             username: message.author.name.clone(),
@@ -29,6 +29,14 @@ pub(super) async fn route_relay_message(
     };
     let text_on_media = config.show_media_text_obs || config.show_media_text_widget;
     let plan = RelayMessagePlan::new(message, feeds, text_on_media);
+    let _member_slot = if feeds.media {
+        let Ok(slot) = admit_visual_post(core, http, message, config, role_ids, staff).await else {
+            return;
+        };
+        slot
+    } else {
+        None
+    };
     if !apply_moderation_gate(core, message, role_ids, staff, &plan.lanes, config) {
         return;
     }
@@ -657,7 +665,7 @@ fn is_unicode_emoji(character: char) -> bool {
     )
 }
 
-fn classify_attachment(attachment: &serenity::all::Attachment) -> Option<MediaKind> {
+pub(super) fn classify_attachment(attachment: &serenity::all::Attachment) -> Option<MediaKind> {
     classify_media(&attachment.filename, attachment.content_type.as_deref())
 }
 

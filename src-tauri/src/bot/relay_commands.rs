@@ -157,7 +157,7 @@ pub async fn sync_relay_command_schema(core: &Arc<AppCore>, config: &AppConfig) 
     if !core.bot_status.read().await.connected {
         bail!("the Discord bot is not connected");
     }
-    let result = Command::set_global_commands(&http, vec![relay_command(config)]).await;
+    let result = Command::set_global_commands(&http, super::featured::commands(config)).await;
     core.set_alert(
         "commandSchema",
         result
@@ -1038,7 +1038,7 @@ pub(super) fn require_same_guild(target: GuildId, invoking: GuildId) -> Result<(
     Ok(())
 }
 
-async fn channel_in_guild(
+pub(super) async fn channel_in_guild(
     http: &Http,
     channel_id: ChannelId,
     guild_id: GuildId,

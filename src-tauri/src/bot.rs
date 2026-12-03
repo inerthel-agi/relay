@@ -344,8 +344,11 @@ impl EventHandler for Handler {
         warn_if_watched_channel_missing(&self.core).await;
         spawn_honeypot_notices(self.core.clone(), context.http.clone());
 
-        let result =
-            Command::set_global_commands(&context.http, vec![relay_command(&config)]).await;
+        let result = {
+            let _sync = self.core.custom_command_sync.lock().await;
+            let latest = self.core.config.read().await.clone();
+            Command::set_global_commands(&context.http, featured::commands(&latest)).await
+        };
         self.core
             .set_alert(
                 "commandSchema",
@@ -434,6 +437,12 @@ impl EventHandler for Handler {
             Interaction::Command(command) => command,
             _ => return,
         };
+        if command.data.kind == serenity::all::CommandType::Message
+            && command.data.name == featured::name()
+        {
+            featured::handle(&self.core, &context, &command).await;
+            return;
+        }
         if command.data.name != "relay" {
             return;
         }
@@ -500,9 +509,13 @@ impl EventHandler for Handler {
 }
 
 mod deferred_embeds;
+mod featured;
 mod former_channel;
+mod media_limits;
 mod moderation_gate;
 mod music_handlers;
+pub(crate) use media_limits::MemberMediaLimits;
+use media_limits::admit_visual_post;
 mod reaction_access;
 mod relay_channel;
 mod relay_commands;

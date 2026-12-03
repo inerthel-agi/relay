@@ -8,7 +8,10 @@ pub mod reactions;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+pub(crate) mod live_comfort;
+#[cfg(test)]
+use live_comfort::new_shortcut;
+use live_comfort::{Action, save_global_shortcut};
 
 use crate::{
     artwork,
@@ -36,6 +39,8 @@ use crate::{
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
+    soft_pause: crate::stage_scheduler::SoftPauseState,
+    outputs_paused: bool,
     unavailable_shortcuts: Vec<&'static str>,
     config: AppConfig,
     bot: BotStatus,
@@ -55,6 +60,7 @@ pub struct Bootstrap {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeStatus {
+    unavailable_shortcuts: Vec<&'static str>,
     bot: BotStatus,
     server: ServerStatus,
     channels: Vec<ChannelSummary>,
@@ -64,6 +70,7 @@ pub struct RuntimeStatus {
     /// Held texts, counted only: the tray reminder includes them.
     pending_text_count: usize,
     queue: Vec<crate::stage_scheduler::QueueItem>,
+    soft_pause: crate::stage_scheduler::SoftPauseState,
     outputs_paused: bool,
     /// Last error line of `relay.log`, shown on the Help page.
     last_logged_error: Option<String>,
@@ -189,7 +196,13 @@ pub async fn get_runtime_status(
     let server = core.server_status.read().await.clone();
     let channels = core.channels.read().await.clone();
     let pending_media = core.pending_media.read().await.iter().cloned().collect();
+    let unavailable_shortcuts = {
+        let active = core.global_shortcuts.lock().await;
+        let config = core.config.read().await;
+        live_comfort::unavailable(&config, &active)
+    };
     Ok(RuntimeStatus {
+        unavailable_shortcuts,
         bot,
         server,
         channels,
@@ -198,6 +211,7 @@ pub async fn get_runtime_status(
         pending_media,
         pending_text_count: pending_text_count(&core).await,
         queue: queue_snapshot(&core).await,
+        soft_pause: core.stage_scheduler.soft_state().await,
         outputs_paused: core.outputs_paused(),
         last_logged_error: crate::app_log::last_error(),
     })
@@ -315,123 +329,7 @@ pub async fn set_panic_shortcut(
     core: State<'_, Arc<AppCore>>,
     shortcut: String,
 ) -> Result<AppConfig, String> {
-    save_global_shortcut(&app, &core, &shortcut, true).await
-}
-
-pub(crate) type ShortcutHandler = fn(
-    &tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>,
-    Shortcut,
-    Arc<AppCore>,
-) -> Result<(), String>;
-
-fn new_shortcut(value: &str) -> Result<Shortcut, String> {
-    use tauri_plugin_global_shortcut::Code;
-    let shortcut = value
-        .trim()
-        .parse::<Shortcut>()
-        .map_err(|_| "Invalid shortcut.")?;
-    let function_key = matches!(
-        shortcut.key,
-        Code::F1
-            | Code::F2
-            | Code::F3
-            | Code::F4
-            | Code::F5
-            | Code::F6
-            | Code::F7
-            | Code::F8
-            | Code::F9
-            | Code::F10
-            | Code::F11
-            | Code::F12
-            | Code::F13
-            | Code::F14
-            | Code::F15
-            | Code::F16
-            | Code::F17
-            | Code::F18
-            | Code::F19
-            | Code::F20
-            | Code::F21
-            | Code::F22
-            | Code::F23
-            | Code::F24
-    );
-    if shortcut.key == Code::Tab || (shortcut.mods.is_empty() && !function_key) {
-        return Err("Invalid shortcut.".into());
-    }
-    Ok(shortcut)
-}
-
-async fn save_global_shortcut(
-    app: &AppHandle,
-    core: &Arc<AppCore>,
-    value: &str,
-    panic: bool,
-) -> Result<AppConfig, String> {
-    let shortcut = new_shortcut(value)?;
-    let mut active = core.global_shortcuts.lock().await;
-    let config = core.config.read().await.clone();
-    let (name, other, register): (_, _, ShortcutHandler) = if panic {
-        (
-            "panicShortcut",
-            &config.skip_shortcut,
-            register_panic_handler,
-        )
-    } else {
-        (
-            "skipShortcut",
-            &config.panic_shortcut,
-            register_skip_handler,
-        )
-    };
-    if active.get(name) == Some(&shortcut) {
-        return Ok(config);
-    }
-    if other.trim().parse::<Shortcut>().ok() == Some(shortcut) {
-        return Err("The selected shortcut is already in use.".into());
-    }
-    let manager = app.global_shortcut();
-    register(manager, shortcut, core.clone())?;
-    let result = core
-        .update_config(|config| {
-            if panic {
-                config.panic_shortcut = shortcut.to_string();
-            } else {
-                config.skip_shortcut = shortcut.to_string();
-            }
-        })
-        .await;
-    match result {
-        Ok(config) => {
-            if let Some(previous) = active.insert(name, shortcut) {
-                let _ = manager.unregister(previous);
-            }
-            Ok(config)
-        }
-        Err(error) => {
-            let _ = manager.unregister(shortcut);
-            Err(error.to_string())
-        }
-    }
-}
-
-pub(crate) fn register_panic_handler(
-    manager: &tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>,
-    shortcut: Shortcut,
-    core: Arc<AppCore>,
-) -> Result<(), String> {
-    manager
-        .on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
-                let app = app.clone();
-                let core = core.clone();
-                tauri::async_runtime::spawn(async move {
-                    crate::panic::trigger(&app, &core).await;
-                });
-            }
-        })
-        .map_err(|_| "The selected shortcut is already in use.".to_string())
+    save_global_shortcut(&app, &core, &shortcut, Action::Panic).await
 }
 
 async fn queue_snapshot(core: &AppCore) -> Vec<crate::stage_scheduler::QueueItem> {
@@ -1047,24 +945,7 @@ pub async fn set_skip_shortcut(
     core: State<'_, Arc<AppCore>>,
     shortcut: String,
 ) -> Result<AppConfig, String> {
-    save_global_shortcut(&app, &core, &shortcut, false).await
-}
-
-pub(crate) fn register_skip_handler(
-    manager: &tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>,
-    shortcut: Shortcut,
-    core: Arc<AppCore>,
-) -> Result<(), String> {
-    manager
-        .on_shortcut(shortcut, move |_app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
-                let core = core.clone();
-                tauri::async_runtime::spawn(async move {
-                    core.skip_playback().await;
-                });
-            }
-        })
-        .map_err(|_| "The selected shortcut is already in use.".to_string())
+    save_global_shortcut(&app, &core, &shortcut, Action::Skip).await
 }
 
 fn validate_message_id(message_id: &str) -> Result<(), String> {
@@ -1269,9 +1150,8 @@ pub async fn preview_output_sample(
         }
         .into();
     }
-    let _ = core
-        .relay_tx
-        .send(RelayEvent::TestOutput(Box::new(OutputTestEvent {
+    core.stage_scheduler
+        .send_test(OutputTestEvent {
             target: if sample == "audio" {
                 OutputTestTarget::Audio
             } else {
@@ -1280,8 +1160,9 @@ pub async fn preview_output_sample(
             media: Some(media),
             notification: None,
             sticker: None,
-        })));
-    Ok(())
+        })
+        .await
+        .map_err(str::to_owned)
 }
 
 pub(crate) async fn emit_output_test(
@@ -1358,8 +1239,10 @@ pub(crate) async fn emit_output_test(
     if let Some(notification) = event.notification.as_ref() {
         core.remember_authoritative_notification(notification).await;
     }
-    let _ = core.relay_tx.send(RelayEvent::TestOutput(Box::new(event)));
-    Ok(())
+    core.stage_scheduler
+        .send_test(event)
+        .await
+        .map_err(anyhow::Error::msg)
 }
 
 fn test_media(kind: MediaKind, filename: &str, audio_id: Option<String>) -> MediaEvent {
@@ -1741,10 +1624,7 @@ async fn build_bootstrap(app: &AppHandle, core: &Arc<AppCore>) -> anyhow::Result
         .map(|client_id| invite_url(client_id, &config));
     let unavailable_shortcuts = {
         let active = core.global_shortcuts.lock().await;
-        ["skipShortcut", "panicShortcut"]
-            .into_iter()
-            .filter(|name| !active.contains_key(name))
-            .collect()
+        live_comfort::unavailable(&config, &active)
     };
     // One lock at a time, as in `get_runtime_status`.
     let bot = core.bot_status.read().await.clone();
@@ -1754,6 +1634,8 @@ async fn build_bootstrap(app: &AppHandle, core: &Arc<AppCore>) -> anyhow::Result
     let pending_media = core.pending_media.read().await.iter().cloned().collect();
     Ok(Bootstrap {
         unavailable_shortcuts,
+        outputs_paused: core.outputs_paused(),
+        soft_pause: core.stage_scheduler.soft_state().await,
         overlay_url: widget::obs_visual_url(config.port),
         audio_url: widget::obs_audio_url(config.port),
         ws_url: format!(

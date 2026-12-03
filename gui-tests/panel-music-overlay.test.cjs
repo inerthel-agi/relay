@@ -13,7 +13,7 @@ test("music output settings live on the Outputs page instead of being duplicated
   assert.match(outputsPage, /id="disclosure-music-3"/);
   assert.doesNotMatch(panelHtml, /data-i18n="openOverlayPage"|data-i18n="outputSettingsOnOverlay"/);
   assert.match(panelSource, /for \(const button of \$\$\("\[data-go-to-page\]"\)\)/);
-  assert.match(panelSource, /showPage\(button\.dataset\.goToPage, \{ moveFocus: true \}\)/);
+  assert.match(panelSource, /showPage\(routeForElement\(target\) \|\| button\.dataset\.goToPage, \{ moveFocus: true, target \}\)/);
   assert.doesNotMatch(panelSource, /set_music_widget_size|applyMusicOverlaySize/);
   assert.doesNotMatch(commandsSource, /set_music_widget_size/);
   assert.doesNotMatch(libSource, /set_music_widget_size/);

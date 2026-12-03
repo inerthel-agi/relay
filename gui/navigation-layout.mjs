@@ -1,79 +1,94 @@
-// Sidebar layout: foldable groups and the Simple / Advanced interface mode.
-// Simple only hides what is marked data-advanced; settings keep their values.
+// Bookmarks, the tray and setting links also use these route names.
+export const pageMetadata = {
+  overview: { title: "shellHome" }, live: { title: "navGroupLive" },
+  features: { title: "shellFeatures" }, protection: { title: "shellProtection" }, settings: { title: "navSettings" },
+  messages: { parent: "features", title: "moduleMessages" },
+  softPause: { parent: "live", page: "live", title: "livePause", target: "soft-pause-settings" },
+  reviewOverlay: { parent: "live", page: "live", title: "liveReviewOverlay", target: "review-overlay-settings" },
+  memberMedia: { parent: "live", page: "live", title: "liveMediaLimits", target: "member-media-settings" },
+  featured: { parent: "features", title: "liveFeatured", page: "live", target: "featured-settings" },
+  media: { parent: "features", title: "navMedia" },
+  history: { parent: "media", title: "navHistory", page: "media", target: "media-history" },
+  music: { parent: "features", title: "navMusic" }, reactions: { parent: "features", title: "moduleReactions" },
+  commands: { parent: "features", title: "navDiscordCommands" },
+  moderation: { parent: "protection", title: "navModeration" },
+  review: { parent: "protection", title: "modPartManual", page: "moderation", target: "moderation-manual" },
+  words: { parent: "protection", title: "modPartWords", page: "moderation", target: "moderation-automod" },
+  images: { parent: "protection", title: "shellImages", page: "moderation", target: "moderation-ai-image-guard" },
+  privacy: { parent: "protection", title: "modPartPrivacy", page: "moderation", target: "moderation-privacy" },
+  honeypot: { parent: "protection", title: "honeypotChannel", page: "discord", target: "trap-settings" },
+  cleanup: { parent: "protection", title: "shellCleanup" },
+  discord: { parent: "settings", title: "navDiscord" }, overlay: { parent: "settings", title: "navOutputs" },
+  personalization: { parent: "settings", title: "appearance" },
+  shortcuts: { parent: "settings", title: "controlsGroup", page: "media", target: "keyboard-settings" },
+  help: { parent: "settings", title: "navHelp" }, changelog: { parent: "settings", title: "navChangelog" },
+  about: { parent: "settings", title: "navAbout" },
+};
 
-export const INTERFACE_MODES = ["simple", "advanced"];
-const MODE_KEY = "relay-interface-mode";
-const FOLDED_KEY = "relay-folded-nav-groups";
-
-/** Stored mode, or "simple" for a first launch or an unknown value. */
-export function readInterfaceMode(raw) {
-  return INTERFACE_MODES.includes(raw) ? raw : "simple";
+export function routePath(route) {
+  const path = [];
+  while (Object.hasOwn(pageMetadata, route)) {
+    path.unshift(route);
+    route = pageMetadata[route].parent;
+  }
+  return path;
 }
 
-/** Folded group names from storage; anything malformed means nothing folded. */
-export function readFoldedGroups(raw, knownGroups) {
-  try {
-    const value = JSON.parse(raw || "[]");
-    return Array.isArray(value) ? value.filter((name) => knownGroups.includes(name)) : [];
-  } catch {
-    return [];
-  }
+// A target within a shared detail page belongs to its most specific destination.
+export function routeForElement(element) {
+  return element?.closest("[data-setting-route]")?.dataset.settingRoute
+    || element?.closest("[data-page]")?.dataset.page;
 }
 
-/** The page to show after a mode change: Simple never leaves an advanced page open. */
-export function pageForMode(mode, currentPage, advancedPages) {
-  return mode === "simple" && advancedPages.includes(currentPage) ? "overview" : currentPage;
+export function initialRoute(trayPage, lastPage, restore) {
+  if (Object.hasOwn(pageMetadata, trayPage)) return trayPage;
+  return restore && Object.hasOwn(pageMetadata, lastPage) ? lastPage : "overview";
 }
 
-export function initializeNavigationLayout({ t, showPage, getCurrentPage, doc = document, storage = localStorage }) {
-  const root = doc.documentElement;
-  const nav = doc.querySelector(".navigation");
-  const groups = [...nav.querySelectorAll("[data-nav-group]")];
-  // The root carries data-ui-mode, so this selector cannot match it.
-  const modeButtons = [...doc.querySelectorAll(".interface-mode__button[data-interface-mode]")];
-  const hint = doc.querySelector("#interface-mode-hint");
-  const read = (key) => { try { return storage.getItem(key); } catch { return null; } };
-  const write = (key, value) => { try { storage.setItem(key, value); } catch { /* Storage is optional. */ } };
+export function statusMessage(bot, bootstrap, nextRequiredStep) {
+  const count = bot.alerts?.length || 0;
+  if (count) return count === 1 ? "shellOneAlert" : "shellAlertCount";
+  if (bootstrap?.outputsPaused) return "pausedTitle";
+  if (bootstrap?.softPause?.paused) return "livePaused";
+  if (nextRequiredStep || !bootstrap?.credentials?.configured || !bootstrap.config?.watchedChannelId) return "shellSetupNeeded";
+  if (!bot.connected) return "botOffline";
+  if (!bootstrap.server?.connected) return "serverOffline";
+  const outputs = bootstrap.server?.outputs || {};
+  if (!Object.values(outputs).some((output) => output?.obsClients || output?.widgetClients)) return "shellWaitingOutput";
+  return "shellAllClear";
+}
 
-  let folded = readFoldedGroups(read(FOLDED_KEY), groups.map((group) => group.dataset.navGroup));
-  function renderGroups() {
-    for (const group of groups) {
-      const isFolded = folded.includes(group.dataset.navGroup);
-      group.setAttribute("aria-expanded", String(!isFolded));
-      for (let item = group.nextElementSibling; item && !item.hasAttribute("data-nav-group"); item = item.nextElementSibling) {
-        item.toggleAttribute("data-folded", isFolded);
-      }
-    }
-  }
-  for (const group of groups) {
-    group.addEventListener("click", () => {
-      const name = group.dataset.navGroup;
-      folded = folded.includes(name) ? folded.filter((other) => other !== name) : [...folded, name];
-      write(FOLDED_KEY, JSON.stringify(folded));
-      renderGroups();
-    });
-  }
-
-  const advancedPages = [...nav.querySelectorAll("[data-page-target][data-advanced]")].map((item) => item.dataset.pageTarget);
-  let mode = readInterfaceMode(read(MODE_KEY));
-  function renderMode() {
-    root.dataset.uiMode = mode;
-    for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.interfaceMode === mode));
-    // Compact sidebars show one letter of the translated name.
-    for (const button of modeButtons) button.dataset.short = [...t(button.querySelector("[data-i18n]").dataset.i18n)][0]?.toUpperCase() || "";
-    hint.dataset.i18n = mode === "simple" ? "interfaceModeSimpleHint" : "interfaceModeAdvancedHint";
-    hint.textContent = t(hint.dataset.i18n);
-  }
-  function setMode(next) {
-    mode = readInterfaceMode(next);
-    write(MODE_KEY, mode);
-    renderMode();
-    const page = pageForMode(mode, getCurrentPage(), advancedPages);
-    if (page !== getCurrentPage()) showPage(page);
-  }
-  for (const button of modeButtons) button.addEventListener("click", () => setMode(button.dataset.interfaceMode));
-
-  renderGroups();
-  renderMode();
-  return { setMode, getMode: () => mode, advancedPages, applyLanguage: renderMode };
+export function cardStates(bootstrap, appearance, version) {
+  const config = bootstrap.config || {};
+  const moderation = config.moderation || {};
+  const scopes = moderation.filterScopes || {};
+  const filtersEnabled = Object.values(scopes).some(Boolean)
+    && (moderation.wordPacks?.length || config.privacyConcepts?.length);
+  const creds = bootstrap.credentials || {};
+  const bot = bootstrap.bot || {};
+  const outputs = Object.values(bootstrap.server?.outputs || {});
+  const mediaChannel = config.watchedChannelId || config.extraRelayChannelIds?.length;
+  const reactions = config.reactions;
+  const on = (value) => value ? "stateOn" : "stateOff";
+  const ready = (value) => value ? "checkOk" : "setupTodo";
+  const enabled = (value) => value ? "stateOn" : "setupTodo";
+  const commands = ["Channel", "Url", "Show", "Status", "Test", "Regenerate", "Clear", "Nuke", "Lock", "Changelog"];
+  const anyCommands = commands.some((key) => config["command" + key + "Enabled"])
+    || config.customCommands?.some((cmd) => cmd.enabled);
+  return {
+    messages: enabled(creds.configured && (config.formerMessageChannelId || mediaChannel)),
+    featured: config.liveComfort?.featuredMessageEnabled ? enabled(creds.configured && config.watchedChannelId) : "stateOff",
+    media: enabled(creds.configured && mediaChannel),
+    music: enabled(creds.configured && creds.youtubeConfigured && (config.musicChannelId || config.extraMusicChannelIds?.length)),
+    reactions: reactions?.enabled ? enabled(creds.configured && reactions.allowedRoleIds?.length
+      && reactions.allowedChannelIds?.length && reactions.definitions?.some((item) => item.enabled)) : "stateOff",
+    commands: anyCommands ? enabled(creds.configured && config.watchedChannelId) : "stateOff",
+    review: on(config.moderationEnabled), words: on(filtersEnabled),
+    images: config.ai?.imageGuard ? enabled(creds[config.ai.provider + "Configured"]) : "stateOff",
+    privacy: on(config.privacyScanEnabled),
+    honeypot: on(config.honeypotChannelId), cleanup: on(config.mediaCleanupEnabled),
+    discord: creds.configured && !bot.connected ? "botOffline" : ready(bot.connected),
+    overlay: ready(outputs.some((output) => output?.obsClients || output?.widgetClients)), personalization: appearance,
+    shortcuts: ready(config.skipShortcut && config.panicShortcut && !bootstrap.unavailableShortcuts?.length), help: "setupOpen", changelog: version,
+  };
 }

@@ -1,0 +1,231 @@
+use super::*;
+use std::collections::HashMap;
+use std::sync::Weak;
+
+#[derive(Default)]
+pub(crate) struct MemberMediaLimits {
+    posts: HashMap<u64, Post>,
+    last: HashMap<u64, Instant>,
+}
+
+struct Post {
+    member: u64,
+    units: usize,
+    refused: bool,
+    at: Instant,
+    processing: Weak<()>,
+}
+
+impl MemberMediaLimits {
+    // The guard covers the gap between admission, moderation and stage insertion.
+    #[allow(clippy::too_many_arguments)]
+    fn admit(
+        &mut self,
+        member: u64,
+        message: u64,
+        units: usize,
+        cooldown: u32,
+        limit: u16,
+        waiting: &HashMap<u64, usize>,
+        untracked: usize,
+        now: Instant,
+    ) -> Result<Arc<()>, bool> {
+        self.posts.retain(|id, post| {
+            post.processing.strong_count() > 0
+                || waiting.contains_key(id)
+                || now.duration_since(post.at) <= Duration::from_secs(125)
+        });
+        self.last
+            .retain(|_, at| now.duration_since(*at) < Duration::from_secs(u64::from(cooldown)));
+        let old = self.posts.get(&message);
+        if old.is_some_and(|post| post.refused) {
+            return Err(false);
+        }
+        let previous = old.map_or(0, |post| post.units);
+        let work = old
+            .and_then(|post| post.processing.upgrade())
+            .unwrap_or_default();
+        let used = self
+            .posts
+            .iter()
+            .filter(|(_, post)| post.member == member)
+            .map(|(id, post)| {
+                if post.processing.strong_count() > 0 {
+                    post.units
+                } else {
+                    waiting.get(id).copied().unwrap_or(0).min(post.units)
+                }
+            })
+            .sum::<usize>()
+            + untracked;
+        let extra = units.saturating_sub(previous);
+        let refused = (old.is_none() && self.last.contains_key(&member))
+            || (extra != 0 && limit != 0 && used + extra > usize::from(limit));
+        self.posts.insert(
+            message,
+            Post {
+                member,
+                units: if refused {
+                    previous
+                } else {
+                    previous.max(units)
+                },
+                refused,
+                at: now,
+                processing: Arc::downgrade(&work),
+            },
+        );
+        if refused {
+            return Err(true);
+        }
+        if previous == 0 && cooldown != 0 {
+            self.last.insert(member, now);
+        }
+        Ok(work)
+    }
+}
+
+fn applies(config: &AppConfig, member: u64, roles: &[String], staff: bool) -> bool {
+    let settings = &config.live_comfort;
+    (settings.media_member_cooldown_seconds != 0 || settings.media_member_max_pending != 0)
+        && !staff
+        && !config
+            .moderation
+            .trusted_user_ids
+            .contains(&member.to_string())
+        && !roles
+            .iter()
+            .any(|id| config.moderation.trusted_role_ids.contains(id))
+}
+
+pub(super) async fn admit_visual_post(
+    core: &AppCore,
+    http: &Http,
+    msg: &Message,
+    config: &AppConfig,
+    roles: &[String],
+    staff: bool,
+) -> Result<Option<Arc<()>>, ()> {
+    let member = msg.author.id.get();
+    if !applies(config, member, roles, staff)
+        || core
+            .moderation_verdict(&msg.id.to_string())
+            .is_some_and(|v| v.trusted)
+    {
+        return Ok(None);
+    }
+    let units = msg
+        .attachments
+        .iter()
+        .filter_map(classify_attachment)
+        .take(3)
+        .filter(|kind| !matches!(kind, MediaKind::Audio))
+        .count()
+        + message_gifs(&msg.content, &msg.embeds)
+            .len()
+            .max(usize::from(has_gif_link(&msg.content)));
+    if units == 0 {
+        return Ok(None);
+    }
+    let mut limits = core.member_media_limits.lock().await;
+    let limit = config.live_comfort.media_member_max_pending;
+    let mut waiting = HashMap::new();
+    if limit != 0 {
+        waiting = core.stage_scheduler.waiting_media().await;
+        for pending in core
+            .pending_media
+            .read()
+            .await
+            .iter()
+            .filter(|item| !matches!(item.media.kind, MediaKind::Audio))
+        {
+            if let Ok(id) = pending.media.message_id.parse::<u64>() {
+                *waiting.entry(id).or_default() += 1;
+            }
+        }
+    }
+    let untracked = waiting
+        .iter()
+        .filter(|(id, _)| {
+            !limits.posts.contains_key(id)
+                && core
+                    .moderation_verdict(&id.to_string())
+                    .is_some_and(|v| v.author_id == member.to_string())
+        })
+        .map(|(_, n)| *n)
+        .sum();
+    let result = limits.admit(
+        member,
+        msg.id.get(),
+        units,
+        config.live_comfort.media_member_cooldown_seconds,
+        limit,
+        &waiting,
+        untracked,
+        Instant::now(),
+    );
+    drop(limits);
+    match result {
+        Ok(work) => Ok(Some(work)),
+        Err(notify) => {
+            if notify {
+                let failed = msg
+                    .react(http, serenity::all::ReactionType::Unicode("⏳".into()))
+                    .await
+                    .is_err();
+                report_action_result(core, failed, "mediaLimitReaction", "liveReactionFailed")
+                    .await;
+            }
+            Err(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn concurrent_parts_held_items_and_late_embeds_share_the_limit() {
+        let now = Instant::now();
+        let empty = HashMap::new();
+        let mut limits = MemberMediaLimits::default();
+        let work = limits.admit(1, 10, 2, 0, 2, &empty, 0, now).unwrap();
+        assert!(limits.admit(1, 10, 2, 0, 2, &empty, 0, now).is_ok());
+        assert_eq!(limits.admit(1, 11, 1, 0, 2, &empty, 0, now), Err(true));
+        assert_eq!(limits.admit(1, 11, 1, 0, 2, &empty, 0, now), Err(false));
+        assert!(limits.admit(2, 12, 1, 0, 2, &empty, 0, now).is_ok());
+        drop(work);
+        assert!(
+            limits
+                .admit(1, 13, 1, 0, 2, &HashMap::from([(10, 1)]), 0, now)
+                .is_ok()
+        );
+        assert!(limits.admit(1, 14, 2, 0, 2, &empty, 0, now).is_ok());
+    }
+    #[test]
+    fn cooldown_starts_only_after_admission_and_exempt_members_bypass_both_limits() {
+        let now = Instant::now();
+        let empty = HashMap::new();
+        let mut limits = MemberMediaLimits::default();
+        assert!(limits.admit(1, 1, 1, 5, 0, &empty, 0, now).is_ok());
+        assert!(
+            limits
+                .admit(1, 2, 1, 5, 0, &empty, 0, now + Duration::from_secs(4))
+                .is_err()
+        );
+        assert!(
+            limits
+                .admit(1, 3, 1, 5, 0, &empty, 0, now + Duration::from_secs(5))
+                .is_ok()
+        );
+        let mut cfg = AppConfig::default();
+        assert!(!applies(&cfg, 1, &[], false));
+        cfg.live_comfort.media_member_max_pending = 1;
+        cfg.moderation.trusted_user_ids = vec!["7".into()];
+        cfg.moderation.trusted_role_ids = vec!["8".into()];
+        assert!(!applies(&cfg, 1, &[], true));
+        assert!(!applies(&cfg, 7, &[], false));
+        assert!(!applies(&cfg, 1, &["8".into()], false));
+        assert!(applies(&cfg, 1, &[], false));
+    }
+}

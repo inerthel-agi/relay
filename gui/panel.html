@@ -25,6 +25,20 @@
       <symbol id="nav-icon-discord" viewBox="0 0 24 24"><path d="M8 7.5c2.6-.9 5.4-.9 8 0l1.3 2.2c1 2 1.5 4.1 1.5 6.3-1.5 1.1-3 1.7-4.5 2l-.8-1.6M10.5 16.4l-.8 1.6c-1.5-.3-3-.9-4.5-2 0-2.2.5-4.3 1.5-6.3L8 7.5"/><circle cx="9.5" cy="12.5" r="1.1"/><circle cx="14.5" cy="12.5" r="1.1"/></symbol>
       <symbol id="nav-icon-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
       <symbol id="nav-icon-about" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 10v5M12 7.3h.01"/></symbol>
+      <symbol id="nav-icon-home" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v9h-6v-6H9v6H3z"/></symbol>
+      <symbol id="nav-icon-features" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+      <symbol id="nav-icon-settings" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.6"/><circle cx="15" cy="17" r="2.6"/></symbol>
+      <symbol id="nav-icon-chat" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></symbol>
+      <symbol id="nav-icon-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6"/></symbol>
+      <symbol id="nav-icon-hand" viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5M11 11V5a1.5 1.5 0 0 1 3 0v6M14 11V7a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6c-3 0-4.500-1.500-6-4l-1.500-3a1.500 1.500 0 0 1 2.500-1.500L8 14"/></symbol>
+      <symbol id="nav-icon-filter" viewBox="0 0 24 24"><path d="M4 6h16l-6 7v5l-4 2v-7z"/></symbol>
+      <symbol id="nav-icon-eye" viewBox="0 0 24 24"><path d="M3 12s3.500-6 9-6 9 6 9 6-3.500 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.500"/></symbol>
+      <symbol id="nav-icon-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="nav-icon-trap" viewBox="0 0 24 24"><path d="M12 4v4M5 20l7-12 7 12z"/><path d="M12 13v3M12 18h.01"/></symbol>
+      <symbol id="nav-icon-broom" viewBox="0 0 24 24"><path d="M14 4 9 13M6 13h9l2 7H4z"/></symbol>
+      <symbol id="nav-icon-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/></symbol>
+      <symbol id="nav-icon-brush" viewBox="0 0 24 24"><path d="M4 20c3 0 4-1.500 4-3.500L17 7.500a2.100 2.100 0 0 0-3-3L5 13.500C3 14 4 17 4 20z"/></symbol>
+      <symbol id="nav-icon-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="3.500"/><path d="m10.500 11.500 8-8M15 7l2 2"/></symbol>
     </svg>
     <div class="app-shell">
       <aside class="sidebar">
@@ -35,105 +49,26 @@
           </div>
         </div>
 
-        <!-- Simple hides the pages and settings marked data-advanced; nothing is disabled. -->
-        <div class="interface-mode" role="group" aria-label="Display mode" data-i18n-aria-label="interfaceModeLabel">
-          <button class="interface-mode__button" type="button" data-interface-mode="simple" data-short="S" aria-pressed="true">
-            <span data-i18n="interfaceModeSimple">Simple</span>
-          </button>
-          <button class="interface-mode__button" type="button" data-interface-mode="advanced" data-short="A" aria-pressed="false">
-            <span data-i18n="interfaceModeAdvanced">Advanced</span>
-          </button>
-        </div>
-        <p id="interface-mode-hint" class="interface-mode__hint" data-i18n="interfaceModeSimpleHint">Essentials only. Switch to Advanced for every setting.</p>
-
-        <nav class="navigation" aria-label="Primary navigation" data-i18n-aria-label="navPrimaryLabel">
-          <button class="navigation__group" type="button" data-nav-group="start" aria-expanded="true">
-            <span data-i18n="navGroupStart">Get started</span>
-            <svg class="navigation__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
+        <nav class="navigation shell-rail" aria-label="Primary navigation" data-i18n-aria-label="navPrimaryLabel">
           <button class="navigation__item is-active" type="button" data-page-target="overview" aria-current="page">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-overview"></use></svg>
-            <span class="navigation__label" data-i18n="navOverview">Overview</span>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="discord">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-discord"></use></svg>
-            <span class="navigation__label" data-i18n="navDiscord">Discord</span>
-            <span class="navigation__badge" data-nav-badge="discord" hidden></span>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="commands" data-advanced>
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-commands"></use></svg>
-            <span class="navigation__label" data-i18n="navDiscordCommands">Discord commands</span>
-          </button>
-          <button class="navigation__group" type="button" data-nav-group="live" aria-expanded="true">
-            <span data-i18n="navGroupLive">Live</span>
-            <svg class="navigation__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            <span class="rail-icon"><svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-home"></use></svg></span>
+            <span class="navigation__label" data-i18n="shellHome">Home</span>
           </button>
           <button class="navigation__item" type="button" data-page-target="live">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-live"></use></svg>
-            <span class="navigation__label" data-i18n="navLive">Control room</span>
-            <span class="navigation__badge" data-nav-badge="live" hidden></span>
+            <span class="rail-icon"><svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-live"></use></svg><span class="navigation__badge" data-nav-badge="live" hidden></span></span>
+            <span class="navigation__label" data-i18n="navGroupLive">Live</span>
           </button>
-          <button class="navigation__group" type="button" data-nav-group="content" aria-expanded="true">
-            <span data-i18n="navGroupContent">Content</span>
-            <svg class="navigation__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          <button class="navigation__item" type="button" data-page-target="features">
+            <span class="rail-icon"><svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-features"></use></svg></span>
+            <span class="navigation__label" data-i18n="shellFeatures">Features</span>
           </button>
-          <button class="navigation__item" type="button" data-page-target="messages">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H9l-5 4V4Z"/><path d="M8 8h8M8 12h5"/></svg>
-            <span class="navigation__label" data-i18n="moduleMessages">Messages</span>
+          <button class="navigation__item" type="button" data-page-target="protection">
+            <span class="rail-icon"><svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-moderation"></use></svg></span>
+            <span class="navigation__label" data-i18n="shellProtection">Protection</span>
           </button>
-          <button class="navigation__item" type="button" data-page-target="media">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-media"></use></svg>
-            <span class="navigation__label" data-i18n="navMedia">Media</span>
-          </button>
-          <button class="navigation__item navigation__item--sub" type="button" data-page-target="history" data-advanced>
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-history"></use></svg>
-            <span class="navigation__label" data-i18n="navHistory">History</span>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="music">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-music"></use></svg>
-            <span class="navigation__label" data-i18n="navMusic">Music</span>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="reactions" data-advanced>
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h4l5-5v14l-5-5H4v-4ZM17 8a6 6 0 0 1 0 8M20 5a10 10 0 0 1 0 14"/></svg>
-            <span class="navigation__label" data-i18n="moduleReactions">Sounds and reactions</span>
-          </button>
-          <button class="navigation__group" type="button" data-nav-group="broadcast" aria-expanded="true">
-            <span data-i18n="navGroupBroadcast">Broadcast</span>
-            <svg class="navigation__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="overlay">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-overlay"></use></svg>
-            <span class="navigation__label" data-i18n="navOutputs">Outputs</span>
-            <span class="navigation__badge" data-nav-badge="overlay" hidden></span>
-          </button>
-          <button class="navigation__group" type="button" data-nav-group="safety" aria-expanded="true">
-            <span data-i18n="navGroupSafety">Safety</span>
-            <svg class="navigation__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="moderation">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-moderation"></use></svg>
-            <span class="navigation__label" data-i18n="navModeration">Moderation</span>
-            <span class="navigation__badge" data-nav-badge="moderation" hidden></span>
-          </button>
-          <button class="navigation__group" type="button" data-nav-group="app" aria-expanded="true">
-            <span data-i18n="navGroupApp">App</span>
-            <svg class="navigation__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="personalization">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-personalization"></use></svg>
+          <button class="navigation__item" type="button" data-page-target="settings">
+            <span class="rail-icon"><svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-settings"></use></svg></span>
             <span class="navigation__label" data-i18n="navSettings">Settings</span>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="help">
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-help"></use></svg>
-            <span class="navigation__label" data-i18n="navHelp">Help</span>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="changelog" data-advanced>
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-changelog"></use></svg>
-            <span class="navigation__label" data-i18n="navChangelog">Changelog</span>
-          </button>
-          <button class="navigation__item" type="button" data-page-target="about" data-advanced>
-            <svg class="navigation__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-about"></use></svg>
-            <span class="navigation__label" data-i18n="navAbout">About</span>
           </button>
         </nav>
 
@@ -200,10 +135,7 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
               </button>
             </div>
-            <div class="topbar__heading">
-              <p id="page-kicker" class="kicker">System</p>
-              <h1 id="page-title" tabindex="-1">Overview</h1>
-            </div>
+            <nav class="shell-crumbs" id="shell-crumbs" aria-label="Current location" data-i18n-aria-label="shellBreadcrumb"></nav>
           </div>
           <div id="settings-search-control" class="settings-search">
             <svg class="settings-search__icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -246,25 +178,41 @@
               </button>
             </div>
           </section>
+          <div class="shell-status-wrap">
+            <button type="button" id="shell-status" class="shell-status" aria-controls="shell-status-popover" aria-expanded="false">
+              <span class="shell-dot" aria-hidden="true"></span><span id="shell-status-label" data-i18n="shellSetupNeeded">Setup needed</span>
+            </button>
+            <section id="shell-status-popover" class="shell-status-popover" aria-label="Relay status" data-i18n-aria-label="relayStatusLabel" hidden>
+              <strong data-i18n="relayStatusLabel">Relay status</strong>
+              <div class="status-strip">
+                <button class="status" id="bot-status" type="button" data-go-to-page="discord" data-i18n-title="statusBotTitle">
+                  <span class="status__light"></span>
+                  <img id="bot-avatar" class="status__avatar" alt="" hidden>
+                  <span id="bot-label">Bot offline</span>
+                </button>
+                <button class="status" type="button" data-go-to-page="discord" data-go-to-target="channel">
+                  <svg class="shell-icon" aria-hidden="true"><use href="#nav-icon-chat"></use></svg>
+                  <span data-i18n="relayChannel">Relay channel</span><strong id="status-channel-name"></strong>
+                </button>
+                <button class="status" id="server-status" type="button" data-go-to-page="personalization" data-go-to-target="system-settings" data-i18n-title="statusServerTitle">
+                  <span class="status__light"></span>
+                  <span id="server-label">Server offline</span>
+                </button>
+                <button class="status status--count" type="button" data-go-to-page="overlay" data-go-to-target="disclosure-overlay-1" data-i18n-title="statusOutputsTitle">
+                  <span id="client-count">0</span>
+                  <span data-i18n="overlays">overlays</span>
+                </button>
+              </div>
+              <section class="panel-section panel-section--wide" id="runtime-alerts" hidden>
+                <h3 data-i18n="activeAlerts">Active alerts</h3>
+                <ul id="runtime-alert-list" aria-live="polite"></ul>
+              </section>
+            </section>
+          </div>
           <button id="panic-button" class="panic-button" type="button" data-i18n-title="panicTitle">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17.2h.01"/></svg>
             <span data-i18n="panic">Panic</span>
           </button>
-          <div class="status-strip" aria-label="Relay status" data-i18n-aria-label="relayStatusLabel">
-            <button class="status" id="bot-status" type="button" data-go-to-page="discord" data-i18n-title="statusBotTitle">
-              <span class="status__light"></span>
-              <img id="bot-avatar" class="status__avatar" alt="" hidden>
-              <span id="bot-label">Bot offline</span>
-            </button>
-            <button class="status" id="server-status" type="button" data-go-to-page="personalization" data-go-to-target="system-settings" data-i18n-title="statusServerTitle">
-              <span class="status__light"></span>
-              <span id="server-label">Server offline</span>
-            </button>
-            <button class="status status--count" type="button" data-go-to-page="overlay" data-go-to-target="disclosure-overlay-1" data-i18n-title="statusOutputsTitle">
-              <span id="client-count">0</span>
-              <span data-i18n="overlays">overlays</span>
-            </button>
-          </div>
         </header>
 
         <div id="paused-banner" class="paused-banner" role="status" hidden>
@@ -276,19 +224,21 @@
         </div>
 
         <main class="pages">
+          <div class="detail-navigation">
+            <button id="detail-back" class="shell-back" type="button" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span></span>
+            </button>
+          </div>
+          <div class="shell-heading">
+            <h1 id="page-title" tabindex="-1">Home</h1>
+          </div>
           <section class="page is-active" data-page="overview">
-            <div class="page-intro page-intro--compact">
-              <p class="kicker" data-i18n="overviewKicker">Local broadcast</p>
-              <h2 data-i18n="overviewTitle">Get Relay ready.</h2>
-              <p data-i18n="overviewCopy">Follow these steps once. Each button opens the right setting.</p>
+            <div id="setup-next" class="shell-next" hidden>
+              <span class="card-icon" aria-hidden="true"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-plug"></use></svg></span>
+              <div><strong id="setup-next-title"></strong><p id="setup-next-copy"></p></div>
+              <button type="button" id="setup-next-action" class="button button--primary" data-i18n="setupOpen">Open</button>
             </div>
-
-            <section class="panel-section panel-section--wide" id="runtime-alerts" hidden>
-              <h3 data-i18n="activeAlerts">Active alerts</h3>
-              <ul id="runtime-alert-list" aria-live="polite"></ul>
-            </section>
-
-            <details class="panel-section panel-section--wide setup-checklist" id="setup-checklist" open>
+            <details class="panel-section panel-section--wide setup-checklist" id="setup-checklist">
               <summary class="section-heading">
                 <div>
                   <h3 data-i18n="setupTitle">Setup checklist</h3>
@@ -374,6 +324,54 @@
               </details>
             </details>
 
+            <section class="overview-dashboard" aria-labelledby="dashboard-title">
+              <h3 id="dashboard-title" class="overview-dashboard__title" data-i18n="dashboardTitle">At a glance</h3>
+              <div class="overview-dashboard__grid">
+                <button class="dashboard-tile" type="button" data-go-to-page="discord">
+                  <span data-i18n="dashboardBot">Discord bot</span>
+                  <strong id="dashboard-bot"></strong>
+                </button>
+                <button class="dashboard-tile" type="button" data-go-to-page="discord" data-go-to-target="channel">
+                  <span data-i18n="relayChannel">Relay channel</span>
+                  <strong id="dashboard-channel"></strong>
+                </button>
+                <button class="dashboard-tile" type="button" data-go-to-page="overlay" data-go-to-target="disclosure-overlay-1">
+                  <span data-i18n="dashboardOutputs">OBS outputs</span>
+                  <strong id="dashboard-outputs"></strong>
+                </button>
+              </div>
+            </section>
+            <section class="shell-actions" aria-labelledby="quick-actions-title">
+              <h2 id="quick-actions-title" data-i18n="shellQuickActions">Quick actions</h2>
+              <div class="shell-grid">
+                <button class="shell-card" type="button" data-go-to-page="live">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-live"></use></svg></span>
+                  <strong data-i18n="shellLiveAction">Open control room</strong>
+                  <span class="card-copy" data-i18n="shellLiveCopy">Review media and manage what plays next.</span>
+                  <span class="card-foot"><span class="card-state" data-card-count="live" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="features">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-features"></use></svg></span>
+                  <strong data-i18n="shellFeaturesAction">Manage features</strong>
+                  <span class="card-copy" data-i18n="shellFeaturesLead">Choose what viewers can send to your stream.</span>
+                  <span class="card-foot"><span class="card-state" data-card-count="features" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="protection">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-moderation"></use></svg></span>
+                  <strong data-i18n="shellProtectAction">Protect my stream</strong>
+                  <span class="card-copy" data-i18n="shellProtectionLead">Manage what reaches your stream and what stays in your channel.</span>
+                  <span class="card-foot"><span class="card-state" data-card-count="protection" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" id="home-send-test">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-overlay"></use></svg></span>
+                  <strong data-i18n="setupTestTitle">Send a test</strong>
+                  <span class="card-copy" data-i18n="setupTestHelp">Show a sample on your outputs. Nothing is posted to Discord.</span>
+                  <span class="card-foot"><span class="card-state" data-i18n="samplePortrait">Portrait</span><span class="card-open" aria-hidden="true"><span data-i18n="testRun">Test</span> <span>→</span></span></span>
+                </button>
+              </div>
+              <p id="home-test-state" class="save-state" role="status"></p>
+            </section>
+
             <section class="panel-section panel-section--wide trial-mode" id="trial-mode" hidden>
               <div class="section-heading">
                 <div>
@@ -407,27 +405,158 @@
               <p id="trial-state" class="trial-state" role="status"></p>
             </section>
 
-            <section class="overview-dashboard" aria-labelledby="dashboard-title">
-              <h3 id="dashboard-title" class="overview-dashboard__title" data-i18n="dashboardTitle">At a glance</h3>
-              <div class="overview-dashboard__grid">
-                <button class="dashboard-tile" type="button" data-go-to-page="discord">
-                  <span data-i18n="dashboardBot">Discord bot</span>
-                  <strong id="dashboard-bot"></strong>
+
+          </section>
+
+          <section class="page shell-hub" data-page="features" hidden>
+            <p class="shell-lead" data-i18n="shellFeaturesLead">Choose what viewers can send to your stream.</p>
+            <div class="shell-grid">
+                <button class="shell-card" type="button" data-go-to-page="messages">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-chat"></use></svg></span>
+                  <strong data-i18n="moduleMessages">Messages</strong>
+                  <span class="card-copy" data-i18n="shellMessageCopy">Show messages from the Relay channel as cards on stream.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="messages" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
                 </button>
-                <button class="dashboard-tile" type="button" data-go-to-page="overlay" data-go-to-target="disclosure-overlay-1">
-                  <span data-i18n="dashboardOutputs">OBS outputs</span>
-                  <strong id="dashboard-outputs"></strong>
+                <button class="shell-card" type="button" data-go-to-page="featured">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-chat"></use></svg></span>
+                  <strong data-i18n="liveFeatured"></strong>
+                  <span class="card-copy" data-i18n="liveFeaturedCopy"></span>
+                  <span class="card-foot"><span class="card-state" data-card-state="featured" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
                 </button>
-                <button class="dashboard-tile" type="button" data-go-to-page="moderation">
-                  <span data-i18n="dashboardPending">Awaiting moderation</span>
-                  <strong id="dashboard-pending"></strong>
+                <button class="shell-card" type="button" data-go-to-page="media">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-media"></use></svg></span>
+                  <strong data-i18n="navMedia">Media</strong>
+                  <span class="card-copy" data-i18n="shellMediaCopy">Show Discord media and replay items from history.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="media" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
                 </button>
-                <button class="dashboard-tile" type="button" data-go-to-page="history">
-                  <span data-i18n="dashboardLastMedia">Last media</span>
-                  <strong id="dashboard-last-media"></strong>
+                <button class="shell-card" type="button" data-go-to-page="music">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-music"></use></svg></span>
+                  <strong data-i18n="navMusic">Music</strong>
+                  <span class="card-copy" data-i18n="shellMusicCopy">Let viewers request YouTube tracks and manage the queue.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="music" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
                 </button>
-              </div>
-            </section>
+                <button class="shell-card" type="button" data-go-to-page="reactions">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-sound"></use></svg></span>
+                  <strong data-i18n="moduleReactions">Sounds and reactions</strong>
+                  <span class="card-copy" data-i18n="setupReactionsHelp">Import short sounds that viewers can trigger from Discord.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="reactions" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="commands">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-commands"></use></svg></span>
+                  <strong data-i18n="navDiscordCommands">Discord commands</strong>
+                  <span class="card-copy" data-i18n="shellCommandCopy">Choose which /relay commands viewers can use.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="commands" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+            </div>
+          </section>
+
+          <section class="page shell-hub" data-page="protection" hidden>
+            <p class="shell-lead" data-i18n="shellProtectionLead">Manage what reaches your stream and what stays in your channel.</p>
+            <div class="shell-grid">
+                <button class="shell-card" type="button" data-go-to-page="review">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-hand"></use></svg></span>
+                  <strong data-i18n="modPartManual">Approve before showing</strong>
+                  <span class="card-copy" data-i18n="modPartManualHelp">Media waits until you approve it.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="review" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="words">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-filter"></use></svg></span>
+                  <strong data-i18n="modPartWords">Blocked words</strong>
+                  <span class="card-copy" data-i18n="modPartWordsHelp">Words and phrases kept off your stream.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="words" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="images">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-eye"></use></svg></span>
+                  <strong data-i18n="shellImages">Image checks</strong>
+                  <span class="card-copy" data-i18n="shellImagesCopy">Check images and GIFs before they appear on stream.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="images" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="privacy">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-lock"></use></svg></span>
+                  <strong data-i18n="modPartPrivacy">Personal data protection</strong>
+                  <span class="card-copy" data-i18n="modPartPrivacyHelp">Scans text and images for addresses, phone numbers and other private data.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="privacy" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="honeypot">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-trap"></use></svg></span>
+                  <strong data-i18n="honeypotChannel">Compromised account trap</strong>
+                  <span class="card-copy" data-i18n="shellTrapCopy">Apply your chosen action when someone posts in the trap channel.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="honeypot" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="cleanup">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-broom"></use></svg></span>
+                  <strong data-i18n="shellCleanup">24-hour cleanup</strong>
+                  <span class="card-copy" data-i18n="shellCleanupCopy">Remove old channel messages and keep protected messages.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="cleanup" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+            </div>
+            <button type="button" class="button button--quiet hub-presets" data-go-to-page="moderation" data-go-to-target="moderation-preset-bar" data-i18n="moderationProtectionLevel">Protection level</button>
+          </section>
+
+          <section class="page shell-hub" data-page="settings" hidden>
+            <p class="shell-lead" data-i18n="shellSettingsLead">Connect your tools and personalize Relay.</p>
+            <div class="shell-grid">
+                <button class="shell-card" type="button" data-go-to-page="discord">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-plug"></use></svg></span>
+                  <strong data-i18n="navDiscord">Discord</strong>
+                  <span class="card-copy" data-i18n="discordCopy">Everything Relay needs from Discord is on this page.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="discord" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="overlay">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-overlay"></use></svg></span>
+                  <strong data-i18n="navOutputs">Outputs</strong>
+                  <span class="card-copy" data-i18n="setupObsHelp">Let Relay add its sources to OBS for you, or paste the Relay Visual and Relay Audio links yourself.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="overlay" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="personalization">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-brush"></use></svg></span>
+                  <strong data-i18n="appearance">Appearance</strong>
+                  <span class="card-copy" data-i18n="personalizationCopy">Changes apply immediately to Relay, Windows widgets and OBS outputs.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="personalization" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="shortcuts">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-key"></use></svg></span>
+                  <strong data-i18n="controlsGroup">Keyboard controls</strong>
+                  <span class="card-copy" data-i18n="shellShortcutsCopy">Change the keys for Skip and Panic.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="shortcuts" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="help">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-help"></use></svg></span>
+                  <strong data-i18n="navHelp">Help</strong>
+                  <span class="card-copy" data-i18n="helpNeedCopy">Fix a problem in a few clicks, or follow the first setup step by step.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="help" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="changelog">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-changelog"></use></svg></span>
+                  <strong data-i18n="shellReleaseInfo">Release notes and about</strong>
+                  <span class="card-copy" data-i18n="shellReleaseCopy">Read the changelog and find information about Relay.</span>
+                  <span class="card-foot"><span class="card-state" data-card-state="changelog" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+            </div>
+          </section>
+
+          <section class="page" data-page="cleanup" hidden>
+            <p class="channel-link"><span data-i18n="relayChannel">Relay channel</span> <strong id="cleanup-channel-name"></strong>
+              <button type="button" class="text-link" data-go-to-page="discord" data-go-to-target="channel" data-i18n="channelChange">Change</button>
+            </p>
+            <form id="cleanup-form" class="panel-section panel-section--wide settings-list">
+                  <label class="setting-row setting-row--switch field--wide">
+                    <span>
+                      <strong data-i18n="mediaCleanup24h">Delete Relay channel messages after 24 hours</strong>
+                      <small data-i18n="channelCleanup24hHelp">Starts 30 seconds after the bot connects, then runs every 5 minutes. Discord pins are kept. Nothing is deleted while Relay is closed. Requires Manage Messages.</small>
+                    </span>
+                    <span class="switch">
+                      <input id="media-cleanup-enabled" type="checkbox">
+                      <span class="switch__track" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                  <div class="field field--wide">
+                    <p id="channel-cleanup-status" role="status"></p>
+                    <button id="channel-cleanup-now" class="button button--quiet" type="button" data-i18n="cleanNow" disabled>Clean now</button>
+                  </div>
+              <span id="cleanup-save-state" class="save-state" role="status"></span>
+              <p class="autosave-note" data-i18n="autosaveNote">Changes are saved automatically.</p>
+            </form>
           </section>
 
           <!-- Control room: everything used during a stream, kept out of the settings pages. -->
@@ -436,6 +565,16 @@
               <h2 data-i18n="liveTitle">Everything you touch during a stream.</h2>
               <p data-i18n="liveCopy">Pinned message, current media and queue. Panic and the music player stay in the top bar on every page.</p>
             </div>
+            <div class="overview-dashboard__grid live-readings">
+                <button class="dashboard-tile" type="button" data-go-to-page="live" data-go-to-target="moderation-list">
+                  <span data-i18n="dashboardPending">Awaiting moderation</span>
+                  <strong id="dashboard-pending"></strong>
+                </button>
+                <button class="dashboard-tile" type="button" data-go-to-page="history">
+                  <span data-i18n="dashboardLastMedia">Last media</span>
+                  <strong id="dashboard-last-media"></strong>
+                </button>
+            </div>
             <section class="panel-section panel-section--wide" id="message-module"></section>
             <section class="panel-section panel-section--wide live-media">
               <section class="transport">
@@ -443,7 +582,7 @@
                   <img src="./assets/relay-radar.png" alt="">
                   <div>
                     <span class="transport__label" data-i18n="transportLabel">Live transport</span>
-                    <strong data-i18n="transportReady">Ready for the next media</strong>
+                    <strong id="live-transport-status" data-i18n="transportReady">Ready for the next media</strong>
                   </div>
                 </div>
                 <button id="skip-media" class="button button--skip" type="button">
@@ -452,6 +591,31 @@
                 </button>
               </section>
               <section class="queue-panel"><h3 data-i18n="queueTitle"></h3><p id="queue-state" role="status" tabindex="-1"></p><ol id="queue-list"></ol></section>
+            </section>
+            <section class="panel-section panel-section--wide" id="live-comfort">
+              <div class="setting-row" id="soft-pause-settings" data-setting-route="softPause">
+                <span><strong data-i18n="livePause"></strong><small id="soft-pause-state" role="status"></small></span>
+                <button id="soft-pause-button" class="button button--quiet" type="button" aria-pressed="false" data-i18n="livePause"></button>
+              </div>
+              <label class="setting-row" id="review-overlay-settings" data-setting-route="reviewOverlay">
+                <span><strong data-i18n="liveReviewOverlay"></strong><small data-i18n="liveReviewHelp"></small></span>
+                <input type="checkbox" id="review-overlay-enabled" data-comfort="reviewOverlayEnabled">
+              </label>
+              <fieldset id="member-media-settings" data-setting-route="memberMedia">
+                <legend data-i18n="liveMediaLimits"></legend>
+                <p class="section-copy" data-i18n="liveLimitsHelp"></p>
+                <label class="setting-row"><strong data-i18n="liveMediaDelay"></strong><input type="number" min="0" max="4294967295" step="1" required id="member-media-delay" data-comfort="mediaMemberCooldownSeconds"></label>
+                <label class="setting-row"><strong data-i18n="liveMediaMax"></strong><input type="number" min="0" max="65535" step="1" required id="member-media-max" data-comfort="mediaMemberMaxPending"></label>
+              </fieldset>
+              <fieldset id="featured-settings" data-setting-route="featured">
+                <legend data-i18n="liveFeatured"></legend>
+                <label class="setting-row"><span><strong data-i18n="liveFeatured"></strong><small data-i18n="liveFeaturedCopy"></small></span><input type="checkbox" id="featured-enabled" data-comfort="featuredMessageEnabled"></label>
+                <p class="section-copy"><span data-i18n="liveShowOnStream"></span></p>
+                <label class="setting-row"><strong data-i18n="liveFeaturedDuration"></strong><input type="number" min="1" max="65535" step="1" required id="featured-duration" data-comfort="featuredDurationSeconds"></label>
+                <label class="field"><strong data-i18n="liveFeaturedRoles"></strong><small data-i18n="liveFeaturedRolesHelp"></small><input type="text" autocomplete="off" id="featured-roles" data-comfort="featuredRoleIds"></label>
+              </fieldset>
+              <button type="button" class="button button--quiet" data-go-to-page="shortcuts" data-go-to-target="keyboard-settings" data-i18n="controlsGroup"></button>
+              <p id="live-comfort-state" class="save-state" role="status"></p>
             </section>
             <section class="panel-section panel-section--wide live-review">
               <div class="moderation-header">
@@ -575,24 +739,16 @@
                     </select>
                     <small data-i18n="relayChannelHelp">Text becomes a notification. Images, GIFs, videos, audio and stickers go to their outputs.</small>
                   </label>
-                  <div class="field field--wide" data-advanced>
-                    <div id="extra-relay-channels"></div>
-                    <small data-i18n="extraRelayChannelsHelp">Optional. Channels in other servers where you added this same bot. They feed the same outputs with the same filters. Cleanup, lock, AutoMod and /relay commands stay on the Relay channel's server.</small>
-                  </div>
-                  <label class="setting-row setting-row--switch field--wide">
-                    <span>
-                      <strong data-i18n="mediaCleanup24h">Delete Relay channel messages after 24 hours</strong>
-                      <small data-i18n="channelCleanup24hHelp">Starts 30 seconds after the bot connects, then runs every 5 minutes. Discord pins are kept. Nothing is deleted while Relay is closed. Requires Manage Messages.</small>
-                    </span>
-                    <span class="switch">
-                      <input id="media-cleanup-enabled" type="checkbox">
-                      <span class="switch__track" aria-hidden="true"></span>
-                    </span>
-                  </label>
-                  <div class="field field--wide">
-                    <p id="channel-cleanup-status" role="status"></p>
-                    <button id="channel-cleanup-now" class="button button--quiet" type="button" data-i18n="cleanNow" disabled>Clean now</button>
-                  </div>
+                  <details class="settings-disclosure advanced-disclosure" data-advanced>
+                    <summary><span data-i18n="extraRelayChannels"></span><i aria-hidden="true"></i></summary>
+                    <div class="settings-disclosure__content">
+                      <div class="field field--wide">
+                        <div id="extra-relay-channels"></div>
+                        <small data-i18n="extraRelayChannelsHelp">Optional. Channels in other servers where you added this same bot. They feed the same outputs with the same filters. Cleanup, lock, AutoMod and /relay commands stay on the Relay channel's server.</small>
+                      </div>
+                    </div>
+                  </details>
+
                 </fieldset>
                 <fieldset class="channel-group">
                   <legend data-i18n="channelGroupMusic">Music requests</legend>
@@ -602,10 +758,15 @@
                       <option value="" data-i18n="musicDisabled">Music disabled</option>
                     </select>
                   </label>
-                  <div class="field field--wide" data-advanced>
-                    <div id="extra-music-channels"></div>
-                    <small data-i18n="extraMusicChannelsHelp">Optional. Music channels in other servers where you added this same bot. Their requests join the same queue with the same rules, and automatic cleanup applies there too. The welcome message and the channel cleanup button stay on the music channel.</small>
-                  </div>
+                  <details class="settings-disclosure advanced-disclosure" data-advanced>
+                    <summary><span data-i18n="extraMusicChannels"></span><i aria-hidden="true"></i></summary>
+                    <div class="settings-disclosure__content">
+                      <div class="field field--wide">
+                        <div id="extra-music-channels"></div>
+                        <small data-i18n="extraMusicChannelsHelp">Optional. Music channels in other servers where you added this same bot. Their requests join the same queue with the same rules, and automatic cleanup applies there too. The welcome message and the channel cleanup button stay on the music channel.</small>
+                      </div>
+                    </div>
+                  </details>
                   <label class="field field--wide">
                     <span data-i18n="musicWelcome">Protected welcome message (optional)</span>
                     <input id="music-welcome-message" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="musicWelcomePlaceholder" placeholder="Discord message link or ID">
@@ -622,7 +783,7 @@
                     </span>
                   </label>
                 </fieldset>
-                <fieldset class="channel-group">
+                <fieldset id="trap-settings" data-setting-route="honeypot" class="channel-group">
                   <legend data-i18n="channelGroupSecurity">Security trap</legend>
                   <label class="field field--full">
                     <span data-i18n="honeypotChannel">Compromised account trap</span>
@@ -631,10 +792,15 @@
                     </select>
                     <small data-i18n="honeypotChannelHelp">Choose a protected Discord channel. Any non-bot account that posts there is treated as potentially compromised.</small>
                   </label>
-                  <div class="field field--full" data-advanced>
-                    <div id="extra-honeypot-channels"></div>
-                    <small data-i18n="extraHoneypotChannelsHelp">Optional. Trap channels in other servers where you added this same bot. An account that posts there gets the trap action in that server.</small>
-                  </div>
+                  <details class="settings-disclosure advanced-disclosure" data-advanced>
+                    <summary><span data-i18n="extraHoneypotChannels"></span><i aria-hidden="true"></i></summary>
+                    <div class="settings-disclosure__content">
+                      <div class="field field--full">
+                        <div id="extra-honeypot-channels"></div>
+                        <small data-i18n="extraHoneypotChannelsHelp">Optional. Trap channels in other servers where you added this same bot. An account that posts there gets the trap action in that server.</small>
+                      </div>
+                    </div>
+                  </details>
                   <label class="field field--full">
                     <span data-i18n="honeypotAction">Trap action</span>
                     <select id="honeypot-action" name="honeypotAction">
@@ -698,26 +864,31 @@
                     <small data-i18n="seconds">sec</small>
                   </span>
                 </label>
-                <label class="setting-row" data-advanced>
-                  <span>
-                    <strong data-i18n="notificationCharacterLimit">Message character limit</strong>
-                    <small data-i18n="notificationCharacterLimitHelp">Use 0 for unlimited message length.</small>
-                  </span>
-                  <span class="field__unit field__unit--short">
-                    <input id="notification-character-limit" name="notificationCharacterLimit" type="number" min="0" max="4294967295" step="1" required>
-                    <small data-i18n="characters">chars</small>
-                  </span>
-                </label>
-                <label class="setting-row" data-advanced>
-                  <span>
-                    <strong data-i18n="notificationQueueLimit">Message queue capacity</strong>
-                    <small data-i18n="notificationQueueLimitHelp">Maximum waiting messages, from 1 to 50.</small>
-                  </span>
-                  <span class="field__unit field__unit--short">
-                    <input id="notification-queue-limit" name="notificationQueueLimit" type="number" min="1" max="50" step="1" required>
-                    <small data-i18n="items">items</small>
-                  </span>
-                </label>
+                <details class="settings-disclosure advanced-disclosure" data-advanced>
+                  <summary><span data-i18n="shellAdvanced"></span><i aria-hidden="true"></i></summary>
+                  <div class="settings-disclosure__content">
+                    <label class="setting-row">
+                      <span>
+                        <strong data-i18n="notificationCharacterLimit">Message character limit</strong>
+                        <small data-i18n="notificationCharacterLimitHelp">Use 0 for unlimited message length.</small>
+                      </span>
+                      <span class="field__unit field__unit--short">
+                        <input id="notification-character-limit" name="notificationCharacterLimit" type="number" min="0" max="4294967295" step="1" required>
+                        <small data-i18n="characters">chars</small>
+                      </span>
+                    </label>
+                    <label class="setting-row">
+                      <span>
+                        <strong data-i18n="notificationQueueLimit">Message queue capacity</strong>
+                        <small data-i18n="notificationQueueLimitHelp">Maximum waiting messages, from 1 to 50.</small>
+                      </span>
+                      <span class="field__unit field__unit--short">
+                        <input id="notification-queue-limit" name="notificationQueueLimit" type="number" min="1" max="50" step="1" required>
+                        <small data-i18n="items">items</small>
+                      </span>
+                    </label>
+                  </div>
+                </details>
                 <div class="settings-actions">
                   <p class="autosave-note" data-i18n="autosaveNote">Changes are saved automatically.</p>
                 </div>
@@ -856,7 +1027,13 @@
               <p data-i18n="mediaCopy">Images use a display timer. Video and audio continue naturally until they end.</p>
             </div>
 
-            <section class="panel-section panel-section--wide" id="library-module" data-advanced></section>
+            <button type="button" class="button button--quiet media-history-link" data-go-to-page="history"><svg class="shell-icon" aria-hidden="true"><use href="#nav-icon-history"></use></svg><span data-i18n="historyTitle">Media history</span></button>
+            <details class="settings-disclosure advanced-disclosure" data-advanced>
+              <summary><span data-i18n="modLibrary"></span><i aria-hidden="true"></i></summary>
+              <div class="settings-disclosure__content">
+                <section class="panel-section panel-section--wide" id="library-module"></section>
+              </div>
+            </details>
 
             <section class="panel-section panel-section--wide">
               <div class="section-heading">
@@ -938,7 +1115,7 @@
                     </label>
                   </div>
                 </details>
-                <details class="settings-disclosure" open>
+                <details class="settings-disclosure" id="keyboard-settings" data-setting-route="shortcuts" open>
                   <summary>
                     <span>
                       <strong data-i18n="controlsGroup">Keyboard controls</strong>
@@ -965,6 +1142,22 @@
                         <kbd id="panic-shortcut-value">Ctrl Alt P</kbd>
                       </button>
                     </div>
+                    <div class="setting-row" id="approve-shortcut-setting">
+                      <strong id="approve-shortcut-label" data-i18n="approveShortcut"></strong>
+                      <button id="approve-shortcut-capture" class="button button--quiet shortcut-capture" type="button" aria-pressed="false" aria-labelledby="approve-shortcut-label approve-shortcut-value"><kbd id="approve-shortcut-value"></kbd></button>
+                      <button class="button button--quiet" type="button" data-clear-shortcut="approve" data-i18n="liveUnassign" aria-describedby="approve-shortcut-label"></button>
+                    </div>
+                    <div class="setting-row" id="reject-shortcut-setting">
+                      <strong id="reject-shortcut-label" data-i18n="rejectShortcut"></strong>
+                      <button id="reject-shortcut-capture" class="button button--quiet shortcut-capture" type="button" aria-pressed="false" aria-labelledby="reject-shortcut-label reject-shortcut-value"><kbd id="reject-shortcut-value"></kbd></button>
+                      <button class="button button--quiet" type="button" data-clear-shortcut="reject" data-i18n="liveUnassign" aria-describedby="reject-shortcut-label"></button>
+                    </div>
+                    <div class="setting-row" id="pause-shortcut-setting">
+                      <strong id="pause-shortcut-label" data-i18n="pauseShortcut"></strong>
+                      <button id="pause-shortcut-capture" class="button button--quiet shortcut-capture" type="button" aria-pressed="false" aria-labelledby="pause-shortcut-label pause-shortcut-value"><kbd id="pause-shortcut-value"></kbd></button>
+                      <button class="button button--quiet" type="button" data-clear-shortcut="pause" data-i18n="liveUnassign" aria-describedby="pause-shortcut-label"></button>
+                    </div>
+                    <p id="live-shortcut-state" class="save-state" role="status"></p>
                   </div>
                 </details>
                 <details class="settings-disclosure">
@@ -1023,6 +1216,19 @@
                 </div>
               </form>
             </section>
+          <section class="panel-section panel-section--wide media-history" id="media-history" data-setting-route="history">
+            <div class="history-header">
+              <div class="page-intro page-intro--compact">
+                <p class="kicker" data-i18n="historyKicker">Last 50 items</p>
+                <h2 data-i18n="historyTitle">Media history</h2>
+                <p data-i18n="historyCopy">Replay a previous item or clear every connected overlay.</p>
+              </div>
+              <button id="clear-overlay" class="button button--quiet" type="button" data-i18n="clearOverlay">Clear overlay</button>
+            </div>
+            <div class="history-filters"><label class="field"><span data-i18n="historySearch"></span><input id="history-search" type="search"></label><label class="field"><span data-i18n="historyType">Type</span><select id="history-kind"><option value="" data-i18n="historyAll"></option><option value="image" data-i18n="kindImage">Image</option><option value="gif" data-i18n="kindGif">GIF</option><option value="video" data-i18n="kindVideo">Video</option><option value="audio" data-i18n="kindAudio">Audio</option><option value="youtube">YouTube</option></select></label></div>
+            <p id="history-empty" class="empty-state" data-i18n="historyEmpty">Waiting for the first Discord media.</p>
+            <ol id="history-list" class="history-list"></ol>
+          </section>
           </section>
 
           <section class="page" data-page="overlay" hidden>
@@ -1169,7 +1375,7 @@
                 <button id="regenerate-secret" class="button button--quiet regenerate-secret" type="button" data-i18n="regenerateSecret">Reconnect OBS sources</button>
               </details>
 
-              <h3 class="output-group" data-advanced data-i18n="navMedia">Media</h3>
+              <h3 class="output-group" data-i18n="navMedia">Media</h3>
               <details class="panel-section panel-disclosure panel-section--wide" id="disclosure-overlay-3" data-advanced>
                 <summary class="section-heading">
                   <div>
@@ -1276,51 +1482,56 @@
               <p class="section-copy" data-i18n="musicOverlayCopy">Windows Now Playing uses the 16:9 media floating widget. Message notifications use the separate compact notification widget.</p>
             </details>
 
-            <h3 class="output-group" data-advanced data-i18n="outputsAll">All outputs</h3>
-            <section class="panel-section panel-section--wide personalization-card" id="stream-style" data-advanced>
-              <h3 data-i18n="streamStyleTitle">Notification style</h3>
-              <p class="section-copy" data-i18n="streamStyleCopy">Applies to notifications, the music card and media captions on your stream and widgets. Automatic follows the Relay design and theme.</p>
-              <div class="stream-style">
-                <div class="stream-style__controls">
-                  <fieldset class="stream-style__group">
-                    <legend data-i18n="streamStyleLabel">Style</legend>
-                    <div class="choice-chips">
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="auto" checked><span data-i18n="streamStyleAuto">Automatic</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="graphite"><span>Graphite</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="paper"><span>Paper</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="neo-brutalism"><span>Neo-Brutalism</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="gridline"><span>Gridline</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="lumen"><span>Lumen</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="signal"><span>Signal</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="midnight"><span>Midnight</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="ember"><span>Ember</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="dawn"><span>Dawn</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="cloud"><span>Cloud</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="titanium"><span>Titanium</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="aether"><span>Aether</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="orbital"><span>Orbital</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="oled"><span>Oled</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="afterglow"><span>Afterglow</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-style" value="subtitle"><span data-i18n="streamStyleSubtitle">Subtitle</span></label>
+            <h3 class="output-group" data-i18n="outputsAll">All outputs</h3>
+            <details class="settings-disclosure advanced-disclosure" data-advanced>
+              <summary><span data-i18n="streamStyleTitle"></span><i aria-hidden="true"></i></summary>
+              <div class="settings-disclosure__content">
+                <section class="panel-section panel-section--wide personalization-card" id="stream-style">
+                  <h3 data-i18n="streamStyleTitle">Notification style</h3>
+                  <p class="section-copy" data-i18n="streamStyleCopy">Applies to notifications, the music card and media captions on your stream and widgets. Automatic follows the Relay design and theme.</p>
+                  <div class="stream-style">
+                    <div class="stream-style__controls">
+                      <fieldset class="stream-style__group">
+                        <legend data-i18n="streamStyleLabel">Style</legend>
+                        <div class="choice-chips">
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="auto" checked><span data-i18n="streamStyleAuto">Automatic</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="graphite"><span>Graphite</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="paper"><span>Paper</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="neo-brutalism"><span>Neo-Brutalism</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="gridline"><span>Gridline</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="lumen"><span>Lumen</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="signal"><span>Signal</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="midnight"><span>Midnight</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="ember"><span>Ember</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="dawn"><span>Dawn</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="cloud"><span>Cloud</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="titanium"><span>Titanium</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="aether"><span>Aether</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="orbital"><span>Orbital</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="oled"><span>Oled</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="afterglow"><span>Afterglow</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-style" value="subtitle"><span data-i18n="streamStyleSubtitle">Subtitle</span></label>
+                        </div>
+                      </fieldset>
+                      <fieldset class="stream-style__group">
+                        <legend data-i18n="streamBackgroundLabel">Background</legend>
+                        <div class="choice-chips">
+                          <label class="choice-chip"><input type="radio" name="stream-background" value="auto" checked><span data-i18n="streamBackgroundAuto">Automatic</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-background" value="light"><span data-i18n="light">Light</span></label>
+                          <label class="choice-chip"><input type="radio" name="stream-background" value="dark"><span data-i18n="dark">Dark</span></label>
+                        </div>
+                      </fieldset>
+                      <p id="stream-style-status" class="stream-style__status" role="status"></p>
+                      <button id="stream-style-reset" class="button button--quiet" type="button" data-i18n="streamStyleReset" hidden>Back to automatic</button>
                     </div>
-                  </fieldset>
-                  <fieldset class="stream-style__group">
-                    <legend data-i18n="streamBackgroundLabel">Background</legend>
-                    <div class="choice-chips">
-                      <label class="choice-chip"><input type="radio" name="stream-background" value="auto" checked><span data-i18n="streamBackgroundAuto">Automatic</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-background" value="light"><span data-i18n="light">Light</span></label>
-                      <label class="choice-chip"><input type="radio" name="stream-background" value="dark"><span data-i18n="dark">Dark</span></label>
+                    <div class="stream-style__preview">
+                      <span class="kicker" data-i18n="livePreview">Live preview</span>
+                      <iframe id="stream-style-preview" title="Notification preview" data-i18n-title="streamStyleTitle"></iframe>
                     </div>
-                  </fieldset>
-                  <p id="stream-style-status" class="stream-style__status" role="status"></p>
-                  <button id="stream-style-reset" class="button button--quiet" type="button" data-i18n="streamStyleReset" hidden>Back to automatic</button>
-                </div>
-                <div class="stream-style__preview">
-                  <span class="kicker" data-i18n="livePreview">Live preview</span>
-                  <iframe id="stream-style-preview" title="Notification preview" data-i18n-title="streamStyleTitle"></iframe>
-                </div>
+                  </div>
+                </section>
               </div>
-            </section>
+            </details>
 
             <details class="panel-section panel-disclosure panel-section--wide output-geometry-section" id="disclosure-overlay-6" data-advanced>
               <summary class="section-heading">
@@ -1350,7 +1561,12 @@
                   <button class="choice-chip preset-card" type="button" data-moderation-preset="event"><span class="preset-card__body"><strong data-i18n="presetEvent">Big event</strong><small data-i18n="presetEventHelp">Maximum protection against raids and big audiences.</small></span></button>
                   <span id="moderation-preset-custom" class="moderation-preset-custom" data-i18n="presetCustom" hidden>Custom</span>
                 </div>
-                <p id="moderation-preset-help" class="section-copy" data-advanced data-i18n="presetHelp">One click sets the switches below. Channels, your own words, private data and exempt roles are never changed.</p>
+                <details class="settings-disclosure advanced-disclosure" data-advanced>
+                  <summary><span data-i18n="shellAdvanced"></span><i aria-hidden="true"></i></summary>
+                  <div class="settings-disclosure__content">
+                    <p id="moderation-preset-help" class="section-copy" data-i18n="presetHelp">One click sets the switches below. Channels, your own words, private data and exempt roles are never changed.</p>
+                  </div>
+                </details>
                 <div id="moderation-preset-confirm" class="moderation-confirm" hidden>
                   <p id="moderation-preset-changes"></p>
                   <div class="section-actions">
@@ -1436,7 +1652,7 @@
                 <span id="moderation-save-state" class="save-state" role="status"></span>
               </div>
               <form id="moderation-form" class="settings-list">
-                <details id="moderation-automod" class="settings-disclosure moderation-disclosure" open>
+                <details id="moderation-automod" data-setting-route="words" class="settings-disclosure moderation-disclosure" open>
                   <summary>
                     <span class="moderation-disclosure__summary">
                       <strong data-i18n="modPartWords">Blocked words</strong>
@@ -1509,7 +1725,7 @@
                   </div>
                 </details>
 
-                <details id="moderation-manual" class="settings-disclosure moderation-disclosure">
+                <details id="moderation-manual" data-setting-route="review" class="settings-disclosure moderation-disclosure">
                   <summary>
                     <span class="moderation-disclosure__summary">
                       <strong data-i18n="modPartManual">Approve before showing</strong><span class="state-badge" data-state-for="moderation-enabled"></span>
@@ -1518,6 +1734,7 @@
                     <i aria-hidden="true"></i>
                   </summary>
                   <div class="settings-disclosure__content moderation-disclosure__content">
+                    <button class="text-link" type="button" data-go-to-page="live" data-go-to-target="moderation-list" data-i18n="helpFixOpenLive">Open Control room</button>
                     <label class="setting-row setting-row--switch">
                       <span>
                         <strong data-i18n="enableModeration">Enable manual moderation</strong>
@@ -1636,7 +1853,7 @@
                   </div>
                 </details>
 
-                <details id="moderation-privacy" class="settings-disclosure moderation-disclosure">
+                <details id="moderation-privacy" data-setting-route="privacy" class="settings-disclosure moderation-disclosure">
                   <summary>
                     <span class="moderation-disclosure__summary">
                       <strong data-i18n="modPartPrivacy">Personal data protection</strong><span class="state-badge" data-state-for="privacy-scan-enabled"></span>
@@ -2073,7 +2290,7 @@
                         <span class="switch__track" aria-hidden="true"></span>
                       </span>
                     </label>
-                      <label class="setting-row setting-row--switch">
+                      <label data-setting-route="images" class="setting-row setting-row--switch">
                       <span>
                         <strong data-i18n="aiImageGuard">Block harmful images</strong>
                         <small data-i18n="aiImageGuardHelp">Checks each image of a member before it appears. An image the AI finds or suspects harmful is blocked. The AI can make mistakes.</small>
@@ -2083,7 +2300,7 @@
                         <span class="switch__track" aria-hidden="true"></span>
                       </span>
                     </label>
-                      <div id="moderation-ai-image-guard-options" class="ai-image-guard">
+                      <div data-setting-route="images" id="moderation-ai-image-guard-options" class="ai-image-guard">
                       <fieldset class="privacy-categories ai-guard-categories">
                         <legend data-i18n="aiImageGuardCategories">What to block</legend>
                         <label><input type="checkbox" name="ai-guard-category" value="sexual"><span data-i18n="aiGuardSexual">Sexual content</span><em class="ai-badge" data-i18n="aiBadgeFree">Free</em></label>
@@ -2164,21 +2381,26 @@
               </form>
             </section>
 
-            <section class="panel-section panel-section--wide moderation-log" aria-labelledby="moderation-log-title" data-advanced>
-              <div class="section-heading">
-                <div>
-                  <h3 id="moderation-log-title" data-i18n="moderationLog">Decision log</h3>
-                </div>
-                <button id="moderation-log-clear" class="button button--quiet" type="button" data-i18n="moderationLogClear">Clear log</button>
+            <details class="settings-disclosure advanced-disclosure" data-advanced>
+              <summary><span data-i18n="moderationLog"></span><i aria-hidden="true"></i></summary>
+              <div class="settings-disclosure__content">
+                <section class="panel-section panel-section--wide moderation-log" aria-labelledby="moderation-log-title">
+                  <div class="section-heading">
+                    <div>
+                      <h3 id="moderation-log-title" data-i18n="moderationLog">Decision log</h3>
+                    </div>
+                    <button id="moderation-log-clear" class="button button--quiet" type="button" data-i18n="moderationLogClear">Clear log</button>
+                  </div>
+                  <p class="section-copy" data-i18n="moderationLogHelp">What Relay blocked, held, ignored or approved over the last 7 days. Message content is never saved, only the rule and the author's ID.</p>
+                  <label class="field">
+                    <span data-i18n="moderationLogFilter">Filter by member ID</span>
+                    <input id="moderation-log-filter" inputmode="numeric" autocomplete="off" placeholder="123456789012345678">
+                  </label>
+                  <p id="moderation-log-empty" class="empty-state" data-i18n="moderationLogEmpty">No decision yet.</p>
+                  <ol id="moderation-log-list" class="moderation-log__list"></ol>
+                </section>
               </div>
-              <p class="section-copy" data-i18n="moderationLogHelp">What Relay blocked, held, ignored or approved over the last 7 days. Message content is never saved, only the rule and the author's ID.</p>
-              <label class="field">
-                <span data-i18n="moderationLogFilter">Filter by member ID</span>
-                <input id="moderation-log-filter" inputmode="numeric" autocomplete="off" placeholder="123456789012345678">
-              </label>
-              <p id="moderation-log-empty" class="empty-state" data-i18n="moderationLogEmpty">No decision yet.</p>
-              <ol id="moderation-log-list" class="moderation-log__list"></ol>
-            </section>
+            </details>
           </section>
 
           <section class="page" data-page="commands" hidden>
@@ -2344,19 +2566,7 @@
             </section>
           </section>
 
-          <section class="page" data-page="history" hidden>
-            <div class="history-header">
-              <div class="page-intro page-intro--compact">
-                <p class="kicker" data-i18n="historyKicker">Last 50 items</p>
-                <h2 data-i18n="historyTitle">Media history</h2>
-                <p data-i18n="historyCopy">Replay a previous item or clear every connected overlay.</p>
-              </div>
-              <button id="clear-overlay" class="button button--quiet" type="button" data-i18n="clearOverlay">Clear overlay</button>
-            </div>
-            <div class="history-filters"><label class="field"><span data-i18n="historySearch"></span><input id="history-search" type="search"></label><label class="field"><span data-i18n="historyType">Type</span><select id="history-kind"><option value="" data-i18n="historyAll"></option><option value="image" data-i18n="kindImage">Image</option><option value="gif" data-i18n="kindGif">GIF</option><option value="video" data-i18n="kindVideo">Video</option><option value="audio" data-i18n="kindAudio">Audio</option><option value="youtube">YouTube</option></select></label></div>
-            <p id="history-empty" class="empty-state" data-i18n="historyEmpty">Waiting for the first Discord media.</p>
-            <ol id="history-list" class="history-list"></ol>
-          </section>
+
 
           <section class="page help-page" data-page="help" hidden>
             <div class="page-intro page-intro--compact">
@@ -2621,10 +2831,10 @@
                   <span data-i18n="sidebarLayout">Sidebar layout</span>
                   <select id="sidebar-layout">
                     <option value="fixed" data-i18n="sidebarLayoutFixed">Fixed · labels and icons</option>
-                    <option value="compact" data-i18n="sidebarLayoutCompact">Reduced · icons only</option>
+                    <option value="compact" data-i18n="sidebarLayoutCompact">Compact · smaller rail</option>
                     <option value="dynamic" data-i18n="sidebarLayoutDynamic">Dynamic · expands on hover</option>
                   </select>
-                  <small data-i18n="sidebarLayoutHelp">Keep navigation labels visible or reduce the sidebar to compact icons.</small>
+                  <small data-i18n="sidebarLayoutHelp">Choose the spacing of the navigation rail.</small>
                 </label>
               </div>
               <details id="design-picker" class="design-picker">
@@ -2854,6 +3064,7 @@
               <button class="button button--quiet" type="button" data-help-link="relay-changelog" data-i18n="openReleases">
                 View releases
               </button>
+              <button type="button" class="button button--quiet" data-go-to-page="about" data-i18n="navAbout">About</button>
             </div>
             <p id="changelog-empty" class="empty-state" data-i18n="changelogEmpty" hidden>No release notes are available.</p>
             <div id="changelog-releases" class="changelog-releases"></div>
@@ -2866,6 +3077,7 @@
               <p data-i18n="aboutCopy">Relay connects Discord to OBS and Windows while keeping credentials and traffic on this computer.</p>
             </div>
 
+            <button type="button" class="button button--quiet" data-go-to-page="changelog" data-i18n="navChangelog">Changelog</button>
             <section class="about-card">
               <div class="about-card__identity">
                 <img src="./assets/relay-radar.png" alt="">

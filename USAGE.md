@@ -151,7 +151,7 @@ Relay keeps the three existing areas and adds controls that can be used from the
 - **Music requests**: the queue lists each waiting title, its requester, and its position. Use **Up**, **Down**, or **Remove** for pending titles; the title currently playing cannot be moved. The default limit is **3 waiting requests per Discord member**. Set it to `0` to disable the limit, or choose `1`–`10`. Duplicate YouTube video IDs already waiting are refused by default. Relay checks these rules together when a request arrives and reports the reason in Discord.
 - **Sounds and reactions**: enable the module, import a local sound, and optionally choose an image or GIF from the media library. A reaction can play for at most **30 seconds**. Longer files open the excerpt chooser. Defaults are a **10-second global cooldown**, a **30-second member cooldown**, and music at **25%** of its selected volume while the reaction plays. One reaction plays at a time; up to **25** additional reactions wait in FIFO order. The panel and Discord report whether a reaction starts or waits, including its queue position. A full queue refuses new requests. **Stop reaction and clear queue** stops the active sound and removes every waiting reaction. The local **Test** button plays in the panel and does not send an OBS or Discord event.
 - Select allowed channels and roles by name from the dropdown menus. Discord reactions require both an allowed channel and an allowed role. The `/relay reaction` command appears only when the module is enabled. If Discord is offline, saved choices remain available and the refresh button loads their names after reconnection.
-- **24-hour cleanup** runs while Relay is open and connected. Pin any Relay channel message you want to keep in Discord. The Discord page shows the last result, the next pass and a **Clean now** button. The music channel has its own optional protected welcome message.
+- **24-hour cleanup** runs while Relay is open and connected. Pin any Relay channel message you want to keep in Discord. **Protection → 24-hour cleanup** shows the last result, the next pass and a **Clean now** button. The music channel has its own optional protected welcome message.
 
 ## 7. Message notifications
 
@@ -225,7 +225,7 @@ In the panel's Settings page:
   - **Afterglow**: a pink and peach sunset. With the dark theme, the panel is a violet night (`#100C17`); with the light theme, a warm cream (`#FFF6F0`). The sunset gradient marks the main buttons, the open page and the line under the top bar, and OBS cards draw the sender's name on it. For matching checkboxes and badges, enter `#F47DAE` in the accent color HEX field.
 - **Font scale**: 80–140 %.
 - **Language**: English, Français, Deutsch, Español, Italiano, Português (Brasil), Polski, Türkçe, Русский, 简体中文, 한국어, 日本語, and Bahasa Indonesia.
-- **Simple / Advanced** (top of the sidebar): Simple shows the essentials only; Advanced shows every page and setting. Nothing is turned off by Simple.
+- **Navigation**: choose Home, Live, Features, Protection or Settings in the left rail. Media history is inside **Features → Media**. Advanced settings expand in place. Searching for a setting opens its section.
 
 Appearance changes are broadcast live to connected overlays.
 

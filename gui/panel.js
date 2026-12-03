@@ -7,41 +7,22 @@ import { initializeCustomCommands } from "./custom-commands.mjs";
 import { initializeOverview, readStorage } from "./overview.mjs";
 import { initializeSettingsSearch } from "./settings-search.mjs";
 import { initializeAutosave, initializeStartWithWindows } from "./autosave.mjs";
+import { initializeLiveComfort } from "./live-comfort.mjs";
 import { initializePanic } from "./panic.mjs";
 import { initializeDiscordCheck } from "./discord-check.mjs";
 import { initializeObsSetup } from "./obs-setup.mjs";
 import { describeTroubleshootAnswer, initializeModerationUi, queueReasonLabel } from "./moderation-ui.mjs";
 import { initializeStreamStyle, normalizeStreamBackground, normalizeStreamStyle } from "./stream-style.mjs";
-import { initializeNavigationLayout } from "./navigation-layout.mjs";
+import { cardStates, initialRoute, pageMetadata, routeForElement, routePath, statusMessage } from "./navigation-layout.mjs";
 import { initializeHelpUi } from "./help-ui.mjs";
 import { initializeAccentPicker } from "./accent-picker.mjs";
 import { renderAccessMenu } from "./reaction-access.mjs";
 const { invoke } = window.__TAURI__.core;
 let moduleControls;
-// Created after the settings search; showPage may run before that.
-let navigationLayout;
 // Created once the page is wired; applyPersonalization runs earlier at startup.
 let accentPickerUi;
 
 import { translations, regionalTranslations } from "./translations.mjs";
-
-const pageMetadata = {
-  overview: { title: "navOverview", kicker: "navGroupStart" },
-  discord: { title: "navDiscord", kicker: "navGroupStart" },
-  commands: { title: "navDiscordCommands", kicker: "navGroupStart" },
-  live: { title: "navLive", kicker: "navGroupLive" },
-  messages: { title: "moduleMessages", kicker: "navGroupContent" },
-  media: { title: "navMedia", kicker: "navGroupContent" },
-  history: { title: "navHistory", kicker: "navGroupContent" },
-  music: { title: "navMusic", kicker: "navGroupContent" },
-  reactions: { title: "moduleReactions", kicker: "navGroupContent" },
-  overlay: { title: "navOutputs", kicker: "navGroupBroadcast" },
-  moderation: { title: "navModeration", kicker: "navGroupSafety" },
-  personalization: { title: "navSettings", kicker: "navGroupApp" },
-  help: { title: "navHelp", kicker: "navGroupApp" },
-  changelog: { title: "navChangelog", kicker: "navGroupApp" },
-  about: { title: "navAbout", kicker: "navGroupApp" },
-};
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -55,6 +36,7 @@ const clientCountElement = $("#client-count");
 const credentialForm = $("#credential-form");
 const botPresenceForm = $("#bot-presence-form");
 const routingForm = $("#routing-form");
+const cleanupForm = $("#cleanup-form");
 const systemForm = $("#system-form");
 const musicForm = $("#music-form");
 const mediaForm = $("#media-form");
@@ -63,7 +45,7 @@ const moderationForm = $("#moderation-form");
 const commandsForm = $("#commands-form");
 const dirtyForms = new Set();
 const formRevisions = new WeakMap();
-for (const form of [botPresenceForm, routingForm, systemForm, musicForm, mediaForm, messagesForm, moderationForm, commandsForm]) {
+for (const form of [botPresenceForm, routingForm, cleanupForm, systemForm, musicForm, mediaForm, messagesForm, moderationForm, commandsForm]) {
   form.addEventListener("input", () => {
     dirtyForms.add(form);
     formRevisions.set(form, (formRevisions.get(form) || 0) + 1);
@@ -226,7 +208,10 @@ const languageFlagElement = $("#language-flag");
 const themeToggleButton = $("#theme-toggle");
 const themeValueElement = $("#theme-value");
 const pageTitleElement = $("#page-title");
-const pageKickerElement = $("#page-kicker");
+const crumbsElement = $("#shell-crumbs");
+const detailBack = $("#detail-back");
+const statusPill = $("#shell-status");
+const statusPopover = $("#shell-status-popover");
 const navigationBackButton = $("#navigation-back");
 const navigationForwardButton = $("#navigation-forward");
 const nowPlayingElement = $("#now-playing");
@@ -511,7 +496,6 @@ function applyLanguage() {
   navigationForwardButton.title = t("navigationForward");
   navigationForwardButton.setAttribute("aria-label", t("navigationForward"));
   settingsSearch.applyLanguage();
-  navigationLayout?.applyLanguage();
   accentPickerUi?.render();
   renderUpdateStatus();
   updatePageHeading();
@@ -519,6 +503,8 @@ function applyLanguage() {
   renderChangelog();
   customCommandsUi?.applyLanguage();
   panicUi?.applyLanguage();
+  liveComfortUi?.render();
+  updateLiveShortcutDisplay(bootstrap?.config?.liveComfort);
   discordCheck?.render();
   obsSetup?.applyLanguage();
   streamStyleUi?.applyLanguage();
@@ -1019,10 +1005,41 @@ function applyPersonalization(sync = true) {
   if (sync) syncInterfacePreferences();
 }
 
+function homeHeading() {
+  return t(bootstrap && $("#setup-next").hidden ? "shellAllClear" : "overviewTitle");
+}
+
 function updatePageHeading() {
-  const metadata = pageMetadata[currentPage];
-  pageTitleElement.textContent = t(metadata.title);
-  pageKickerElement.textContent = t(metadata.kicker);
+  const path = routePath(currentPage);
+  pageTitleElement.textContent = currentPage === "overview" ? homeHeading() : t(pageMetadata[currentPage].title);
+  const page = pageMetadata[currentPage].page || currentPage;
+  const introTitle = document.querySelector('[data-page="' + page + '"] > .page-intro h2');
+  if (introTitle) introTitle.hidden = introTitle.textContent.trim() === pageTitleElement.textContent;
+  const parent = pageMetadata[currentPage].parent;
+  detailBack.hidden = !parent;
+  if (parent) detailBack.querySelector("span").textContent = t(pageMetadata[parent].title);
+  crumbsElement.replaceChildren(...path.flatMap((id, index) => {
+    const current = index === path.length - 1;
+    const label = document.createElement(current ? "span" : "button");
+    label.textContent = t(pageMetadata[id].title);
+    if (current) label.setAttribute("aria-current", "page");
+    else {
+      label.type = "button";
+      label.addEventListener("click", () => showPage(id, { moveFocus: true }));
+    }
+    if (!index) return [label];
+    const separator = document.createElement("span");
+    separator.className = "crumb-divider";
+    separator.setAttribute("aria-hidden", "true");
+    separator.textContent = "›";
+    return [separator, label];
+  }));
+}
+
+function closeStatusPopover(restoreFocus = false) {
+  statusPopover.hidden = true;
+  statusPill.setAttribute("aria-expanded", "false");
+  if (restoreFocus) statusPill.focus();
 }
 
 function updateNavigationControls() {
@@ -1030,10 +1047,11 @@ function updateNavigationControls() {
   navigationForwardButton.disabled = navigationHistoryIndex >= navigationHistory.length - 1;
 }
 
-function showPage(page, { recordHistory = true, moveFocus = false } = {}) {
-  if (!pageMetadata[page]) return;
-  // Opening an advanced page from a link or the tray shows every setting.
-  if (navigationLayout?.getMode() === "simple" && navigationLayout.advancedPages.includes(page)) navigationLayout.setMode("advanced");
+function showPage(page, { recordHistory = true, moveFocus = false, target = null } = {}) {
+  if (!Object.hasOwn(pageMetadata, page)) return;
+  const route = pageMetadata[page];
+  const destinationHub = routePath(page)[0];
+  closeStatusPopover();
   if (recordHistory && page !== currentPage) {
     navigationHistory.splice(navigationHistoryIndex + 1);
     navigationHistory.push(page);
@@ -1041,33 +1059,36 @@ function showPage(page, { recordHistory = true, moveFocus = false } = {}) {
   }
   currentPage = page;
   for (const element of $$("[data-page]")) {
-    const active = element.dataset.page === page;
+    const active = element.dataset.page === (route.page || page);
     element.hidden = !active;
     element.classList.toggle("is-active", active);
   }
   for (const button of $$("[data-page-target]")) {
-    const active = button.dataset.pageTarget === page;
+    const active = button.dataset.pageTarget === destinationHub;
     button.classList.toggle("is-active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  if (page === "history") {
+  if ((route.page || page) === "media") {
     window.requestAnimationFrame(loadHistoryVideoThumbnails);
   }
   void moduleControls?.refresh();
-  if (page === "discord") discordCheck?.runIfStale();
+  if ((route.page || page) === "discord") discordCheck?.runIfStale();
   updatePageHeading();
   updateNavigationControls();
   try { localStorage.setItem("relay-last-page", page); } catch { /* Storage is optional. */ }
   // Announce the new page to keyboard and screen reader users.
   if (moveFocus) pageTitleElement.focus({ preventScroll: true });
+  const destination = target || (route.target && document.getElementById(route.target));
+  if (destination) settingsSearch.reveal(destination, { moveFocus });
+  else $(".pages").scrollTop = 0;
 }
 
 function navigateHistory(offset) {
   const nextIndex = navigationHistoryIndex + offset;
   if (nextIndex < 0 || nextIndex >= navigationHistory.length) return;
   navigationHistoryIndex = nextIndex;
-  showPage(navigationHistory[navigationHistoryIndex], { recordHistory: false });
+  showPage(navigationHistory[navigationHistoryIndex], { recordHistory: false, moveFocus: true });
 }
 
 function renderStatusAlerts(alerts, date) {
@@ -1120,6 +1141,12 @@ function setBotStatus(status) {
   } else {
     botAvatarElement.removeAttribute("src");
   }
+}
+
+function setStatusPill(status, nextRequiredStep) {
+  const message = statusMessage(status, bootstrap, nextRequiredStep);
+  statusPill.dataset.state = message === "shellAllClear" ? "ready" : "attention";
+  $("#shell-status-label").textContent = formatTranslation(message, { count: status.alerts?.length || 0 });
 }
 
 function outputClientCount(value) {
@@ -1245,7 +1272,7 @@ function setServerStatus(status) {
 
 function formSaveState(form) {
   const ids = {
-    "bot-presence-form": "bot-presence-save-state", "routing-form": "save-state", "system-form": "system-save-state",
+    "bot-presence-form": "bot-presence-save-state", "routing-form": "save-state", "cleanup-form": "cleanup-save-state", "system-form": "system-save-state",
     "music-form": "music-save-state", "media-form": "media-save-state",
     "messages-form": "messages-save-state",
     "moderation-form": "moderation-save-state", "commands-form": "commands-save-state",
@@ -1390,6 +1417,8 @@ function applyConfig(config) {
   applyOutputGeometryConfig(config);
   updateSkipShortcutDisplay(config.skipShortcut);
   updatePanicShortcutDisplay(config.panicShortcut);
+  liveComfortUi?.apply(config.liveComfort);
+  updateLiveShortcutDisplay(config.liveComfort);
   drafts.forEach(restoreFormDraft);
   mediaVolumeValueElement.value = `${mediaVolumeElement.value}%`;
   mediaVolumeValueElement.textContent = `${mediaVolumeElement.value}%`;
@@ -1508,7 +1537,7 @@ function shortcutTokenFromEvent(event) {
   return supportedCode.test(event.code) ? event.code : "";
 }
 
-// Both global shortcuts share one capture flow; each target keeps its own save command.
+// Global keys share capture, validation feedback and cancellation.
 const shortcutTargets = {
   skip: {
     button: skipShortcutCaptureButton,
@@ -1524,6 +1553,14 @@ const shortcutTargets = {
   },
 };
 let shortcutCaptureTarget = "skip";
+
+function updateLiveShortcutDisplay(settings) {
+  for (const [action, target] of Object.entries(shortcutTargets)) {
+    if (!target.live || (shortcutCaptureActive && shortcutCaptureTarget === action)) continue;
+    const value = settings?.[target.configKey];
+    target.value.textContent = value ? formatShortcutLabel(value) : t("liveUnassigned");
+  }
+}
 
 function updatePanicShortcutDisplay(shortcut) {
   panicShortcutValueElement.textContent = formatShortcutLabel(shortcut || "control+alt+KeyP");
@@ -1545,24 +1582,26 @@ function cancelShortcutCapture() {
   for (const { button } of Object.values(shortcutTargets)) button.setAttribute("aria-pressed", "false");
   updateSkipShortcutDisplay(bootstrap?.config?.skipShortcut);
   updatePanicShortcutDisplay(bootstrap?.config?.panicShortcut);
+  updateLiveShortcutDisplay(bootstrap?.config?.liveComfort);
 }
 
 async function saveCapturedShortcut(shortcut) {
   const target = shortcutTargets[shortcutCaptureTarget];
-  const previous = bootstrap?.config?.[target.configKey];
+  const previous = (target.live ? bootstrap?.config?.liveComfort : bootstrap?.config)?.[target.configKey];
   shortcutCaptureActive = false;
   target.button.setAttribute("aria-pressed", "false");
-  target.value.textContent = formatShortcutLabel(shortcut);
+  target.value.textContent = shortcut ? formatShortcutLabel(shortcut) : t("liveUnassigned");
   setSaveState(mediaSaveStateElement, "saving");
   try {
     const config = await target.save(shortcut);
     bootstrap.config = config;
     updateSkipShortcutDisplay(config.skipShortcut);
     updatePanicShortcutDisplay(config.panicShortcut);
+    updateLiveShortcutDisplay(config.liveComfort);
     setSaveState(mediaSaveStateElement, "saved", t("shortcutSaved"));
   } catch (error) {
-    target.value.textContent = formatShortcutLabel(previous);
-    setSaveState(mediaSaveStateElement, "error", String(error) || t("shortcutInvalid"));
+    target.value.textContent = previous ? formatShortcutLabel(previous) : t("liveUnassigned");
+    setSaveState(mediaSaveStateElement, "error", runtimeMessage(String(error), t) || t("shortcutInvalid"));
   }
 }
 
@@ -1934,6 +1973,7 @@ function handleServerMessage(event) {
   if (message.type === "config") {
     bootstrap.config = message.payload;
     applyConfig(message.payload);
+    updateOverview();
   } else if (message.type === "history") {
     replaceHistory(message.payload);
   } else if (message.type === "media") {
@@ -1943,6 +1983,9 @@ function handleServerMessage(event) {
   } else if (message.type === "audioPlayback") {
     if (message.payload?.media?.kind === "audio") updateAudioPlayback(message.payload);
   } else if (message.type === "outputsPaused") {
+    bootstrap.outputsPaused = message.payload;
+    if (message.payload) bootstrap.softPause = { paused: false, waiting: 0 };
+    liveComfortUi.render();
     panicUi?.setPaused(message.payload);
   } else if (message.type === "clear") {
     if (panicUi?.isPaused()) return;
@@ -1991,9 +2034,10 @@ function applyBootstrap(nextBootstrap, reconnect = false) {
   setNotificationWidgetState(bootstrap.notificationWidget);
   applyConfig(bootstrap.config);
   setBotStatus(bootstrap.bot);
+  liveComfortUi.render();
   if (bootstrap.unavailableShortcuts?.length) {
     const names = bootstrap.unavailableShortcuts.map((key) => t(key)).join(", ");
-    setSaveState(mediaSaveStateElement, "error", names + " — " + t("shortcutInvalid"));
+    setSaveState(mediaSaveStateElement, "error", names + " — " + t("liveShortcutUnavailable"));
   }
   replaceHistory(bootstrap.history);
   renderModeration();
@@ -2018,7 +2062,26 @@ function applyBootstrap(nextBootstrap, reconnect = false) {
 }
 
 // The Overview module is created before startup; these wrappers keep call sites simple.
-function updateOverview() { overviewUi?.update(); }
+function updateOverview() {
+  overviewUi?.update();
+  if (!bootstrap) return;
+  const states = cardStates(bootstrap, designPickerSelectedElement.textContent + " · " + t(theme), "v" + currentAppVersion);
+  for (const chip of $$("[data-card-state]")) {
+    const key = states[chip.dataset.cardState];
+    chip.hidden = !key || key === "setupOpen";
+    chip.dataset.state = key === "stateOn" || key === "checkOk" ? "on" : key === "setupTodo" ? "todo" : "";
+    chip.textContent = t(key);
+  }
+  const countLabels = { live: "shellPendingCount", features: "shellFeaturesCount", protection: "shellProtectionCount" };
+  for (const chip of $$("[data-card-count]")) {
+    const group = chip.dataset.cardCount;
+    const count = group === "live" ? (bootstrap.pendingMedia?.length || 0) + (bootstrap.pendingTextCount || 0)
+      : $$('[data-page="' + group + '"] [data-card-state]').filter((item) => states[item.dataset.cardState] === "stateOn").length;
+    chip.hidden = false;
+    chip.dataset.state = count ? (group === "live" ? "todo" : "on") : "";
+    chip.textContent = formatTranslation(countLabels[group], { count });
+  }
+}
 function markSetupTested() { overviewUi?.markTested(); }
 function setupStatus() { return overviewUi.setupStatus(); }
 
@@ -2034,10 +2097,10 @@ function readConfigDraft(form, filterOnly = false) {
       notificationsObsEnabled: notificationsObsElement.checked,
     };
   }
+  if (form === cleanupForm) return { mediaCleanupEnabled: mediaCleanupEnabledElement.checked };
   if (form === routingForm) {
     const draft = {
       ...extraChannelIds,
-      mediaCleanupEnabled: mediaCleanupEnabledElement.checked,
       musicChannelId: musicChannelElement.value,
       musicWelcomeMessageId: musicWelcomeElement.value.trim(),
       musicCleanupEnabled: musicCleanupEnabledElement.checked,
@@ -2221,6 +2284,7 @@ async function refreshRuntimeStatus() {
     if (!status) {
       setServerStatus({ connected: false, overlayClients: 0 });
       setBotStatus({ connected: false });
+      setStatusPill({ connected: false });
       return;
     }
     bootstrap.bot = status.bot;
@@ -2230,6 +2294,11 @@ async function refreshRuntimeStatus() {
     bootstrap.notificationWidget = status.notificationWidget;
     bootstrap.channels = status.channels;
     bootstrap.pendingMedia = status.pendingMedia;
+    bootstrap.pendingTextCount = status.pendingTextCount;
+    bootstrap.softPause = status.softPause;
+    bootstrap.outputsPaused = status.outputsPaused;
+    bootstrap.unavailableShortcuts = status.unavailableShortcuts;
+    liveComfortUi.render();
     panicUi?.setPaused(status.outputsPaused);
     renderQueue(status.queue || []);
     setBotStatus(status.bot);
@@ -2262,6 +2331,24 @@ async function refreshRuntimeStatus() {
 for (const button of $$("[data-page-target]")) {
   button.addEventListener("click", () => showPage(button.dataset.pageTarget, { moveFocus: true }));
 }
+
+detailBack.addEventListener("click", () => showPage(pageMetadata[currentPage].parent, { moveFocus: true }));
+statusPill.addEventListener("click", () => {
+  statusPopover.hidden = !statusPopover.hidden;
+  statusPill.setAttribute("aria-expanded", String(!statusPopover.hidden));
+});
+document.addEventListener("focusin", (event) => {
+  if (!statusPopover.hidden && !event.target.closest(".shell-status-wrap")) closeStatusPopover();
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!statusPopover.hidden && !event.target.closest(".shell-status-wrap")) closeStatusPopover();
+});
+statusPill.parentElement.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !statusPopover.hidden) {
+    event.stopPropagation();
+    closeStatusPopover(true);
+  }
+});
 
 navigationBackButton.addEventListener("click", () => navigateHistory(-1));
 navigationForwardButton.addEventListener("click", () => navigateHistory(1));
@@ -2475,6 +2562,10 @@ botPresenceForm.addEventListener("submit", async (event) => {
   await saveConfig(botPresenceSaveStateElement, botPresenceForm);
 });
 
+cleanupForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  await saveConfig(formSaveState(cleanupForm), cleanupForm);
+});
 routingForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   await saveConfig(saveStateElement, routingForm);
@@ -2627,7 +2718,7 @@ window.addEventListener("relay-language-change", () => {
 });
 
 initializeAutosave({
-  forms: [botPresenceForm, routingForm, systemForm, mediaForm, messagesForm, moderationForm, commandsForm],
+  forms: [botPresenceForm, routingForm, cleanupForm, systemForm, mediaForm, messagesForm, moderationForm, commandsForm],
   dirtyForms, formSaveState, setSaveState, t, skipTarget: privacyConceptsElement,
 });
 initializeStartWithWindows({ $, invoke, t, setSaveState });
@@ -2650,6 +2741,22 @@ commandsForm.addEventListener("submit", async (event) => {
 });
 
 // Page modules: each owns its DOM and receives the shared panel helpers it needs.
+const liveComfortUi = initializeLiveComfort({
+  $, $$, t, formatTranslation, invoke, setSaveState, queueConfigSave, getBootstrap: () => bootstrap,
+  onStatusChanged: updateOverview,
+});
+for (const action of ["approve", "reject", "pause"]) {
+  const button = $('#' + action + '-shortcut-capture');
+  shortcutTargets[action] = {
+    button, value: $('#' + action + '-shortcut-value'), configKey: action + "Shortcut", live: true,
+    save: (shortcut) => invoke("set_live_shortcut", { action, shortcut }),
+  };
+  button.addEventListener("click", () => beginShortcutCapture(action));
+  $('[data-clear-shortcut="' + action + '"]').addEventListener("click", () => {
+    shortcutCaptureTarget = action;
+    void saveCapturedShortcut("");
+  });
+}
 const panicUi = initializePanic({
   $, t, invoke, notify,
   getShortcutLabel: () => formatShortcutLabel(bootstrap?.config?.panicShortcut || "control+alt+KeyP"),
@@ -2678,17 +2785,17 @@ const obsSetup = initializeObsSetup({
 
 const settingsSearch = initializeSettingsSearch({
   $, $$, t, pageMetadata, showPage, getLocale: () => locale,
-  beforeReveal: (target) => {
-    if (target.closest("[data-advanced]") && navigationLayout?.getMode() === "simple") navigationLayout.setMode("advanced");
-  },
 });
 const helpUi = initializeHelpUi({ formatTranslation, loadAsks: () => invoke("ai_help_asks") });
 accentPickerUi = initializeAccentPicker({ t });
-navigationLayout = initializeNavigationLayout({ t, showPage, getCurrentPage: () => currentPage });
 
 const overviewUi = initializeOverview({
   $, $$, t, invoke, formatTranslation, setSaveState, setWidgetState,
   getBootstrap: () => bootstrap, getHistory: () => history,
+  onSetupUpdate(nextRequiredStep) {
+    setStatusPill(bootstrap.bot, nextRequiredStep);
+    if (currentPage === "overview") pageTitleElement.textContent = homeHeading();
+  },
 });
 
 const customCommandsUi = initializeCustomCommands({
@@ -2735,8 +2842,8 @@ openInviteButton.addEventListener("click", () => invoke("open_help_link", { link
 
 for (const button of $$("[data-go-to-page]")) {
   button.addEventListener("click", () => {
-    showPage(button.dataset.goToPage, { moveFocus: true });
-    if (button.dataset.goToTarget) settingsSearch.reveal(document.getElementById(button.dataset.goToTarget));
+    const target = button.dataset.goToTarget && document.getElementById(button.dataset.goToTarget);
+    showPage(routeForElement(target) || button.dataset.goToPage, { moveFocus: true, target });
   });
 }
 
@@ -3143,8 +3250,8 @@ try {
   // A panel rebuilt after a close opens the page a tray shortcut asked for,
   // or returns to its last page even while the setup is unfinished.
   const trayPage = window.__RELAY_OPEN_PAGE__;
-  if (trayPage && pageMetadata[trayPage]) showPage(trayPage, { moveFocus: true });
-  else if ((setupComplete || window.__RELAY_PANEL_REBUILT__) && lastPage && pageMetadata[lastPage] && lastPage !== currentPage) showPage(lastPage);
+  const restored = initialRoute(trayPage, lastPage, setupComplete || window.__RELAY_PANEL_REBUILT__);
+  if (restored !== currentPage) showPage(restored, { moveFocus: Boolean(trayPage) });
   moduleControls = initializeModules({ invoke, t, getBootstrap: () => bootstrap });
   connectPanelSocket();
   document.addEventListener("visibilitychange", () => {

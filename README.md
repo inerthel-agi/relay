@@ -52,7 +52,7 @@ Edit settings in Relay. Configuration is stored in the application configuration
 | Setting | Type | Default | Effect |
 |---|---|---|---|
 | Local port | Integer | `4590` | HTTP and WebSocket server port; loopback only |
-| Extra Relay, music and trap channels | Channel lists | Empty | Up to 10 more channels per feature, usually in other servers of the same bot, handled like the main channel of that feature (Advanced mode) |
+| Extra Relay, music and trap channels | Channel lists | Empty | Up to 10 more channels per feature, usually in other servers of the same bot, handled like the main channel of that feature (expand its extra-channel settings) |
 | Image / GIF / sticker / message duration | Seconds | `8` | Display time for each output type |
 | Media volume | Percentage | `50` | Audio and video playback volume |
 | Design | One of 15 designs | Graphite | Look of the panel, the tray and the OBS cards. Midnight and Ember stay dark. The others, including Afterglow (pink and peach sunset on a violet night, or on warm cream in light mode), follow the light or dark appearance |

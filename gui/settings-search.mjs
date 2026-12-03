@@ -1,10 +1,13 @@
+import { routeForElement } from "./navigation-layout.mjs";
+
 // Settings search in the top bar, plus the reveal helper shared by internal links.
 
-export function initializeSettingsSearch({ $, $$, t, pageMetadata, showPage, getLocale, beforeReveal }) {
+export function initializeSettingsSearch({ $, $$, t, pageMetadata, showPage, getLocale }) {
   const settingsSearchControl = $("#settings-search-control");
   const settingsSearchElement = $("#settings-search");
   const settingsSearchClearButton = $("#settings-search-clear");
   const settingsSearchResultsElement = $("#settings-search-results");
+  const pages = $(".pages");
   let settingsSearchIndex = [];
   let settingsSearchHighlightTimer;
 
@@ -18,14 +21,17 @@ export function initializeSettingsSearch({ $, $$, t, pageMetadata, showPage, get
   function buildSettingsSearchIndex() {
     const seen = new Set();
     settingsSearchIndex = $$('[data-page] [data-i18n]').flatMap((element) => {
-      const page = element.closest("[data-page]")?.dataset.page;
+      const card = element.closest(".shell-card");
+      if ((card && (!card.dataset.goToPage || element.tagName !== "STRONG")) || element.closest(".shell-next")) return [];
+      const page = card?.dataset.goToPage || routeForElement(element);
       const key = element.dataset.i18n;
       const identity = `${page}:${key}`;
       if (!pageMetadata[page] || seen.has(identity)) return [];
       seen.add(identity);
       const label = t(key);
       const pageLabel = t(pageMetadata[page].title);
-      const target = element.closest("label, .setting-row, details, fieldset, .panel-section, .help-step") || element;
+      const target = card ? (card.dataset.goToTarget && document.getElementById(card.dataset.goToTarget))
+        : element.closest("label, .setting-row, details, fieldset, .panel-section, .help-step") || element;
       return [{
         label, page, pageLabel, target,
         searchable: normalizeSettingsSearch(`${label} ${pageLabel}`),
@@ -42,21 +48,34 @@ export function initializeSettingsSearch({ $, $$, t, pageMetadata, showPage, get
     settingsSearchElement.value = "";
     settingsSearchClearButton.hidden = true;
     closeSettingsSearch();
-    showPage(entry.page, { moveFocus: true });
-    revealElement(entry.target);
+    showPage(entry.page, { moveFocus: true, target: entry.target });
   }
 
   // Opens every enclosing disclosure, then scrolls to and briefly highlights the target.
-  function revealElement(target) {
+  function revealElement(target, { moveFocus = false } = {}) {
     if (!target) return;
-    // Lets Simple mode switch to Advanced when the target is hidden there.
-    beforeReveal?.(target);
     if (target.tagName === "DETAILS") target.open = true;
     for (let parent = target.parentElement?.closest("details"); parent; parent = parent.parentElement?.closest("details")) {
       parent.open = true;
     }
     window.requestAnimationFrame(() => {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      // These transitions would move the anchor after scrollIntoView measures it.
+      for (const animation of pages.getAnimations({ subtree: true })) {
+        const element = animation.effect.target;
+        const opening = animation.animationName === "page-in" || animation.animationName === "disclosure-in";
+        const resizingHeading = animation.transitionProperty === "padding-top" && element.matches(".shell-heading");
+        if (resizingHeading || (opening && element.contains(target))) animation.finish();
+      }
+      if (moveFocus) {
+        const selector = 'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), summary, [tabindex]';
+        const focusTarget = target.matches(selector) ? target : target.querySelector(selector) || target;
+        if (!focusTarget.matches(selector)) focusTarget.tabIndex = -1;
+        focusTarget.focus({ preventScroll: true });
+      }
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const topPadding = parseFloat(window.getComputedStyle(pages).scrollPaddingTop) || 0;
+      const block = target.getBoundingClientRect().height > pages.clientHeight - topPadding ? "start" : "center";
+      target.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block });
       window.clearTimeout(settingsSearchHighlightTimer);
       target.classList.remove("settings-search-target");
       window.requestAnimationFrame(() => target.classList.add("settings-search-target"));
@@ -117,8 +136,12 @@ export function initializeSettingsSearch({ $, $$, t, pageMetadata, showPage, get
     renderSettingsSearchResults();
   });
   settingsSearchElement.addEventListener("keydown", (event) => {
+    if (settingsSearchResultsElement.hidden) return;
     const results = $$(".settings-search__result", settingsSearchResultsElement);
-    if (event.key === "ArrowDown" && results.length) {
+    if (event.key === "Enter" && results.length) {
+      event.preventDefault();
+      results[0].click();
+    } else if (event.key === "ArrowDown" && results.length) {
       event.preventDefault();
       results[0].focus();
     }

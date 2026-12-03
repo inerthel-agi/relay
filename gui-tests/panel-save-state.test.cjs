@@ -49,7 +49,7 @@ function fixture() {
     renderAccessMenu(root, options) { root.menu = options; },
     renderVoiceScanStatus() {},
     applyNotificationSoundConfig() {}, updateBotActivityAvailability() {},
-    customCommandsUi: undefined,
+    customCommandsUi: undefined, liveComfortUi: undefined, updateLiveShortcutDisplay() {},
     applyOutputGeometryConfig() {}, updateSkipShortcutDisplay() {}, updatePanicShortcutDisplay() {}, moderationUi: { applyAdvancedEdits: (concepts) => concepts, readDraft: (settings) => settings, readAiDraft: (settings) => settings, fillForm() {}, pendingTextCount: () => 0, decorateQueueItem() {}, renderTexts() {} }, obsSetup: undefined,
   };
   for (const match of source.matchAll(/const (\w+) = \$\("#([^"]+)"\);/g)) {
@@ -107,14 +107,17 @@ test("saving commands preserves a media draft and its dirty state", async () => 
   assert.equal(f.context.dirtyForms.has(f.forms.get("media-form")), true);
 });
 
-test("saving routing excludes unrelated drafts, even invalid privacy input", async () => {
+test("saving Protection cleanup excludes unrelated channel, media and privacy drafts", async () => {
   const f = fixture();
   f.edit("duration", "17");
+  f.edit("channel", "unsaved-channel");
   f.edit("media-cleanup-enabled", true);
   f.context.filterWordsToConcepts = () => { throw Error("unfinished filter"); };
-  assert.equal(await f.context.saveConfig(f.element("save-state"), f.forms.get("routing-form")), true);
+  assert.equal(await f.context.saveConfig(f.element("cleanup-save-state"), f.forms.get("cleanup-form")), true);
   const saved = f.calls.find((call) => call.command === "apply_config").args.config;
   assert.equal(saved.displayDurationMs, 8000);
+  assert.equal(saved.watchedChannelId, "media");
+  assert.equal(f.element("channel").value, "unsaved-channel");
   assert.equal(saved.mediaCleanupEnabled, true);
   assert.equal(f.element("duration").value, "17");
 });
@@ -158,7 +161,9 @@ test("the Discord channels form saves every channel together", async () => {
   assert.equal(await f.context.saveConfig(f.element("save-state"), f.forms.get("routing-form")), true);
   const saved = f.calls.find((call) => call.command === "apply_config").args.config;
   assert.equal(saved.watchedChannelId, "media-2");
-  assert.equal(saved.mediaCleanupEnabled, true);
+  assert.equal(saved.mediaCleanupEnabled, false);
+  assert.equal(f.element("media-cleanup-enabled").checked, true);
+  assert.equal(f.context.dirtyForms.has(f.forms.get("cleanup-form")), true);
   assert.equal(saved.musicWelcomeMessageId, "welcome");
   assert.equal("mediaWelcomeMessageId" in saved, false);
   // The former message channel is never edited by the panel forms.

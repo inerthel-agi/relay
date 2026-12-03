@@ -183,6 +183,10 @@ pub(super) async fn submit_embedded_gifs(
         }
         return false;
     }
+    let Ok(_member_slot) = admit_visual_post(core, http, message, &config, &role_ids, staff).await
+    else {
+        return false;
+    };
     if !apply_moderation_gate(
         core,
         message,

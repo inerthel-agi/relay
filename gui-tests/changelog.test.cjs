@@ -26,11 +26,12 @@ vm.runInContext(
   context,
 );
 
-test("the sidebar exposes a Changelog page after Personalization", () => {
-  assert.match(panelHtml, /data-page-target="changelog"/);
+test("the Settings hub opens the installed changelog", () => {
+  const settings = panelHtml.slice(panelHtml.indexOf('data-page="settings"'), panelHtml.indexOf('data-page="cleanup"'));
+  assert.match(settings, /data-go-to-page="changelog"/);
   assert.match(panelHtml, /data-page="changelog"/);
   assert.match(panelHtml, /id="changelog-releases"/);
-  assert.match(panelSource, /changelog: \{ title: "navChangelog"/);
+  assert.deepEqual(require("../gui/navigation-layout.mjs").routePath("changelog"), ["settings", "changelog"]);
   assert.match(panelSource, /invoke\("get_changelog_markdown"\)/);
 });
 

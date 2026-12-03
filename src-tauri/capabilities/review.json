@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "review",
+  "description": "Local review window for held media",
+  "windows": ["review-overlay"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "allow-get-review-overlay", "allow-approve-pending-media", "allow-reject-pending-media"]
+}

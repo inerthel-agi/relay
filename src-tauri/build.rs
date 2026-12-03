@@ -1,4 +1,44 @@
+// Discord uses four of the panel's translated strings. Bundle those same JSON
+// properties so the bot can reply while the panel is closed.
+fn bundle_featured_locales() -> std::io::Result<()> {
+    use std::{fs, path::PathBuf};
+    const KEYS: [&str; 4] = [
+        "liveShowOnStream",
+        "liveFeaturedAccepted",
+        "liveFeaturedDenied",
+        "liveFeaturedRefused",
+    ];
+    let mut locales = Vec::new();
+    for tag in [
+        "en-US", "fr", "de", "es-ES", "id", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "zh-CN",
+    ] {
+        let lang = tag.split('-').next().unwrap_or(tag);
+        let path = format!("../gui/locales/{lang}.mjs");
+        println!("cargo:rerun-if-changed={path}");
+        let source = fs::read_to_string(path)?;
+        let mut fields = Vec::new();
+        for key in KEYS {
+            let prefix = format!("\"{key}\":");
+            let field = source
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with(&prefix))
+                .ok_or_else(|| {
+                    std::io::Error::other(format!("Missing {lang} translation for {key}"))
+                })?;
+            fields.push(field.trim_end_matches(','));
+        }
+        locales.push(format!("\"{tag}\":{{{}}}", fields.join(",")));
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo build output directory"));
+    fs::write(
+        out.join("featured-locales.json"),
+        format!("{{{}}}", locales.join(",")),
+    )
+}
+
 fn main() {
+    bundle_featured_locales().expect("failed to bundle Discord translations");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_message_status",
@@ -35,6 +75,10 @@ fn main() {
             "get_bootstrap",
             "get_runtime_status",
             "dismiss_session_alert",
+            "save_live_comfort",
+            "set_live_shortcut",
+            "set_soft_pause",
+            "get_review_overlay",
             "open_log_folder",
             "refresh_channels",
             "set_interface_preferences",

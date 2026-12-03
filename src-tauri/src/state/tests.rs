@@ -1870,3 +1870,91 @@ async fn unchanged_config_neither_writes_nor_broadcasts() {
         serde_json::from_slice::<AppConfig>(&saved).unwrap()
     );
 }
+
+#[tokio::test]
+async fn global_review_decisions_only_act_on_the_displayed_head_and_use_the_moderation_queue() {
+    use crate::review_overlay::{decide, snapshot};
+    let dir = tempfile::tempdir().unwrap();
+    let core = AppCore::load(dir.path().join("config.json")).unwrap();
+    {
+        let mut cfg = core.config.write().await;
+        cfg.moderation_enabled = true;
+        cfg.live_comfort.review_overlay_enabled = true;
+    }
+    core.submit_media(media(MediaKind::Image, "1")).await;
+    core.submit_media(media(MediaKind::Image, "2")).await;
+    let ids: Vec<_> = core
+        .pending_media
+        .read()
+        .await
+        .iter()
+        .map(|item| item.id)
+        .collect();
+    snapshot(&core, Some(ids[1])).await;
+    decide(&core, true).await;
+    assert_eq!(core.pending_media.read().await.len(), 2);
+    snapshot(&core, Some(ids[0])).await;
+    decide(&core, false).await;
+    decide(&core, true).await;
+    assert_eq!(core.pending_media.read().await.front().unwrap().id, ids[1]);
+    snapshot(&core, Some(ids[1])).await;
+    core.config
+        .write()
+        .await
+        .live_comfort
+        .review_overlay_enabled = false;
+    decide(&core, true).await;
+    assert!(core.history.read().await.is_empty());
+    core.config
+        .write()
+        .await
+        .live_comfort
+        .review_overlay_enabled = true;
+    snapshot(&core, Some(ids[1])).await;
+    decide(&core, true).await;
+    assert!(core.pending_media.read().await.is_empty());
+    assert_eq!(core.history.read().await.len(), 1);
+}
+
+#[tokio::test]
+async fn pause_filters_on_arrival_and_releases_only_the_accepted_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = AppCore::load(dir.path().join("config.json")).unwrap();
+    let mut rx = core.relay_tx.subscribe();
+    core.stage_scheduler.set_soft_paused(true).await.unwrap();
+    let author = media(MediaKind::Image, "fixture").author;
+    core.config.write().await.privacy_concepts = vec![crate::privacy::ForbiddenConcept {
+        canonical: "privatefixture".into(),
+        aliases: vec![],
+        regexes: vec![],
+    }];
+    assert!(
+        !core
+            .publish_notification_card_if_allowed(
+                "1".into(),
+                "privatefixture".into(),
+                author.clone(),
+                None,
+                1,
+                vec![]
+            )
+            .await
+    );
+    assert!(
+        core.publish_notification_card_if_allowed(
+            "2".into(),
+            "ordinary".into(),
+            author,
+            None,
+            2,
+            vec![]
+        )
+        .await
+    );
+    assert!(rx.try_recv().is_err());
+    assert_eq!(core.stage_scheduler.soft_state().await.waiting, 1);
+    core.config.write().await.privacy_concepts[0].canonical = "ordinary".into();
+    core.stage_scheduler.set_soft_paused(false).await.unwrap();
+    assert!(matches!(rx.try_recv(),Ok(RelayEvent::Notification(event)) if event.id=="2"));
+    assert!(rx.try_recv().is_err());
+}

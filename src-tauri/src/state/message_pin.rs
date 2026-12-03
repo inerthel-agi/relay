@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
 use crate::model::{MessagePinEvent, NotificationEvent};
@@ -23,6 +23,8 @@ pub(crate) struct MessagePinRuntime {
     next_client_id: u64,
     next_sequence: u64,
     pinned: Option<NotificationEvent>,
+    featured_until_ms: Option<u64>,
+    feature_generation: u64,
 }
 
 struct VisibleNotification {
@@ -67,6 +69,7 @@ impl MessagePinRuntime {
 
     fn pin_event(&self) -> MessagePinEvent {
         MessagePinEvent {
+            featured_until_ms: self.featured_until_ms,
             pinned: self.pinned.is_some(),
             message: self.pinned.clone(),
         }
@@ -129,53 +132,119 @@ impl AppCore {
         &self,
         expected_id: Option<String>,
     ) -> Result<MessagePinStatus> {
-        let (status, event) = {
-            let mut state = self.message_pin.lock().await;
-            let Some(current) = state.current() else {
-                bail!("No notification is currently visible.");
-            };
-            if expected_id
-                .as_deref()
-                .is_some_and(|expected| expected != current.id)
-            {
-                bail!("The selected notification is no longer visible.");
-            }
-            let changed = state
-                .pinned
-                .as_ref()
-                .is_none_or(|pinned| pinned.id != current.id);
-            state.pinned = Some(current.clone());
-            (state.status(), changed.then_some(current))
-        };
-        if let Some(message) = event {
+        let mut state = self.message_pin.lock().await;
+        let current = state
+            .current()
+            .context("No notification is currently visible.")?;
+        if expected_id.as_deref().is_some_and(|id| id != current.id) {
+            bail!("The selected notification is no longer visible.");
+        }
+        if state.featured_until_ms.is_some()
+            || state.pinned.as_ref().is_none_or(|old| old.id != current.id)
+        {
+            state.pinned = Some(current);
+            state.featured_until_ms = None;
             let limit = usize::from(self.config.read().await.notification_queue_limit);
-            self.stage_scheduler.set_messages_pinned(true, limit).await;
+            self.stage_scheduler.pin_without_dispatch(true, limit).await;
             let _ = self
                 .relay_tx
-                .send(crate::model::RelayEvent::MessagePin(MessagePinEvent {
-                    pinned: true,
-                    message: Some(message),
-                }));
+                .send(crate::model::RelayEvent::MessagePin(state.pin_event()));
         }
-        Ok(status)
+        Ok(state.status())
+    }
+
+    /// The caller has already checked the original author's text, roles and moderation verdict.
+    pub(crate) fn feature_approved(
+        self: &std::sync::Arc<Self>,
+        message: NotificationEvent,
+    ) -> futures_util::future::BoxFuture<'_, Result<(), &'static str>> {
+        self.start_feature(message, None)
+    }
+
+    fn start_feature(
+        self: &std::sync::Arc<Self>,
+        message: NotificationEvent,
+        resume_order: Option<u64>,
+    ) -> futures_util::future::BoxFuture<'_, Result<(), &'static str>> {
+        Box::pin(async move {
+            use crate::stage_scheduler::DeferredKind;
+            let mut state = self.message_pin.lock().await;
+            let config = self.config.read().await;
+            if !config.live_comfort.featured_message_enabled {
+                return Err("liveFeatureOff");
+            }
+            let duration = std::time::Duration::from_secs(u64::from(
+                config.live_comfort.featured_duration_seconds,
+            ));
+            let queue_limit = usize::from(config.notification_queue_limit);
+            drop(config);
+            let weak = std::sync::Arc::downgrade(self);
+            let later = message.clone();
+            let deferred = move |order| -> futures_util::future::BoxFuture<'static, ()> {
+                Box::pin(async move {
+                    if let Some(core) = weak.upgrade() {
+                        let _ = core.start_feature(later, Some(order)).await;
+                    }
+                })
+            };
+            let weak = std::sync::Arc::downgrade(self);
+            self.stage_scheduler
+                .start_or_defer(
+                    DeferredKind::Featured,
+                    queue_limit,
+                    resume_order,
+                    resume_order.is_some(),
+                    deferred,
+                    || {
+                        state.feature_generation = state.feature_generation.wrapping_add(1);
+                        let generation = state.feature_generation;
+                        state.featured_until_ms = Some(
+                            crate::clock::now_ms().saturating_add(duration.as_millis() as u64),
+                        );
+                        state.remember_authoritative(message.clone());
+                        state.pinned = Some(message);
+                        let _ = self
+                            .relay_tx
+                            .send(crate::model::RelayEvent::MessagePin(state.pin_event()));
+                        tokio::spawn(async move {
+                            tokio::time::sleep(duration).await;
+                            if let Some(core) = weak.upgrade() {
+                                core.remove_pin(Some(generation), true).await;
+                            }
+                        });
+                    },
+                )
+                .await?;
+            Ok(())
+        })
+    }
+
+    pub(crate) async fn skip_featured(&self) -> bool {
+        self.remove_pin(None, true).await
+    }
+
+    async fn remove_pin(&self, generation: Option<u64>, featured_only: bool) -> bool {
+        let mut state = self.message_pin.lock().await;
+        if state.pinned.is_none()
+            || (featured_only && state.featured_until_ms.is_none())
+            || generation.is_some_and(|id| id != state.feature_generation)
+        {
+            return false;
+        }
+        state.pinned = None;
+        state.featured_until_ms = None;
+        let _ = self
+            .relay_tx
+            .send(crate::model::RelayEvent::MessagePin(state.pin_event()));
+        self.stage_scheduler.pin_without_dispatch(false, 50).await;
+        drop(state);
+        self.stage_scheduler.pump().await;
+        true
     }
 
     pub async fn unpin_message(&self) -> MessagePinStatus {
-        let (status, changed) = {
-            let mut state = self.message_pin.lock().await;
-            let changed = state.pinned.take().is_some();
-            (state.status(), changed)
-        };
-        if changed {
-            let _ = self
-                .relay_tx
-                .send(crate::model::RelayEvent::MessagePin(MessagePinEvent {
-                    pinned: false,
-                    message: None,
-                }));
-            self.stage_scheduler.set_messages_pinned(false, 50).await;
-        }
-        status
+        self.remove_pin(None, false).await;
+        self.message_status().await
     }
 }
 
@@ -201,6 +270,64 @@ mod tests {
                 animated: false,
             }],
         }
+    }
+
+    #[tokio::test]
+    async fn featured_card_replaces_expires_and_skip_removes_only_the_current_feature() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = AppCore::load(dir.path().join("config.json")).unwrap();
+        core.config
+            .write()
+            .await
+            .live_comfort
+            .featured_message_enabled = true;
+        core.config
+            .write()
+            .await
+            .live_comfort
+            .featured_duration_seconds = 1;
+        core.feature_approved(notification("first")).await.unwrap();
+        let first = core.message_pin.lock().await.feature_generation;
+        core.feature_approved(notification("second")).await.unwrap();
+        assert!(!core.remove_pin(Some(first), true).await);
+        assert_eq!(core.message_pin_event().await.message.unwrap().id, "second");
+        core.skip_playback().await;
+        assert!(!core.message_pin_event().await.pinned);
+        core.feature_approved(notification("timer")).await.unwrap();
+        assert!(core.message_pin_event().await.featured_until_ms.is_some());
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while core.message_pin_event().await.pinned {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn soft_pause_keeps_only_the_latest_feature_and_starts_its_clock_on_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = AppCore::load(dir.path().join("config.json")).unwrap();
+        core.config
+            .write()
+            .await
+            .live_comfort
+            .featured_message_enabled = true;
+        core.stage_scheduler.set_soft_paused(true).await.unwrap();
+        core.feature_approved(notification("first")).await.unwrap();
+        core.feature_approved(notification("next")).await.unwrap();
+        assert_eq!(core.stage_scheduler.soft_state().await.waiting, 1);
+        assert!(!core.message_pin_event().await.pinned);
+        let resume = crate::clock::now_ms();
+        let mut events = core.relay_tx.subscribe();
+        core.stage_scheduler.set_soft_paused(false).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let shown = core.message_pin_event().await;
+        assert_eq!(shown.message.unwrap().id, "next");
+        assert!(shown.featured_until_ms.unwrap() >= resume + 20_000);
     }
 
     #[tokio::test]

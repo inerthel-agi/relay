@@ -78,6 +78,9 @@ impl AppCore {
         let ticket = self
             .register_stage_output(order_timestamp, order_id, 300, StageLane::Music)
             .await;
+        if ticket.0 == 0 {
+            return crate::music::MusicStartResult::QueueFull;
+        }
         let result = music.start_with_policy(selection, mode, policy);
         if let crate::music::MusicStartResult::Queued { playback, .. } = &result {
             self.music_stage_tickets
@@ -131,6 +134,9 @@ impl AppCore {
         let ticket = self
             .register_stage_output(order_timestamp, order_id, 300, StageLane::Music)
             .await;
+        if ticket.0 == 0 {
+            return Ok(crate::music::MusicStartResult::QueueFull);
+        }
         let result = music.start_custom_with_policy(selection, start_seconds, end_seconds, policy);
         if let Ok(crate::music::MusicStartResult::Queued { playback, .. }) = &result {
             self.music_stage_tickets
@@ -400,6 +406,9 @@ impl AppCore {
 
     /// GUI / hotkey skip: reaction first, then YouTube, then media.
     pub async fn skip_playback(self: &Arc<Self>) {
+        if self.skip_featured().await {
+            return;
+        }
         if crate::reactions::skip(self).await {
             return;
         }
@@ -522,6 +531,12 @@ impl AppCore {
             // The slot reserved at request time predates media sent while the
             // previous track played: those are shown first, then this track.
             if let Some(ticket) = ticket {
+                if self.stage_scheduler.is_soft_ticket(ticket).await {
+                    self.complete_music(ticket, playback).await;
+                    crate::bot::refresh_music_card(self).await;
+                    crate::bot::refresh_pending_music_cards(self).await;
+                    return;
+                }
                 self.cancel_stage_output(ticket).await;
             }
             self.stage_scheduler

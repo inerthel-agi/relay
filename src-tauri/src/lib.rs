@@ -31,6 +31,7 @@ mod reaction_protection;
 mod reaction_trim;
 mod reactions;
 mod reactions_messages;
+mod review_overlay;
 mod server;
 mod stage_scheduler;
 mod state;
@@ -154,6 +155,7 @@ pub fn run() {
             updater::remove_old_installers();
 
             register_skip_shortcut(app, core.clone())?;
+            tauri::async_runtime::spawn(review_overlay::run(app.handle().clone(), core.clone()));
             build_tray_panel(app)?;
 
             TrayIconBuilder::new()
@@ -227,6 +229,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            review_overlay::get_review_overlay,
+            commands::live_comfort::save_live_comfort,
+            commands::live_comfort::set_live_shortcut,
+            commands::live_comfort::set_soft_pause,
             channel_cleanup::clean_channel_now,
             commands::music_queue::get_music_queue,
             commands::music_queue::move_music_queue,
@@ -468,7 +474,7 @@ fn media_widget_connected(status: &ServerStatus) -> bool {
     reason = "startup: nothing else holds the configuration or the shortcuts yet"
 )]
 fn register_skip_shortcut(app: &mut tauri::App, core: Arc<AppCore>) -> tauri::Result<()> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
     app.handle()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
@@ -480,24 +486,7 @@ fn register_skip_shortcut(app: &mut tauri::App, core: Arc<AppCore>) -> tauri::Re
         .global_shortcuts
         .try_lock()
         .expect("startup owns shortcuts");
-    for (name, value, register) in [
-        (
-            "skipShortcut",
-            &config.skip_shortcut,
-            commands::register_skip_handler as commands::ShortcutHandler,
-        ),
-        (
-            "panicShortcut",
-            &config.panic_shortcut,
-            commands::register_panic_handler,
-        ),
-    ] {
-        if let Ok(shortcut) = value.trim().parse::<Shortcut>()
-            && register(app.global_shortcut(), shortcut, core.clone()).is_ok()
-        {
-            active.insert(name, shortcut);
-        }
-    }
+    commands::live_comfort::reconcile(app.global_shortcut(), &core, &config, &mut active);
     Ok(())
 }
 

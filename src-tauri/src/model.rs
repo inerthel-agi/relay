@@ -252,6 +252,8 @@ pub struct NotificationEvent {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessagePinEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub featured_until_ms: Option<u64>,
     pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<NotificationEvent>,

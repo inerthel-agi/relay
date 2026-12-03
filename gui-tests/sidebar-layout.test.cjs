@@ -6,15 +6,10 @@ const panelHtml = fs.readFileSync(__dirname + "/../gui/panel.html", "utf8");
 const panelSource = require("./test-source.cjs").panelSource();
 const panelCss = require("./test-source.cjs").panelStyles();
 
-test("expanded sidebars leave room for long module labels", () => {
-  assert.match(panelCss, /:root \{[\s\S]*?--sidebar-width: 244px;/);
-  for (const design of ["paper", "neo-brutalism", "gridline", "lumen"]) {
-    assert.match(
-      panelCss,
-      new RegExp(`:root\\[data-design="${design}"\\][\\s\\S]*?--sidebar-width: (?:232|244|252)px;`),
-      design,
-    );
-  }
+test("the five destinations stay labelled at regular and compact rail widths", () => {
+  assert.match(panelCss, /:root \.app-shell \{ grid-template-columns: 108px minmax\(0, 1fr\)/);
+  assert.match(panelCss, /:root\[data-sidebar-layout="compact"\] \.app-shell \{ grid-template-columns: 90px/);
+  assert.match(panelCss, /\.shell-rail \.navigation__label \{[^}]*white-space: normal/);
 });
 
 test("sidebar scrolling uses a slim rounded thumb without arrow buttons", () => {
@@ -38,15 +33,15 @@ test("sidebar layout preference persists fixed, compact and dynamic modes", () =
   assert.match(panelSource, /sidebarElement\.addEventListener\("pointerleave", \(\) => setDynamicSidebarExpanded\(false\)\)/);
 });
 
-test("compact navigation keeps icons and turns group labels into separators", () => {
-  for (const target of ["overview", "media", "overlay", "moderation", "commands", "history", "help", "personalization", "about"]) {
+test("compact navigation keeps an icon and label for each rail destination", () => {
+  for (const target of ["overview", "live", "features", "protection", "settings"]) {
     assert.match(panelHtml, new RegExp(`data-page-target="${target}"[\\s\\S]*?navigation__icon`), target);
   }
-  assert.match(panelHtml, /class="navigation__label" data-i18n="navOverview"/);
+  assert.match(panelHtml, /class="navigation__label" data-i18n="shellHome"/);
   assert.match(panelCss, /data-sidebar-layout="compact"/);
   assert.match(panelCss, /--sidebar-width: 84px/);
-  assert.match(panelCss, /data-sidebar-layout="compact"\] \.navigation__group/);
-  assert.match(panelCss, /data-sidebar-layout="compact"\] \.navigation__label/);
+  assert.doesNotMatch(panelHtml, /data-nav-group/);
+  assert.doesNotMatch(panelCss, /data-sidebar-layout="compact"\] \.navigation__label/);
   assert.match(panelCss, /data-sidebar-layout="compact"\] #language-value \{\s*display: none;/);
   assert.match(panelCss, /sidebar-language-picker \.sidebar-language-picker__options \{\s*top: auto;/);
   assert.match(panelCss, /data-sidebar-behavior="dynamic"\] \.app-shell/);

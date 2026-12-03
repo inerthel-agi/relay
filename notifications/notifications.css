@@ -338,3 +338,9 @@ html.notification-widget .notification-card:not(.is-sticker-only) {
   min-height: min(calc(56px * var(--notification-scale)), calc(100vh - 8px));
   padding: calc(8px * var(--notification-scale)) calc(14px * var(--notification-scale)) calc(8px * var(--notification-scale)) calc(10px * var(--notification-scale));
 }
+
+.notification-card.is-featured {
+  min-width: min(calc(310px * var(--notification-scale)), calc(100vw - 32px));
+  max-width: min(calc(480px * var(--notification-scale)), calc(100vw - 32px));
+}
+.notification-card.is-featured .notification-card__message { font-size: calc(1.35 * var(--out-message-size) * var(--font-scale) * var(--notification-scale)); }

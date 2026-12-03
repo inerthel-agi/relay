@@ -324,6 +324,7 @@ function holdCurrentNotification() {
 
 function applyMessagePin(payload = {}) {
   messagePinStateReady = true;
+  cardElement.classList.toggle("is-featured", Boolean(payload.pinned && payload.featuredUntilMs));
   const pinned = Boolean(payload.pinned) && payload.message;
   if (!pinned) {
     const wasPinned = Boolean(pinnedNotification);
@@ -342,6 +343,10 @@ function applyMessagePin(payload = {}) {
 
   pinnedNotification = payload.message;
   if (currentNotificationIsPinned()) {
+    if (payload.featuredUntilMs) {
+      currentNotification = pinnedNotification;
+      setCardContent(currentNotification);
+    }
     holdCurrentNotification();
     return;
   }
@@ -462,6 +467,7 @@ function clearNotifications() {
     currentNotification = undefined;
   }
   pinnedNotification = undefined;
+  cardElement.classList.remove("is-featured");
   notificationStageClaimPending = false;
   syncNotificationStageBusy(false);
 

@@ -106,6 +106,9 @@ pub struct AppCore {
     pub media_library: Arc<crate::media_library::MediaLibrary>,
     pub data_directory: PathBuf,
     pub media_ingest_slots: Semaphore,
+    pub review_shown: AtomicU64,
+    pub review_changed: tokio::sync::Notify,
+    pub member_media_limits: Mutex<crate::bot::MemberMediaLimits>,
     pub reactions: Mutex<crate::reactions::ReactionRuntime>,
     pub reaction_trim: Mutex<crate::reaction_trim::ReactionTrimState>,
     message_pin: Mutex<message_pin::MessagePinRuntime>,
@@ -193,6 +196,9 @@ impl AppCore {
             )),
             data_directory,
             media_ingest_slots: Semaphore::const_new(2),
+            member_media_limits: Default::default(),
+            review_shown: AtomicU64::new(0),
+            review_changed: Default::default(),
             reactions: Mutex::new(crate::reactions::ReactionRuntime::default()),
             reaction_trim: Mutex::new(crate::reaction_trim::ReactionTrimState::default()),
             message_pin: Mutex::new(message_pin::MessagePinRuntime::default()),
@@ -254,6 +260,9 @@ impl AppCore {
 
     pub async fn set_outputs_paused(&self, paused: bool) {
         self.stage_scheduler.set_paused(paused);
+        if paused {
+            self.stage_scheduler.drop_soft_for_panic().await;
+        }
         let _ = self.relay_tx.send(RelayEvent::OutputsPaused(paused));
     }
 
@@ -1235,23 +1244,9 @@ impl AppCore {
             return false;
         }
         // Last step before publishing: the AI watch can only hold the message.
-        let sender = match &verdict {
-            Some(verdict) if verdict.trusted => crate::ai::watch::Sender::Trusted,
-            Some(_) => crate::ai::watch::Sender::Member,
-            None => crate::ai::watch::Sender::Unknown,
-        };
-        let language = self.interface_preferences.read().await.language.clone();
-        let member = verdict.as_ref().map(|verdict| verdict.author_id.as_str());
-        if let Some(advice) = crate::ai::watch::hold_advice(
-            &config,
-            &text,
-            sender,
-            self.outputs_paused(),
-            &language,
-            crate::ai::watch::DEADLINE,
-            |provider, request| self.watch_ask(&config.ai, provider, request, member),
-        )
-        .await
+        if let Some(advice) = self
+            .notification_watch(&config, &text, verdict.as_ref())
+            .await
         {
             self.cancel_stage_message(ticket).await;
             self.hold_text(
@@ -1276,6 +1271,31 @@ impl AppCore {
 }
 
 impl AppCore {
+    pub(crate) async fn notification_watch(
+        &self,
+        config: &AppConfig,
+        text: &str,
+        verdict: Option<&crate::moderation::MessageVerdict>,
+    ) -> Option<crate::ai::advice::AiAdvice> {
+        let sender = match verdict {
+            Some(verdict) if verdict.trusted => crate::ai::watch::Sender::Trusted,
+            Some(_) => crate::ai::watch::Sender::Member,
+            None => crate::ai::watch::Sender::Unknown,
+        };
+        let language = self.interface_preferences.read().await.language.clone();
+        let member = verdict.map(|verdict| verdict.author_id.as_str());
+        crate::ai::watch::hold_advice(
+            config,
+            text,
+            sender,
+            self.outputs_paused(),
+            &language,
+            crate::ai::watch::DEADLINE,
+            |provider, request| self.watch_ask(&config.ai, provider, request, member),
+        )
+        .await
+    }
+
     /// Second reading of a voice transcript by the AI (`voice_scan`): true to
     /// hold the sound for review. A failure leaves the local decision alone.
     pub async fn ai_holds_transcript(
@@ -1323,7 +1343,7 @@ impl AppCore {
 const MAX_TTS_PRIVACY_SEGMENTS: usize = 64;
 const MAX_TTS_PRIVACY_COMPOSITE_CHARS: usize = privacy::PRIVACY_TEXT_LIMIT + 1;
 
-fn classify_notification_privacy(
+pub(crate) fn classify_notification_privacy(
     text: &str,
     segments: &[VisualSegment],
     config: &AppConfig,

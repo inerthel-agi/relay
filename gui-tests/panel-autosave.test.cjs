@@ -81,6 +81,6 @@ test("filter words keep their own save and clean forms are not resubmitted", asy
 });
 
 test("the panel wires every settings form and skips the filter words field", () => {
-  assert.match(panelSource, /initializeAutosave\(\{\s*forms: \[botPresenceForm, routingForm, systemForm, mediaForm, messagesForm, moderationForm, commandsForm\]/);
+  assert.match(panelSource, /initializeAutosave\(\{\s*forms: \[botPresenceForm, routingForm, cleanupForm, systemForm, mediaForm, messagesForm, moderationForm, commandsForm\]/);
   assert.match(panelSource, /skipTarget: privacyConceptsElement/);
 });

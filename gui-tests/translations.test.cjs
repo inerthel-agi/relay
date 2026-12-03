@@ -65,24 +65,24 @@ test("reported Spanish and German pages no longer use English fallback copy", ()
 
 test("Russian localizes the primary Relay controls", () => {
   for (const key of [
-    "navOverview", "overviewTitle", "credentialsTitle", "mediaTitle", "moderationLevelTitle",
+    "shellHome", "overviewTitle", "credentialsTitle", "mediaTitle", "moderationLevelTitle",
     "commandsTitle", "modPartPrivacy", "searchPlaceholder", "fontFamily",
   ]) {
     assert.notEqual(translations.ru[key], translations.en[key], `ru.${key}`);
   }
-  assert.equal(translations.ru.navOverview, "Обзор");
+  assert.equal(translations.ru.shellHome, "Главная");
   assert.equal(translations.ru.privacyProfileBalanced, "Сбалансированный");
 });
 
 test("Chinese, Korean, Japanese and Indonesian localize the primary Relay controls", () => {
   const expected = {
-    zh: { navOverview: "概览", privacyProfileBalanced: "平衡" },
-    ko: { navOverview: "개요", privacyProfileBalanced: "균형" },
-    ja: { navOverview: "概要", privacyProfileBalanced: "バランス" },
-    id: { navOverview: "Ringkasan", privacyProfileBalanced: "Seimbang" },
+    zh: { shellHome: "主页", privacyProfileBalanced: "平衡" },
+    ko: { shellHome: "홈", privacyProfileBalanced: "균형" },
+    ja: { shellHome: "ホーム", privacyProfileBalanced: "バランス" },
+    id: { shellHome: "Beranda", privacyProfileBalanced: "Seimbang" },
   };
   const keys = [
-    "navOverview", "overviewTitle", "mediaTitle", "moderationLevelTitle",
+    "shellHome", "overviewTitle", "mediaTitle", "moderationLevelTitle",
     "commandsTitle", "modPartPrivacy", "searchPlaceholder", "fontFamily",
   ];
 
@@ -90,7 +90,7 @@ test("Chinese, Korean, Japanese and Indonesian localize the primary Relay contro
     for (const key of keys) {
       assert.notEqual(translations[language][key], translations.en[key], `${language}.${key}`);
     }
-    assert.equal(translations[language].navOverview, values.navOverview, `${language}.navOverview`);
+    assert.equal(translations[language].shellHome, values.shellHome, `${language}.shellHome`);
     assert.equal(translations[language].privacyProfileBalanced, values.privacyProfileBalanced, `${language}.privacyProfileBalanced`);
   }
 });

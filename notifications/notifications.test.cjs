@@ -1251,3 +1251,19 @@ test("a notification without a time shows none", async () => {
   await nextMicrotask();
   assert.equal(elements["#notification-time"].hidden, true);
 });
+
+test("a featured message replaces the current card and unpin restores normal size", () => {
+  const { elements, socket } = createHarness("obs");
+  const send = (type, payload) => socket.emit("message", JSON.stringify({ type, payload }));
+  send("config", { notificationsObsEnabled: true });
+  send("messagePin", { pinned: true, message: visualNotification("first"), featuredUntilMs: 20000 });
+  const card = elements["#notification"];
+  assert.ok(card.classList.contains("is-featured"));
+  send("messagePin", { pinned: true, message: visualNotification("first", "Updated author"), featuredUntilMs: 24000 });
+  assert.equal(elements["#notification-author"].textContent, "Updated author");
+  send("messagePin", { pinned: true, message: visualNotification("second"), featuredUntilMs: 25000 });
+  assert.equal(elements["#notification-author"].textContent, "User second");
+  send("messagePin", { pinned: false });
+  assert.equal(card.classList.contains("is-featured"), false);
+  assert.match(fs.readFileSync(__dirname + "/notifications.css", "utf8"), /\.notification-card\.is-featured \.notification-card__message\s*\{[^}]*font-size/);
+});

@@ -473,6 +473,18 @@ pub(super) fn apply_moderation_gate(
     lanes: &[crate::moderation::Lane],
     config: &AppConfig,
 ) -> bool {
+    moderation_gate(core, message, role_ids, staff, lanes, config, true)
+}
+
+pub(super) fn moderation_gate(
+    core: &Arc<AppCore>,
+    message: &Message,
+    role_ids: &[String],
+    staff: bool,
+    lanes: &[crate::moderation::Lane],
+    config: &AppConfig,
+    allow_notice: bool,
+) -> bool {
     use crate::moderation::{GateDecision, GateInput, Lane, MessageVerdict};
     let message_id = message.id.to_string();
     let mut media_keys = message
@@ -549,7 +561,7 @@ pub(super) fn apply_moderation_gate(
             reason,
             Some(message.author.id.to_string()),
         );
-        if reason == "cooldown" {
+        if allow_notice && reason == "cooldown" {
             spawn_cooldown_notice(core, message, config);
         }
         return false;

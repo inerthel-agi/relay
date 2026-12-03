@@ -17,7 +17,7 @@ const scripts = [
   ...list("gui", ".js"), ...list("gui", ".mjs"),
   ...["overlay", "notifications", "stickers", "reactions", "outputs"].flatMap((folder) => list(folder, ".js")),
 ];
-const appSource = [...pages, ...scripts].map(read).join("\n");
+const appSource = [...pages, ...scripts, "src-tauri/build.rs"].map(read).join("\n");
 
 test("every interface translation key is used by a page or a script", () => {
   // Keys built from a prefix at run time (`t(`change${key}`)`, `t(`pack${id}`)`),

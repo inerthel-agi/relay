@@ -59,7 +59,7 @@ The local server serves the OBS composites and their output pages. Access to cac
 | Windows widgets | `src-tauri/src/widget.rs`, `src-tauri/src/notification_widget.rs` |
 | Message notifications | `src-tauri/src/state.rs`, `notifications/` |
 | UI, themes, and translations | `gui/panel.html`, `gui/panel.css`, `gui/panel.js`, `gui/translations.mjs`, `gui/tray.*` |
-| Sidebar groups and Simple / Advanced | `gui/navigation-layout.mjs`, `gui/panel.html` (`data-advanced`) |
+| Panel destinations, breadcrumbs, saved routes and card states | `gui/navigation-layout.mjs`, `gui/panel.html` and `gui/settings-search.mjs` |
 | Help quick fixes and AI help pace | `gui/help-ui.mjs` (display), `ai/troubleshoot.rs` (`HelpPace`, applied by Relay) |
 | AI image check and personal-data relay | `src-tauri/src/ai/image_guard.rs`, `ai/client.rs` (`moderate_image`), `media_compat.rs` (`frames_from_url`) |
 | Accent color picker | `gui/accent-picker.mjs` |

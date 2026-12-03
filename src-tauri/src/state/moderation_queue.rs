@@ -125,6 +125,7 @@ impl AppCore {
             queued_at: now_ms(),
         });
         drop(pending);
+        self.review_changed.notify_one();
         if let Some(evicted) = evicted {
             self.pending_privacy_roles.write().await.remove(&evicted.id);
             self.record_moderation(

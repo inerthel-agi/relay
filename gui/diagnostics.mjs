@@ -30,15 +30,18 @@ export function errorCategory(message) {
 
 export function translatedError(error, t) {
   const key = errorCategory(error);
-  return key ? t(key) : String(error);
+  return key ? t(key) : runtimeMessages.has(String(error)) ? t(String(error)) : String(error);
 }
 
 const runtimeMessages = new Set([
+  "liveFeatureReplyFailed", "liveReactionFailed", "liveReviewUnavailable", "livePanicActive",
+  "liveShortcutUnavailable", "shortcutInvalid", "errDiscordSync", "livePaused", "liveInvalidRole",
   "discordReconnecting", "previousUncleanExit", "imageCheckUnavailable", "cleanupReadFailed",
   "cleanupDeleteFailed", "cleanupSaveFirst", "botOffline",
 ]);
 
 const alertAreas = {
+  reviewOverlay: "liveReviewOverlay", mediaLimitReaction: "liveMediaLimits", featuredMessage: "liveFeatured",
   discord: "navDiscord", channelAccess: "navDiscord", discordResponse: "navDiscordCommands",
   commandSchema: "navDiscordCommands", customAck: "customCommands", customEdit: "customCommands",
   customResponse: "customCommands", cleanup: "relayChannel", formerCleanup: "legacyCleanup",

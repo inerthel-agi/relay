@@ -21,6 +21,22 @@ const UNREPORTED_DISPLAY_LIMIT: usize = 256;
 /// was lost by its caller. Longer than any check, download or HEVC transcode.
 const ABANDON_AFTER_READY_TIMEOUTS: u32 = 15;
 
+pub const SOFT_QUEUE_LIMIT: usize = 50;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SoftPauseState {
+    pub paused: bool,
+    pub waiting: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeferredKind {
+    Reaction,
+    Featured,
+}
+
+type DeferredStart = (DeferredKind, futures_util::future::BoxFuture<'static, ()>);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StageLane {
     Media,
@@ -83,6 +99,9 @@ struct Inner {
 
 #[derive(Default)]
 struct SchedulerState {
+    soft_paused: bool,
+    starting_deferred: Option<(DeferredKind, u64)>,
+    deferred: BTreeMap<u64, DeferredStart>,
     messages_pinned: bool,
     message_queue_limit: usize,
     ordered: BTreeMap<StageOrderKey, StageTicket>,
@@ -97,6 +116,35 @@ struct SchedulerState {
 }
 
 impl SchedulerState {
+    fn pin_messages(&mut self, pinned: bool, queue_limit: usize) {
+        self.messages_pinned = pinned;
+        self.message_queue_limit = queue_limit.max(1);
+        if pinned
+            && let Some(active) = self
+                .active
+                .iter()
+                .find(|active| is_text(active.lane))
+                .copied()
+        {
+            self.finish(active.ticket);
+        }
+    }
+
+    fn waiting_count(&self) -> usize {
+        self.entries.len().saturating_sub(self.active.len())
+            + self.deferred.len()
+            + usize::from(self.starting_deferred.is_some())
+    }
+
+    fn first_held(&self) -> Option<(&StageTicket, &TicketEntry)> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| {
+                entry.soft_order.is_some() && !(self.messages_pinned && is_text(entry.lane))
+            })
+            .min_by_key(|(_, entry)| entry.soft_order)
+    }
+
     fn is_active(&self, ticket: StageTicket) -> bool {
         self.active.iter().any(|active| active.ticket == ticket)
     }
@@ -123,6 +171,21 @@ impl SchedulerState {
     /// passes an older part of its own message that is still being checked:
     /// a message shows only once every part passed.
     fn next_ready(&self) -> Option<(StageOrderKey, StageTicket)> {
+        if let Some((ticket, entry)) = self.first_held() {
+            let group = message_group(entry.original_key);
+            let unchecked = self.entries.iter().any(|(id, other)| {
+                !self.is_active(*id)
+                    && other.event.is_none()
+                    && other.original_key.part < entry.original_key.part
+                    && message_group(other.original_key) == group
+            });
+            return entry
+                .event
+                .as_ref()
+                .and(entry.key)
+                .filter(|_| !unchecked && self.place_free(is_text(entry.lane)))
+                .map(|key| (key, *ticket));
+        }
         let mut seen_places = [false; 2];
         let mut unchecked_messages = HashSet::new();
         for (key, ticket) in &self.ordered {
@@ -153,6 +216,7 @@ impl SchedulerState {
 }
 
 struct TicketEntry {
+    soft_order: Option<u64>,
     original_key: StageOrderKey,
     key: Option<StageOrderKey>,
     lane: StageLane,
@@ -167,21 +231,20 @@ struct ActiveTicket {
 }
 
 impl StageScheduler {
+    pub(crate) async fn pin_without_dispatch(&self, pinned: bool, queue_limit: usize) {
+        self.inner
+            .state
+            .lock()
+            .await
+            .pin_messages(pinned, queue_limit);
+    }
+    pub(crate) async fn pump(&self) {
+        self.try_dispatch().await;
+    }
+
+    #[cfg(test)]
     pub async fn set_messages_pinned(&self, pinned: bool, queue_limit: usize) {
-        {
-            let mut state = self.inner.state.lock().await;
-            state.messages_pinned = pinned;
-            state.message_queue_limit = queue_limit.max(1);
-            if pinned
-                && let Some(active) = state
-                    .active
-                    .iter()
-                    .find(|active| is_text(active.lane))
-                    .copied()
-            {
-                state.finish(active.ticket);
-            }
-        }
+        self.pin_without_dispatch(pinned, queue_limit).await;
         self.try_dispatch().await;
     }
     pub fn new(relay_tx: broadcast::Sender<RelayEvent>) -> Self {
@@ -224,10 +287,15 @@ impl StageScheduler {
         };
         {
             let mut state = self.inner.state.lock().await;
+            let soft_buffered = state.soft_paused;
+            if soft_buffered && state.waiting_count() >= SOFT_QUEUE_LIMIT {
+                return StageTicket(0);
+            }
             state.ordered.insert(key, ticket);
             state.entries.insert(
                 ticket,
                 TicketEntry {
+                    soft_order: soft_buffered.then_some(key.insertion),
                     original_key: key,
                     key: Some(key),
                     lane,
@@ -269,6 +337,169 @@ impl StageScheduler {
         !self.inner.state.lock().await.place_free(false)
     }
 
+    pub async fn drop_soft_for_panic(&self) {
+        let mut state = self.inner.state.lock().await;
+        state.soft_paused = false;
+        state.deferred.clear();
+        state.starting_deferred = None;
+    }
+
+    pub(crate) async fn send_test(
+        &self,
+        event: crate::model::OutputTestEvent,
+    ) -> Result<(), &'static str> {
+        let state = self.inner.state.lock().await;
+        if self.is_paused() {
+            return Err("livePanicActive");
+        }
+        if state.soft_paused {
+            return Err("livePaused");
+        }
+        let _ = self
+            .inner
+            .relay_tx
+            .send(RelayEvent::TestOutput(Box::new(event)));
+        Ok(())
+    }
+
+    pub async fn soft_state(&self) -> SoftPauseState {
+        let state = self.inner.state.lock().await;
+        SoftPauseState {
+            paused: state.soft_paused,
+            waiting: state.waiting_count(),
+        }
+    }
+
+    #[cfg(test)]
+    pub async fn set_soft_paused(&self, paused: bool) -> Result<(), &'static str> {
+        self.change_soft_pause(Some(paused)).await
+    }
+
+    pub(crate) async fn change_soft_pause(
+        &self,
+        requested: Option<bool>,
+    ) -> Result<(), &'static str> {
+        let paused = {
+            let mut state = self.inner.state.lock().await;
+            if self.is_paused() {
+                return Err("livePanicActive");
+            }
+            let paused = requested.unwrap_or(!state.soft_paused);
+            if state.soft_paused == paused {
+                return Ok(());
+            }
+            state.soft_paused = paused;
+            if paused {
+                let active: HashSet<_> = state.active.iter().map(|item| item.ticket).collect();
+                for (id, entry) in &mut state.entries {
+                    if !active.contains(id) {
+                        entry
+                            .soft_order
+                            .get_or_insert(entry.key.unwrap_or(entry.original_key).insertion);
+                    }
+                }
+            }
+            paused
+        };
+        if !paused {
+            self.try_dispatch().await;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn start_or_defer(
+        &self,
+        kind: DeferredKind,
+        limit: usize,
+        resume_order: Option<u64>,
+        already_waiting: bool,
+        deferred: impl FnOnce(u64) -> futures_util::future::BoxFuture<'static, ()>,
+        start: impl FnOnce(),
+    ) -> Result<Option<usize>, &'static str> {
+        let mut state = self.inner.state.lock().await;
+        if self.is_paused() {
+            return Err("livePanicActive");
+        }
+        if let Some(order) = resume_order
+            && state.starting_deferred != Some((kind, order))
+        {
+            return Err("liveQueueCancelled");
+        }
+        if kind == DeferredKind::Featured && resume_order.is_none() {
+            state.deferred.retain(|_, (old, _)| *old != kind);
+            if state
+                .starting_deferred
+                .is_some_and(|(active, _)| active == kind)
+            {
+                state.starting_deferred = None;
+            }
+        }
+        let behind_buffer = resume_order.is_none()
+            && kind == DeferredKind::Reaction
+            && (state.starting_deferred.is_some()
+                || !state.deferred.is_empty()
+                || state.first_held().is_some());
+        if !state.soft_paused && !behind_buffer {
+            if kind == DeferredKind::Featured {
+                state.pin_messages(true, limit);
+            }
+            start();
+            return Ok(None);
+        }
+        if !already_waiting
+            && kind == DeferredKind::Reaction
+            && state.deferred.values().filter(|(k, _)| *k == kind).count() >= limit
+        {
+            return Err("liveQueueFull");
+        }
+        let count = state.waiting_count();
+        if !already_waiting && count >= SOFT_QUEUE_LIMIT {
+            return Err("liveQueueFull");
+        }
+        let order = resume_order
+            .unwrap_or_else(|| self.inner.next_insertion.fetch_add(1, Ordering::Relaxed));
+        state.deferred.insert(order, (kind, deferred(order)));
+        if resume_order.is_some() {
+            state.starting_deferred = None;
+        }
+        Ok(Some(count + 1))
+    }
+
+    pub(crate) async fn cancel_deferred(&self, kind: DeferredKind) {
+        let mut state = self.inner.state.lock().await;
+        state.deferred.retain(|_, (old, _)| *old != kind);
+        if state
+            .starting_deferred
+            .is_some_and(|(active, _)| active == kind)
+        {
+            state.starting_deferred = None;
+        }
+    }
+
+    pub(crate) async fn is_soft_ticket(&self, ticket: StageTicket) -> bool {
+        self.inner
+            .state
+            .lock()
+            .await
+            .entries
+            .get(&ticket)
+            .is_some_and(|entry| entry.soft_order.is_some())
+    }
+
+    pub(crate) async fn waiting_media(&self) -> HashMap<u64, usize> {
+        let state = self.inner.state.lock().await;
+        let mut result = HashMap::new();
+        for (ticket, entry) in &state.entries {
+            // In-flight checks are counted by the member's admission guard.
+            if !state.is_active(*ticket)
+                && matches!(&entry.event, Some(RelayEvent::Media(media)) if !matches!(media.kind, crate::model::MediaKind::Audio))
+            {
+                *result.entry(entry.original_key.message_id).or_default() += 1;
+            }
+        }
+        result
+    }
+
     pub fn set_paused(&self, paused: bool) {
         let was_paused = self.inner.paused.swap(paused, Ordering::SeqCst);
         let now = now_ms().max(1);
@@ -304,6 +535,9 @@ impl StageScheduler {
         reason = "the ticket was checked just before, under the same lock"
     )]
     pub async fn ready(&self, ticket: StageTicket, event: RelayEvent) -> Readiness {
+        if ticket.0 == 0 {
+            return Readiness::Dropped("queue_full");
+        }
         let readiness = {
             let mut state = self.inner.state.lock().await;
             if !state.entries.contains_key(&ticket) {
@@ -314,6 +548,7 @@ impl StageScheduler {
             let dropped = if self.is_paused() {
                 Some("outputs_paused")
             } else if state.messages_pinned
+                && !state.soft_paused
                 && matches!(&event, RelayEvent::Notification(_))
                 && state
                     .entries
@@ -555,6 +790,9 @@ impl StageScheduler {
                         state.ordered.insert(key, ticket);
                         if let Some(entry) = state.entries.get_mut(&ticket) {
                             entry.key = Some(key);
+                            if entry.soft_order.is_some() {
+                                entry.soft_order = Some(key.insertion);
+                            }
                         }
                     }
                     true
@@ -600,6 +838,11 @@ impl StageScheduler {
         state.entries.clear();
         state.active.clear();
         state.pending_displays.clear();
+        state.deferred.clear();
+        state.starting_deferred = None;
+        if self.is_paused() {
+            state.soft_paused = false;
+        }
     }
 
     /// Skip ends everything on screen: the pages hide the text card too.
@@ -621,14 +864,40 @@ impl StageScheduler {
         clippy::expect_used,
         reason = "next_ready only returns a registered, ready ticket, under the same lock"
     )]
-    async fn try_dispatch(&self) {
-        loop {
-            let (ticket, event) = {
+    fn try_dispatch(&self) -> futures_util::future::BoxFuture<'_, ()> {
+        Box::pin(async move {
+            loop {
                 let mut state = self.inner.state.lock().await;
+                if self.is_paused() || state.soft_paused || state.starting_deferred.is_some() {
+                    return;
+                }
+                if let Some((&order, _)) = state.deferred.first_key_value()
+                    && state
+                        .first_held()
+                        .is_none_or(|(_, entry)| Some(order) < entry.soft_order)
+                {
+                    let (_, (kind, start)) =
+                        state.deferred.pop_first().expect("checked deferred start");
+                    state.starting_deferred = Some((kind, order));
+                    let scheduler = self.clone();
+                    // A stage caller may already hold the reaction or pin lock needed by this start.
+                    tokio::spawn(async move {
+                        start.await;
+                        let mut state = scheduler.inner.state.lock().await;
+                        if state.starting_deferred == Some((kind, order)) {
+                            state.starting_deferred = None;
+                        }
+                        drop(state);
+                        scheduler.try_dispatch().await;
+                    });
+                    return;
+                }
+
                 let Some((key, ticket)) = state.next_ready() else {
                     return;
                 };
                 let entry = state.entries.get_mut(&ticket).expect("ready stage ticket");
+                entry.soft_order = None;
                 let event = entry.event.take().expect("ready stage event");
                 let discord_posted_at_ms = match &event {
                     RelayEvent::Media(media) if media.display_ticket == Some(ticket.0) => {
@@ -653,11 +922,11 @@ impl StageScheduler {
                     lane,
                     saw_busy: false,
                 });
-                (ticket, event)
-            };
-            let _ = self.inner.relay_tx.send(event);
-            self.spawn_claim_timeout(ticket);
-        }
+                let _ = self.inner.relay_tx.send(event);
+                drop(state);
+                self.spawn_claim_timeout(ticket);
+            }
+        })
     }
 
     fn spawn_ready_timeout(&self, ticket: StageTicket) {
@@ -669,6 +938,9 @@ impl StageScheduler {
                 let mut state = scheduler.inner.state.lock().await;
                 let active_ticket = state.is_active(ticket);
                 let original_key = match state.entries.get(&ticket) {
+                    Some(entry) if entry.soft_order.is_some() && entry.lane == StageLane::Music => {
+                        return;
+                    }
                     Some(entry) if entry.event.is_none() && !active_ticket => entry.original_key,
                     Some(_) => return,
                     None => return,
@@ -684,10 +956,10 @@ impl StageScheduler {
             tokio::time::sleep(ready_timeout * (ABANDON_AFTER_READY_TIMEOUTS - 1)).await;
             let abandoned = {
                 let mut state = scheduler.inner.state.lock().await;
-                let unready = state
-                    .entries
-                    .get(&ticket)
-                    .is_some_and(|entry| entry.event.is_none());
+                let unready = state.entries.get(&ticket).is_some_and(|entry| {
+                    entry.event.is_none()
+                        && !(entry.soft_order.is_some() && entry.lane == StageLane::Music)
+                });
                 if !unready || state.is_active(ticket) {
                     return;
                 }

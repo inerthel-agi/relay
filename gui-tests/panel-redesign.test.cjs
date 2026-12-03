@@ -16,30 +16,35 @@ const pageOf = (page) => {
   return panelHtml.slice(start, next < 0 ? undefined : next);
 };
 
-test("Simple mode only hides, and an unknown stored mode falls back to Simple", async () => {
-  const { readInterfaceMode, readFoldedGroups, pageForMode } = await load("navigation-layout.mjs");
-  assert.equal(readInterfaceMode("advanced"), "advanced");
-  assert.equal(readInterfaceMode("expert"), "simple");
-  assert.equal(readInterfaceMode(null), "simple");
-  assert.deepEqual(readFoldedGroups('["live","nope"]', ["start", "live"]), ["live"]);
-  assert.deepEqual(readFoldedGroups("{broken", ["live"]), []);
-  assert.equal(pageForMode("simple", "history", ["history", "about"]), "overview");
-  assert.equal(pageForMode("simple", "media", ["history"]), "media");
-  assert.equal(pageForMode("advanced", "history", ["history"]), "history");
-  assert.match(panelCss, /:root\[data-ui-mode="simple"\] \[data-advanced\] \{\s*display: none !important;/);
-  // The mode buttons use data-interface-mode; the root must not, or it would be taken for a button.
-  assert.match(fs.readFileSync(`${gui}/navigation-layout.mjs`, "utf8"), /querySelectorAll\("\.interface-mode__button\[data-interface-mode\]"\)/);
-  assert.doesNotMatch(fs.readFileSync(`${gui}/navigation-layout.mjs`, "utf8"), /dataset\.interfaceMode = /);
-  // A folded group never hides the page that is open.
-  assert.match(panelCss, /\.navigation__item\[data-folded\]:not\(\.is-active\) \{\s*display: none;/);
+test("the five rail destinations own every detail, including old bookmarks", async () => {
+  const { pageMetadata, routePath, initialRoute } = await load("navigation-layout.mjs");
+  const rail = panelHtml.match(/<nav class="navigation shell-rail"[\s\S]*?<\/nav>/)[0];
+  const destinations = [...rail.matchAll(/data-page-target="([^"]+)"/g)].map((hit) => hit[1]);
+  assert.deepEqual(destinations, ["overview", "live", "features", "protection", "settings"]);
+  assert.deepEqual(routePath("history"), ["features", "media", "history"]);
+  assert.deepEqual(routePath("cleanup"), ["protection", "cleanup"]);
+  assert.deepEqual(routePath("changelog"), ["settings", "changelog"]);
+  for (const [id, route] of Object.entries(pageMetadata)) {
+    assert.ok(destinations.includes(routePath(id)[0]), id);
+    assert.ok(panelHtml.includes('data-page="' + (route.page || id) + '"'), id);
+    if (route.target) assert.ok(panelHtml.includes('id="' + route.target + '"'), route.target);
+  }
+  assert.equal(initialRoute("live", "history", true), "live");
+  assert.equal(initialRoute(null, "history", true), "history");
+  for (const invalid of ["unknown", "__proto__", null]) assert.equal(initialRoute(null, invalid, true), "overview");
+  assert.equal(initialRoute(null, "cleanup", false), "overview");
 });
 
-test("every advanced menu entry is a real page and opening one switches to Advanced", () => {
-  const advanced = [...panelHtml.matchAll(/data-page-target="([a-z]+)" data-advanced/g)].map((match) => match[1]);
-  assert.deepEqual(advanced.sort(), ["about", "changelog", "commands", "history", "reactions"]);
-  for (const page of advanced) assert.match(panelSource, new RegExp(`\\b${page}: \\{ title:`), page);
-  assert.match(panelSource, /navigationLayout\?\.getMode\(\) === "simple" && navigationLayout\.advancedPages\.includes\(page\)\) navigationLayout\.setMode\("advanced"\)/);
-  assert.match(panelSource, /target\.closest\("\[data-advanced\]"\) && navigationLayout\?\.getMode\(\) === "simple"/);
+test("advanced sections are native closed disclosures and search can reveal their controls", () => {
+  const advanced = [...panelHtml.matchAll(/<([a-z]+)\b[^>]*\bdata-advanced\b[^>]*>/g)];
+  assert.ok(advanced.length > 10);
+  for (const [tag, name] of advanced) {
+    assert.equal(name, "details", tag);
+    assert.doesNotMatch(tag, /\sopen(?:[\s>])/, tag);
+  }
+  assert.doesNotMatch(panelHtml, /data-interface-mode|data-nav-group/);
+  assert.match(pageOf("messages"), /<details[^>]*data-advanced[\s\S]*?notification-character-limit[\s\S]*?notification-queue-limit[\s\S]*?<\/details>/);
+  assert.match(panelSource, /parent = parent\.parentElement\?\.closest\("details"\)/);
 });
 
 test("the Control room holds the live controls and the review queue", () => {
@@ -48,7 +53,7 @@ test("the Control room holds the live controls and the review queue", () => {
     assert.match(live, new RegExp(`id="${id}"`), id);
     assert.equal(panelHtml.match(new RegExp(`id="${id}"`, "g")).length, 1, `${id} must exist once`);
   }
-  assert.match(panelSource, /live: \{ title: "navLive", kicker: "navGroupLive" \}/);
+  assert.equal(require("../gui/navigation-layout.mjs").pageMetadata.live.title, "navGroupLive");
 });
 
 test("the OBS message toggle lives on Outputs but still saves with the Messages form", () => {
@@ -87,7 +92,7 @@ test("each Help symptom has steps and a link to an existing page", () => {
     const panel = help.slice(help.indexOf(`id="help-fix-${tab}"`), help.indexOf("</div>", help.indexOf(`id="help-fix-${tab}"`)));
     assert.match(panel, /<li data-i18n="helpFix\w+\d">/, tab);
     const page = panel.match(/data-go-to-page="([a-z]+)"/)[1];
-    assert.match(panelSource, new RegExp(`\\b${page}: \\{ title:`), `${tab} → ${page}`);
+    assert.ok(require("../gui/navigation-layout.mjs").pageMetadata[page], tab + " → " + page);
   }
   assert.doesNotMatch(help, /helpTroubleshooting|class="help-start"/);
 });

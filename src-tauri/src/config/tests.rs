@@ -9,6 +9,7 @@ fn creates_and_round_trips_default_config() {
     assert_eq!(config, AppConfig::default());
 
     let updated = AppConfig {
+        live_comfort: LiveComfortSettings::default(),
         music_max_pending_per_user: 3,
         music_reject_duplicate_pending: true,
         reactions: crate::reactions::ReactionSettings::default(),
@@ -1371,4 +1372,40 @@ fn a_damaged_settings_file_is_set_aside_and_the_last_saved_copy_used() {
         ConfigStore::new(path).load().unwrap().port,
         AppConfig::default().port
     );
+}
+
+#[test]
+fn old_settings_keep_their_contents_and_live_comfort_starts_inactive() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let mut previous = serde_json::to_value(AppConfig {
+        watched_channel_id: MEDIA_CHANNEL.into(),
+        media_welcome_message_id: MEDIA_WELCOME.into(),
+        panic_shortcut: "control+shift+KeyA".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    previous.as_object_mut().unwrap().remove("liveComfort");
+    let bytes = serde_json::to_vec_pretty(&previous).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    let store = ConfigStore::new(path.clone());
+    let config = store.load().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let live = &config.live_comfort;
+    assert!(!live.review_overlay_enabled && !live.featured_message_enabled);
+    assert!(live.pause_shortcut.is_empty() && live.featured_role_ids.is_empty());
+    assert_eq!(
+        (
+            live.media_member_cooldown_seconds,
+            live.media_member_max_pending,
+            live.featured_duration_seconds
+        ),
+        (0, 0, 20)
+    );
+    assert_eq!(live.approve_shortcut, "control+alt+KeyA");
+    assert_eq!(live.reject_shortcut, "control+alt+KeyR");
+    store.save(&config).unwrap();
+    let mut saved = serde_json::to_value(store.load().unwrap()).unwrap();
+    saved.as_object_mut().unwrap().remove("liveComfort");
+    assert_eq!(saved, previous);
 }

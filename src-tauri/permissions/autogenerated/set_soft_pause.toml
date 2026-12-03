@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-soft-pause"
+description = "Enables the set_soft_pause command without any pre-configured scope."
+commands.allow = ["set_soft_pause"]
+
+[[permission]]
+identifier = "deny-set-soft-pause"
+description = "Denies the set_soft_pause command without any pre-configured scope."
+commands.deny = ["set_soft_pause"]
