@@ -10,7 +10,7 @@ import { initializeAutosave, initializeStartWithWindows } from "./autosave.mjs";
 import { initializeLiveComfort } from "./live-comfort.mjs";
 import { initializePanic } from "./panic.mjs";
 import { initializeDiscordCheck } from "./discord-check.mjs";
-import { initializeObsSetup } from "./obs-setup.mjs";
+import { initializeObsSetup, parseObsPort } from "./obs-setup.mjs";
 import { describeTroubleshootAnswer, initializeModerationUi, queueReasonLabel } from "./moderation-ui.mjs";
 import { initializeStreamStyle, normalizeStreamBackground, normalizeStreamStyle } from "./stream-style.mjs";
 import { cardStates, initialRoute, pageMetadata, routeForElement, routePath, statusMessage } from "./navigation-layout.mjs";
@@ -22,7 +22,7 @@ let moduleControls;
 // Created once the page is wired; applyPersonalization runs earlier at startup.
 let accentPickerUi;
 
-import { translations, regionalTranslations } from "./translations.mjs";
+import { translations, regionalTranslations, loadLanguage } from "./translations.mjs";
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -276,6 +276,7 @@ const storedLanguage = localStorage.getItem("relay-language") || "en";
 let locale = localStorage.getItem("relay-locale") || defaultLocaleByLanguage[storedLanguage] || "en-US";
 if (!languageOptionByLocale.has(locale)) locale = defaultLocaleByLanguage[locale.split("-")[0]] || "en-US";
 let language = languageOptionByLocale.get(locale).language;
+await loadLanguage(language);
 let design = localStorage.getItem("relay-design") || "graphite";
 design = legacyDesignNames[design] || design;
 if (!supportedDesigns.includes(design)) design = "graphite";
@@ -303,7 +304,7 @@ let updateUiState = { kind: "idle" };
 let titlebarThemeFrame;
 
 function t(key) {
-  return regionalTranslations[locale]?.[key] || translations[language][key] || translations.en[key] || key;
+  return regionalTranslations[locale]?.[key] || translations[language]?.[key] || translations.en[key] || key;
 }
 
 function applyTranslations(root = document) {
@@ -469,13 +470,15 @@ function languageOptionButtons(selected, className) {
   });
 }
 
-function selectInterfaceLanguage(nextLocale, focusTarget) {
+async function selectInterfaceLanguage(nextLocale, focusTarget) {
   const option = languageOptionByLocale.get(nextLocale);
   if (!option) return;
   locale = option.locale;
   language = option.language;
   setLanguageMenuOpen(false);
   setSidebarLanguageMenuOpen(false);
+  await loadLanguage(option.language);
+  if (locale !== nextLocale) return;
   applyLanguage();
   applyTheme();
   applyPersonalization();
@@ -3244,7 +3247,7 @@ try {
     bundledChangelogMarkdown = String(markdown || "");
     renderChangelog();
   }).catch(() => renderChangelog());
-  applyBootstrap(await invoke("get_bootstrap"));
+  applyBootstrap(await invoke("get_bootstrap", { obsPort: parseObsPort(readStorage("relay-obs-port")) || 0 }));
   const setup = setupStatus();
   const setupComplete = ["bot", "channel"].every((step) => setup[step]);
   // A panel rebuilt after a close opens the page a tray shortcut asked for,

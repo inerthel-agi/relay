@@ -1,6 +1,7 @@
 use super::{
     MonitorBounds, configured_size, dodge_position, next_position_for_size_change,
-    preserve_or_rescue_position, right_anchored_position, saved_position, write_position,
+    preserve_or_rescue_position, rescue_target, right_anchored_position, saved_position,
+    write_position,
 };
 use crate::config::AppConfig;
 use tauri::{PhysicalPosition, PhysicalSize};
@@ -220,4 +221,37 @@ fn dodged_widget_positions_cannot_start_a_save() {
     core.notification_widget_dodged
         .store(false, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(super::begin_position_save(&core), Some(1));
+}
+
+#[test]
+fn layout_change_only_rescues_a_fully_disconnected_widget() {
+    let left = MonitorBounds {
+        x: -1280,
+        y: 0,
+        width: 1280,
+        height: 720,
+        scale: 1.0,
+    };
+    let primary = MonitorBounds {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+        scale: 1.5,
+    };
+    let size = tauri::PhysicalSize::new(400, 104);
+    assert!(
+        rescue_target(
+            PhysicalPosition::new(-900, 22),
+            size,
+            &[left, primary],
+            primary
+        )
+        .is_none()
+    );
+    assert!(rescue_target(PhysicalPosition::new(-399, 22), size, &[primary], primary).is_none());
+    assert_eq!(
+        rescue_target(PhysicalPosition::new(-900, 22), size, &[primary], primary),
+        Some(PhysicalPosition::new(1520, 0))
+    );
 }

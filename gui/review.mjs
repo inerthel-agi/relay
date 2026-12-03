@@ -1,4 +1,4 @@
-import { translations } from "./translations.mjs";
+import { translations, loadLanguage } from "./translations.mjs";
 
 const { invoke } = window.__TAURI__.core;
 const thumbnail = document.getElementById("review-thumbnail");
@@ -15,7 +15,7 @@ async function refresh() {
   try {
     const { item, language } = await invoke("get_review_overlay", { displayedId: currentId });
     const lang = language.split("-")[0];
-    words = translations[lang] || translations.en;
+    words = await loadLanguage(lang);
     document.documentElement.lang = lang;
     document.getElementById("review-title").textContent = words.pendingMedia;
     approve.textContent = words.approve;

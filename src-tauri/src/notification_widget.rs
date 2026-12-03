@@ -207,7 +207,7 @@ fn right_anchored_position(
     PhysicalPosition::new(current_pos.x - width_delta, current_pos.y)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct MonitorBounds {
     x: i32,
     y: i32,
@@ -524,11 +524,68 @@ fn resolved_geometry(
 pub fn keep_clear_of_media_widget(app: AppHandle, core: Arc<AppCore>) {
     tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
+        let mut previous_layout = Vec::new();
+        let mut layout_tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        layout_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            tick.tick().await;
-            let _ = dodge_media_widget(&app, &core).await;
+            tokio::select! {
+                _ = tick.tick() => { let _ = dodge_media_widget(&app, &core).await; }
+                _ = layout_tick.tick() => { let _ = rescue_after_display_change(&app, &mut previous_layout); }
+            }
         }
     });
+}
+
+fn rescue_after_display_change(app: &AppHandle, previous: &mut Vec<MonitorBounds>) -> Result<()> {
+    let labels = [crate::widget::WIDGET_LABEL, WINDOW_LABEL];
+    let windows: Vec<_> = labels
+        .iter()
+        .filter_map(|label| app.get_webview_window(label))
+        .collect();
+    if windows.is_empty() {
+        previous.clear();
+        return Ok(());
+    }
+    let mut layout: Vec<_> = app
+        .available_monitors()?
+        .iter()
+        .map(MonitorBounds::from_monitor)
+        .collect();
+    layout.sort_by_key(|m| (m.x, m.y, m.width, m.height));
+    if layout.is_empty() || layout == *previous {
+        return Ok(());
+    }
+    let primary = app
+        .primary_monitor()?
+        .map(|m| MonitorBounds::from_monitor(&m))
+        .unwrap_or(layout[0]);
+    for window in windows {
+        let position = window.outer_position()?;
+        let size = window.outer_size()?;
+        if let Some(target) = rescue_target(position, size, &layout, primary) {
+            crate::widget::place(&window, target)?;
+        }
+    }
+    *previous = layout;
+    Ok(())
+}
+
+fn rescue_target(
+    position: PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+    layout: &[MonitorBounds],
+    primary: MonitorBounds,
+) -> Option<PhysicalPosition<i32>> {
+    if layout
+        .iter()
+        .any(|m| m.intersects_window(position, size.width as i32, size.height as i32))
+    {
+        return None;
+    }
+    Some(PhysicalPosition::new(
+        primary.x + (primary.width - size.width as i32).max(0),
+        primary.y,
+    ))
 }
 
 async fn dodge_media_widget(app: &AppHandle, core: &Arc<AppCore>) -> Result<()> {
@@ -567,7 +624,10 @@ async fn dodge_media_widget(app: &AppHandle, core: &Arc<AppCore>) -> Result<()> 
     core.notification_widget_dodged
         .store(dodged, Ordering::Relaxed);
     if window.outer_position()? != target {
-        crate::widget::place(&window, target)?;
+        let scale = window.scale_factor()?;
+        let size = window.outer_size()?.to_logical::<f64>(scale);
+        let visible = ensure_partially_visible(app, target, size.width, size.height)?;
+        crate::widget::place(&window, visible)?;
     }
     Ok(())
 }

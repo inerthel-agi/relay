@@ -8,7 +8,7 @@ const {
   AI_MODELS, describeAiAdvice, describeAiTest, describeIdListProblem, describeSettingsAnswer, describeTroubleshootAnswer, logActionLabel, mergePresetFields, queueReasonLabel, readOwnPresets, reasonLabel, wordsFromInput,
 } = require("../gui/moderation-ui.mjs");
 const { parseDiscordIdList } = require("../gui/privacy-filters.mjs");
-const { translations } = require("../gui/translations.mjs");
+const { translations } = require("./all-translations.cjs");
 
 const t = (key) => key;
 const format = (key, values) => `${key}:${JSON.stringify(values)}`;

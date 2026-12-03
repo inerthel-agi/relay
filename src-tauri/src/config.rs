@@ -24,10 +24,6 @@ pub const DEFAULT_WIDGET_WIDTH: f64 = 640.0;
 pub const DEFAULT_WIDGET_HEIGHT: f64 = 360.0;
 pub const DEFAULT_NOTIFICATION_WIDGET_WIDTH: f64 = 400.0;
 pub const DEFAULT_NOTIFICATION_WIDGET_HEIGHT: f64 = 104.0;
-const LEGACY_NOTIFICATION_WIDGET_WIDTH: f64 = 980.0;
-const LEGACY_NOTIFICATION_WIDGET_HEIGHT: f64 = 180.0;
-const PREVIOUS_NOTIFICATION_WIDGET_WIDTH: f64 = 480.0;
-const PREVIOUS_NOTIFICATION_WIDGET_HEIGHT: f64 = 112.0;
 pub const DEFAULT_SKIP_SHORTCUT: &str = "control+alt+KeyS";
 pub const DEFAULT_PANIC_SHORTCUT: &str = "control+alt+KeyP";
 pub const MAX_PRIVACY_EXEMPT_ROLE_IDS: usize = 100;
@@ -1060,7 +1056,7 @@ fn deserialize_former_config(bytes: &[u8]) -> Result<(AppConfig, bool)> {
     let renamed = rename_former_keys(&mut value);
     let missing_gif_duration = value.get("gifDurationMs").is_none();
     let missing_sticker_duration = value.get("stickerDurationMs").is_none();
-    let mut migrated = renamed || missing_gif_duration || missing_sticker_duration;
+    let migrated = renamed || missing_gif_duration || missing_sticker_duration;
     if missing_gif_duration {
         let duration = value
             .get("displayDurationMs")
@@ -1076,48 +1072,7 @@ fn deserialize_former_config(bytes: &[u8]) -> Result<(AppConfig, bool)> {
             serde_json::json!(DEFAULT_STICKER_DURATION_MS),
         );
     }
-    // Migrate the two generated notification sizes that preceded the denser
-    // toast. Explicitly customized dimensions remain untouched.
-    let notification_width = value
-        .get("notificationWidgetWidth")
-        .and_then(|width| width.as_f64());
-    let notification_height = value
-        .get("notificationWidgetHeight")
-        .and_then(|height| height.as_f64());
-    let generated_notification_size = matches!(
-        (notification_width, notification_height),
-        (Some(width), Some(height))
-            if (width, height)
-                == (
-                    LEGACY_NOTIFICATION_WIDGET_WIDTH,
-                    LEGACY_NOTIFICATION_WIDGET_HEIGHT,
-                )
-                || (width, height)
-                    == (
-                        PREVIOUS_NOTIFICATION_WIDGET_WIDTH,
-                        PREVIOUS_NOTIFICATION_WIDGET_HEIGHT,
-                    )
-    );
-    if generated_notification_size {
-        if let Some(config) = value.as_object_mut() {
-            config.insert(
-                "notificationWidgetWidth".into(),
-                serde_json::json!(DEFAULT_NOTIFICATION_WIDGET_WIDTH),
-            );
-            config.insert(
-                "notificationWidgetHeight".into(),
-                serde_json::json!(DEFAULT_NOTIFICATION_WIDGET_HEIGHT),
-            );
-            // Saved positions are physical pixels while widget sizes are
-            // logical units. Preserve the top-left here: shifting without a
-            // monitor scale would misplace the window on high-DPI displays.
-        }
-        migrated = true;
-    }
-    // Missing notification widget size keys still pick up AppConfig::default
-    // via serde(default). Never rewrite an explicitly saved custom size —
-    // earlier builds forced any width < 900 / height < 170 back to 980×180
-    // on every launch, which wiped custom card length from Overlay.
+    // Both old default sizes can also be deliberate choices. Only absent dimensions use serde defaults.
     Ok((serde_json::from_value(value)?, migrated))
 }
 

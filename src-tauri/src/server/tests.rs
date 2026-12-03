@@ -420,6 +420,7 @@ async fn serves_authenticated_overlay_and_broadcasts_under_load() {
     for index in 0..300 {
         let event = MediaEvent {
             display_ticket: None,
+            ends_at: None,
             kind: MediaKind::Image,
             guild_tag: None,
             url: format!("https://cdn.discordapp.com/test/{index}.png"),
@@ -996,6 +997,13 @@ async fn next_test_event_of(client: &mut TestWebSocket, types: &[&str]) -> serde
             .expect("websocket event timed out")
             .expect("websocket closed")
             .expect("websocket error");
+        if let tokio_tungstenite::tungstenite::Message::Ping(payload) = message {
+            client
+                .send(tokio_tungstenite::tungstenite::Message::Pong(payload))
+                .await
+                .unwrap();
+            continue;
+        }
         let event: serde_json::Value =
             serde_json::from_str(message.to_text().expect("text websocket event")).unwrap();
         if types.iter().any(|kind| event["type"] == *kind) {
@@ -1018,6 +1026,7 @@ async fn send_test_clock(client: &mut TestWebSocket, busy: bool) {
 fn test_media(kind: MediaKind, id: &str) -> MediaEvent {
     MediaEvent {
         display_ticket: None,
+        ends_at: None,
         kind,
         guild_tag: None,
         url: format!("https://cdn.discordapp.com/{id}"),
@@ -1049,6 +1058,7 @@ fn free_local_port() -> u16 {
 
 fn access_query(source: Option<&str>, client: Option<&str>) -> AccessQuery {
     AccessQuery {
+        deadlines: None,
         role: None,
         secret: None,
         token: None,
@@ -1365,4 +1375,59 @@ fn http_ranges_pick_one_inclusive_part_or_the_whole_body() {
     assert_eq!(requested_range(Some(&header("items=0-1")), 1_000), None);
     assert_eq!(requested_range(None, 1_000), None);
     assert_eq!(requested_range(Some(&header("bytes=0-")), 0), None);
+}
+
+#[test]
+fn websocket_heartbeat_keeps_a_slow_responding_page_and_expires_an_unanswered_ping() {
+    let first = tokio::time::Instant::now();
+    let mut heartbeat = Heartbeat::default();
+    assert!(heartbeat.ping(first));
+    assert!(heartbeat.ping(first + SOCKET_PING_INTERVAL));
+    assert!(heartbeat.ping(first + SOCKET_PONG_TIMEOUT - std::time::Duration::from_secs(1)));
+    heartbeat.pong();
+    assert!(heartbeat.ping(first + SOCKET_PONG_TIMEOUT));
+    for tick in 1..5 {
+        assert!(heartbeat.ping(first + SOCKET_PONG_TIMEOUT + SOCKET_PING_INTERVAL * tick));
+    }
+    assert!(!heartbeat.ping(first + 2 * SOCKET_PONG_TIMEOUT));
+    assert!(
+        heartbeat.ping(first + 4 * SOCKET_PONG_TIMEOUT),
+        "probe again after system sleep"
+    );
+}
+
+#[tokio::test]
+async fn relay_expires_current_and_legacy_pages_without_a_browser_timer() {
+    let (_directory, core, port, secret) = start_test_server().await;
+    let mut legacy = connect_test_output(port, &secret, "visual").await;
+    let (mut current, _) = tokio_tungstenite::connect_async(format!(
+        "ws://127.0.0.1:{port}/ws?role=overlay&source=visual&client=obs&deadlines=1&secret={secret}"
+    ))
+    .await
+    .unwrap();
+    next_test_event(&mut current, "config").await;
+    let ticket = core
+        .stage_scheduler
+        .reserve(1, "10", 200, crate::stage_scheduler::StageLane::Media)
+        .await;
+    let mut media = test_media(MediaKind::Image, "10");
+    media.display_ticket = Some(ticket.0);
+    core.stage_scheduler
+        .ready_timed(ticket, RelayEvent::Media(media), Some(750))
+        .await;
+    let old = next_test_event(&mut legacy, "media").await;
+    let modern = next_test_event(&mut current, "media").await;
+    assert_eq!(old["payload"]["endsAt"], modern["payload"]["endsAt"]);
+    assert!(modern["payload"]["endsAt"].as_u64().is_some());
+    legacy
+        .send(tokio_tungstenite::tungstenite::Message::text(
+            json!({"type":"stageClock","payload":{"lane":"media","busy":true}}).to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(next_test_event(&mut legacy, "skip").await["type"], "skip");
+    assert_eq!(
+        next_test_event(&mut current, "mediaExpired").await["payload"],
+        ticket.0
+    );
 }

@@ -5,7 +5,7 @@ const vm = require("node:vm");
 
 const panelHtml = fs.readFileSync(__dirname + "/../gui/panel.html", "utf8");
 const panelSource = require("./test-source.cjs").panelSource();
-const { translations } = require("../gui/translations.mjs");
+const { translations } = require("./all-translations.cjs");
 
 function setup() {
   const elements = new Map();

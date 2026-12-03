@@ -267,3 +267,25 @@ async fn checks_every_frame_of_a_gif_with_fewer_than_three() {
         assert_eq!(frames.map(|frames| frames.len()), Some(expected), "{name}");
     }
 }
+
+#[tokio::test]
+async fn a_cancelled_frame_wait_keeps_the_ffmpeg_slot_until_the_worker_exits() {
+    static SLOT: Semaphore = Semaphore::const_new(1);
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (finish, release) = std::sync::mpsc::channel();
+    let job = tokio::spawn(frame_job(vec![1], &SLOT, move |_| {
+        entered.send(()).unwrap();
+        release.recv().unwrap();
+        Ok(vec![vec![2]])
+    }));
+    ready.await.unwrap();
+    job.abort();
+    let _ = job.await;
+    assert!(SLOT.try_acquire().is_err());
+    finish.send(()).unwrap();
+    let permit = tokio::time::timeout(Duration::from_secs(2), SLOT.acquire())
+        .await
+        .unwrap()
+        .unwrap();
+    drop(permit);
+}

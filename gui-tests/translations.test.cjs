@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
-const { translations, regionalTranslations } = require("../gui/translations.mjs");
+const { translations, regionalTranslations } = require("./all-translations.cjs");
 
 const panelSource = require("./test-source.cjs").panelSource();
 const panelHtml = fs.readFileSync(__dirname + "/../gui/panel.html", "utf8");
@@ -155,4 +155,14 @@ test("the top bar audio player exposes only previous, pause and skip controls", 
   assert.doesNotMatch(panelHtml, /shuffle-audio|repeat-audio|next-audio/);
   assert.match(panelSource, /message\.type === "audioPlayback"/);
   assert.match(panelSource, /invoke\("control_audio"/);
+});
+
+test("opening the panel loads English and only the selected locale, with a safe fallback", async () => {
+  const { translations: loaded, loadLanguage } = await import("../gui/translations.mjs");
+  assert.deepEqual(Object.keys(loaded), ["en"]);
+  assert.equal(await loadLanguage("unsupported"), loaded.en);
+  assert.equal((await loadLanguage("fr")).language, translations.fr.language);
+  assert.deepEqual(Object.keys(loaded), ["en", "fr"]);
+  assert.equal((await loadLanguage("de")).language, translations.de.language);
+  assert.equal(await loadLanguage("fr"), loaded.fr);
 });

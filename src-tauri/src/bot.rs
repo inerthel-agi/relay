@@ -421,7 +421,7 @@ impl EventHandler for Handler {
         let command = match interaction {
             Interaction::Component(component) => {
                 if component.data.custom_id.starts_with(MUSIC_COMPONENT_PREFIX) {
-                    handle_music_component(&self.core, &context, &component).await;
+                    handle_music_component(&self.core, &context.http, &component).await;
                 } else {
                     custom_commands::handle_custom_component(&self.core, &context, &component)
                         .await;
@@ -430,7 +430,7 @@ impl EventHandler for Handler {
             }
             Interaction::Modal(modal) => {
                 if modal.data.custom_id.starts_with(MUSIC_CUSTOM_PREFIX) {
-                    handle_music_custom_modal(&self.core, &context, &modal).await;
+                    handle_music_custom_modal(&self.core, &context.http, &modal).await;
                 }
                 return;
             }

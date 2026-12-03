@@ -1,3 +1,4 @@
+use crate::hidden_process::wait_until;
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -99,11 +100,18 @@ pub async fn frames_from_url(url: &str, proxy_url: &str) -> Option<Vec<Vec<u8>>>
 
 /// Same frames from bytes already in memory (an animated sticker).
 pub async fn frames_from_bytes(input: Vec<u8>) -> Option<Vec<Vec<u8>>> {
+    frame_job(input, &FRAMES_SLOT, extract_frames).await
+}
+
+async fn frame_job(
+    input: Vec<u8>,
+    slot: &'static Semaphore,
+    extract: impl FnOnce(Vec<u8>) -> Result<Vec<Vec<u8>>> + Send + 'static,
+) -> Option<Vec<Vec<u8>>> {
     if input.is_empty() || input.len() > MAX_VIDEO_INPUT_BYTES {
         return None;
     }
-    let _permit = FRAMES_SLOT.acquire().await.ok()?;
-    tauri::async_runtime::spawn_blocking(move || extract_frames(input))
+    in_slot(slot, move || extract(input))
         .await
         .ok()?
         .ok()
@@ -312,28 +320,6 @@ fn with_transcript_file<T>(path: PathBuf, operation: impl FnOnce(&Path) -> Resul
         Ok(()) => result,
         Err(error) if error.kind() == io::ErrorKind::NotFound => result,
         Err(error) => Err(error).context("failed to remove temporary transcript"),
-    }
-}
-
-/// Waits for FFmpeg until `deadline`, then kills it.
-fn wait_until(child: &mut std::process::Child, deadline: Instant) -> Result<()> {
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return Ok(()),
-            Ok(None) => {}
-            // Cannot watch it any more: stop it rather than leave it running.
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error).context("failed to monitor local FFmpeg");
-            }
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("local FFmpeg timed out");
-        }
-        thread::sleep(Duration::from_millis(50));
     }
 }
 

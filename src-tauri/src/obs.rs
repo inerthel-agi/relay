@@ -223,6 +223,86 @@ pub async fn stream_active(port: u16, password: Option<&str>) -> Result<bool> {
     Ok(data?["outputActive"].as_bool().unwrap_or(false))
 }
 
+/// Refresh existing Relay browser pages after their local HTTP server is listening.
+pub(crate) async fn refresh_on_start(core: std::sync::Arc<crate::state::AppCore>) {
+    // Older versions kept the setup port only in the panel. A tray-only launch
+    // can still use the saved moderation OBS port if the panel never opens.
+    let mut ports = core.startup_obs_port.subscribe();
+    let panel_port = timeout(Duration::from_secs(5), ports.wait_for(Option::is_some))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|port| *port)
+        .filter(|port| *port != 0);
+    let (port, relay_port) = {
+        let cfg = core.config.read().await;
+        (panel_port.unwrap_or(cfg.moderation.live_obs_port), cfg.port)
+    };
+    let refresh = async {
+        let password = tokio::task::spawn_blocking(crate::credentials::load_obs_password).await??;
+        let mut client = ObsClient::connect(port, password.as_deref()).await?;
+        let result = refresh_relay_inputs(&mut client, relay_port).await;
+        client.close().await;
+        result
+    };
+    // OBS may be closed. Startup and the widgets do not wait for this optional request.
+    let _ = timeout(Duration::from_secs(10), refresh).await;
+}
+
+fn is_relay_browser_url(value: &str, port: u16) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "http"
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port_or_known_default() == Some(port)
+            && matches!(
+                url.path(),
+                "/obs/visual"
+                    | "/obs/audio"
+                    | "/medias"
+                    | "/audios"
+                    | "/notifications"
+                    | "/stickers"
+                    | "/youtube"
+                    | "/reactions"
+            )
+    })
+}
+
+async fn refresh_relay_inputs(client: &mut ObsClient, port: u16) -> Result<()> {
+    let inputs = client
+        .require("GetInputList", json!({"inputKind":"browser_source"}))
+        .await?;
+    for name in inputs["inputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|input| input["inputName"].as_str())
+    {
+        let Some(input) = client
+            .request("GetInputSettings", json!({"inputName":name}))
+            .await?
+        else {
+            continue;
+        };
+        let settings = &input["inputSettings"];
+        if settings["is_local_file"].as_bool() != Some(true)
+            && settings["url"]
+                .as_str()
+                .is_some_and(|url| is_relay_browser_url(url, port))
+        {
+            client
+                .request(
+                    "PressInputPropertiesButton",
+                    json!({"inputName":name,"propertyName":"refreshnocache"}),
+                )
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Creates or updates each Relay source and makes sure it is in `scene`.
 pub async fn install_sources(
     port: u16,
@@ -404,8 +484,20 @@ mod protocol_tests {
                                     "scenes": [{ "sceneName": "Break" }, { "sceneName": "Live" }],
                                 }),
                             ),
+                            "GetInputList" => (
+                                true,
+                                json!({"inputs":existing_inputs.iter().map(|name|json!({"inputName":name})).collect::<Vec<_>>()}),
+                            ),
                             "GetInputSettings" => {
-                                (existing_inputs.contains(&input.as_str()), json!({}))
+                                let url = if input == "Renamed Relay" {
+                                    "http://localhost:4590/obs/visual"
+                                } else {
+                                    "https://example.invalid/obs/visual"
+                                };
+                                (
+                                    existing_inputs.contains(&input.as_str()),
+                                    json!({"inputSettings":{"url":url}}),
+                                )
                             }
                             "GetSceneItemId" => (false, json!({})),
                             "GetStreamStatus" => (true, json!({ "outputActive": true })),
@@ -428,6 +520,30 @@ mod protocol_tests {
         (port, requests)
     }
 
+    #[tokio::test]
+    async fn startup_reloads_only_local_relay_browser_inputs_including_renamed_sources() {
+        let (port, log) = fake_obs(vec!["Renamed Relay", "Relay Visual", "Unrelated"]).await;
+        let mut client = ObsClient::connect(port, Some(PASSWORD)).await.unwrap();
+        refresh_relay_inputs(&mut client, 4590).await.unwrap();
+        client.close().await;
+        let requests = log.lock().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.starts_with("PressInput"))
+                .collect::<Vec<_>>(),
+            ["PressInputPropertiesButton:Renamed Relay"]
+        );
+        assert!(!is_relay_browser_url(
+            "http://127.0.0.1:4591/obs/audio",
+            4590
+        ));
+        assert!(!is_relay_browser_url(
+            "http://127.0.0.1:4590/unrelated",
+            4590
+        ));
+        assert!(is_relay_browser_url("http://127.0.0.1:4590/medias", 4590));
+    }
     #[tokio::test]
     async fn lists_scenes_in_dock_order_after_authenticating() {
         let (port, _) = fake_obs(vec![]).await;

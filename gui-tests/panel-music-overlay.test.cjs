@@ -27,7 +27,7 @@ test("the Overlay media widget card remains the single size control", () => {
 });
 
 test("music overlay copy distinguishes media and notification widgets in every locale", () => {
-  const { translations } = require("../gui/translations.mjs");
+  const { translations } = require("./all-translations.cjs");
   const expectedCopy = {
     en: "Windows Now Playing uses the 16:9 media floating widget. Message notifications use the separate compact notification widget.",
     fr: "Windows Now Playing utilise le widget flottant multimédia 16:9. Les notifications de messages utilisent le widget compact séparé.",

@@ -216,7 +216,7 @@ function outputSocketUrl(
   client = outputClient,
   protocol = window.location.protocol === "https:" ? "wss:" : "ws:",
 ) {
-  return `${protocol}//${host}/ws?role=overlay&source=${encodeURIComponent(relayMode)}&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}`;
+  return `${protocol}//${host}/ws?role=overlay&source=${encodeURIComponent(relayMode)}&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}&deadlines=1`;
 }
 
 function reportAudioPlayback(status, media = currentMedia) {
@@ -1304,13 +1304,18 @@ function revealMedia({ timed = false } = {}) {
   if (!currentMedia || !activeVisual) {
     return;
   }
+  const remaining = currentMedia.endsAt == null ? null : currentMedia.endsAt - Date.now();
+  if (remaining !== null && remaining <= 0) { finishCurrentMedia(); return; }
   activeVisual.classList.add("is-visible");
   if (!isPreview && currentMedia.displayTicket != null && socket?.readyState === 1) {
     socket.send(JSON.stringify({ type: "mediaDisplayed", payload: currentMedia.displayTicket }));
   }
   positionMediaText();
   if (!audioMediaTextElement.hidden) audioMediaTextElement.classList.add("is-visible");
-  if (timed) {
+  if (remaining !== null) {
+    const generation = playbackGeneration;
+    displayTimer = window.setTimeout(() => finishCurrentMedia(generation), remaining);
+  } else if (timed) {
     const durationMs = currentMedia.kind === "gif"
       ? config.gifDurationMs
       : config.displayDurationMs;
@@ -1613,6 +1618,7 @@ function enqueueMedia(mediaEvent) {
     // showed them a second time. /youtube keeps the audio card, the only visible
     // part of a Discord sound (/audios plays it in an invisible source).
     || (relayMode === "youtube" && mediaEvent.kind !== "audio")
+    || (mediaEvent.endsAt != null && mediaEvent.endsAt <= Date.now())
     || queue.length >= MEDIA_QUEUE_LIMIT
   ) {
     return;
@@ -1620,6 +1626,21 @@ function enqueueMedia(mediaEvent) {
   queue.push(mediaEvent);
   showNextMedia();
 }
+
+function expireMedia(ticket) {
+  for (let index = queue.length - 1; index >= 0; index--) {
+    if (queue[index].displayTicket === ticket) queue.splice(index, 1);
+  }
+  if (currentMedia?.displayTicket === ticket) finishCurrentMedia();
+  if (!currentMedia && !queue.length && mediaStageClaimPending) {
+    mediaStageClaimPending = false;
+    syncMediaStageBusy();
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentMedia?.endsAt != null && currentMedia.endsAt <= Date.now()) finishCurrentMedia();
+});
 
 function interruptPlayback() {
   stopYoutubePlayback();
@@ -1739,6 +1760,8 @@ function handleMessage(event) {
   } else if (message.type === "media") {
     if (isPreview) return;
     if (message.payload) enqueueMedia(message.payload);
+  } else if (message.type === "mediaExpired") {
+    expireMedia(message.payload);
   } else if (message.type === "testOutput") {
     if (isPreview) return;
     const outputTest = message.payload;

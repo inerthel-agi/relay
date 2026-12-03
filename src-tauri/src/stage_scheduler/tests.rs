@@ -40,6 +40,7 @@ async fn pinned_messages_wait_in_a_bounded_lane_without_delaying_media() {
 fn media(timestamp: u64, message_id: &str) -> RelayEvent {
     RelayEvent::Media(MediaEvent {
         display_ticket: None,
+        ends_at: None,
         kind: MediaKind::Image,
         guild_tag: None,
         url: format!("https://cdn.discordapp.com/{message_id}.png"),
@@ -244,6 +245,7 @@ async fn reinserts_a_demoted_message_in_its_original_part_order() {
             sticker,
             RelayEvent::Sticker(StickerEvent {
                 display_ticket: None,
+                ends_at: None,
                 id: "sticker".into(),
                 name: "sticker".into(),
                 format: "png".into(),
@@ -814,4 +816,95 @@ async fn per_member_waiting_counts_visual_media_and_releases_the_slot_on_display
     stage.set_soft_paused(false).await.unwrap();
     stage.skip_active().await;
     assert!(stage.waiting_media().await.is_empty());
+}
+
+#[tokio::test]
+async fn ingress_wait_does_not_spend_the_ready_timeout() {
+    let (tx, mut rx) = broadcast::channel(8);
+    let stage =
+        StageScheduler::with_timeouts(tx, Duration::from_millis(25), Duration::from_secs(4));
+    let first = stage.reserve_waiting(1, "10", 200, StageLane::Media).await;
+    stage.enqueue(media(2, "20"), StageLane::Media).await;
+    tokio::time::sleep(Duration::from_millis(75)).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "an item waiting for the ingest slot lost its place"
+    );
+    first.begin();
+    let later = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(later,RelayEvent::Media(m) if m.message_id=="20"));
+}
+
+#[tokio::test]
+async fn relay_assigns_a_fresh_deadline_on_dispatch_and_expires_only_that_ticket() {
+    let (tx, mut rx) = broadcast::channel(8);
+    let stage = StageScheduler::new(tx);
+    stage.set_soft_paused(true).await.unwrap();
+    let ticket = stage.reserve(1, "10", 200, StageLane::Media).await;
+    stage.ready_timed(ticket, media(1, "10"), Some(100)).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(rx.try_recv().is_err());
+    let start = now_ms();
+    stage.set_soft_paused(false).await.unwrap();
+    let RelayEvent::Media(item) = rx.try_recv().unwrap() else {
+        panic!("missing media")
+    };
+    assert!(
+        serde_json::to_value(item).unwrap()["endsAt"]
+            .as_u64()
+            .unwrap()
+            >= start + 100
+    );
+    assert!(
+        matches!(tokio::time::timeout(Duration::from_secs(2),rx.recv()).await.unwrap().unwrap(),RelayEvent::MediaExpired(id) if id==ticket.0)
+    );
+}
+
+#[tokio::test]
+async fn cancelled_ingest_wait_returns_its_place_without_a_processing_timeout() {
+    let (tx, mut rx) = broadcast::channel(8);
+    let stage = StageScheduler::new(tx);
+    let waiting = stage.reserve_waiting(1, "10", 200, StageLane::Media).await;
+    stage.enqueue(media(2, "20"), StageLane::Media).await;
+    assert!(rx.try_recv().is_err());
+    drop(waiting);
+    let next = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(next,RelayEvent::Media(m) if m.message_id=="20"));
+}
+
+#[tokio::test]
+async fn local_sample_uses_the_server_clock_without_creating_a_discord_measurement() {
+    let (tx, mut rx) = broadcast::channel(8);
+    let stage = StageScheduler::new(tx);
+    let RelayEvent::Media(sample) = media(10, "123456789012345678") else {
+        unreachable!()
+    };
+    stage
+        .send_test(
+            crate::model::OutputTestEvent {
+                target: crate::model::OutputTestTarget::Visual,
+                media: Some(sample),
+                notification: None,
+                sticker: None,
+            },
+            Some(30),
+        )
+        .await
+        .unwrap();
+    let RelayEvent::TestOutput(sent) = rx.try_recv().unwrap() else {
+        panic!("expected sample")
+    };
+    let card = sent.media.unwrap();
+    let id = card.display_ticket.unwrap();
+    assert!(card.ends_at.is_some());
+    assert_eq!(stage.media_display_delay(id, now_ms()).await, None);
+    assert!(
+        matches!(tokio::time::timeout(Duration::from_secs(2),rx.recv()).await.unwrap().unwrap(),RelayEvent::MediaExpired(ticket) if ticket==id)
+    );
 }

@@ -104,6 +104,10 @@ const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\R
     reason = "startup: without its icon or its event loop the app cannot run at all"
 )]
 pub fn run() {
+    #[cfg(windows)]
+    if privacy::image_worker::requested() {
+        std::process::exit(privacy::image_worker::run().map_or(1, |()| 0));
+    }
     app_log::start_clock();
     app_log::install_panic_hook();
     // Same folder as Tauri's app config dir; known before `setup`, so the
@@ -142,6 +146,15 @@ pub fn run() {
                     false
                 }
             };
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                configure_main_window(app.handle(), &window)?;
+                if startup_launch {
+                    release_main_window_later(window, false);
+                } else {
+                    present_main_window(&window);
+                }
+            }
+
             let config_path = config_directory.join("config.json");
             let core = AppCore::load(config_path)?;
             if previous_unclean {
@@ -175,15 +188,6 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-                configure_main_window(app.handle(), &window)?;
-                if startup_launch {
-                    release_main_window_later(window, false);
-                } else {
-                    present_main_window(&window);
-                }
-            }
-
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(moderation::live::run(core.clone()));
             tauri::async_runtime::spawn(async move {
@@ -196,17 +200,7 @@ pub fn run() {
                     }
                 };
                 if server_started {
-                    let _ = restore_widget(&app_handle, core.clone()).await;
-                    let _ = restore_notification_widget(&app_handle, core.clone()).await;
-                    notification_widget::keep_clear_of_media_widget(
-                        app_handle.clone(),
-                        core.clone(),
-                    );
-                    if let Err(error) = commands::reactions::restore_audio(&app_handle, &core).await
-                    {
-                        app_log::error(format_args!("Reaction audio not restored: {error}"));
-                        core.server_status.write().await.error = Some(error);
-                    }
+                    tauri::async_runtime::spawn(obs::refresh_on_start(core.clone()));
                     let (media_delivery, requests) = tokio::sync::mpsc::unbounded_channel();
                     core.set_media_delivery(media_delivery).await;
                     tauri::async_runtime::spawn(deliver_media_to_local_widget(
@@ -221,10 +215,29 @@ pub fn run() {
                         music_events,
                     ));
                 }
-                if let Err(error) = start_bot(core.clone()).await {
-                    app_log::error(format_args!("Discord bot did not start: {error:#}"));
-                    core.set_alert("discord", Some(error.to_string())).await;
-                }
+                let restore = async {
+                    if server_started {
+                        let _ = restore_widget(&app_handle, core.clone()).await;
+                        let _ = restore_notification_widget(&app_handle, core.clone()).await;
+                        notification_widget::keep_clear_of_media_widget(
+                            app_handle.clone(),
+                            core.clone(),
+                        );
+                        if let Err(error) =
+                            commands::reactions::restore_audio(&app_handle, &core).await
+                        {
+                            app_log::error(format_args!("Reaction audio not restored: {error}"));
+                            core.server_status.write().await.error = Some(error);
+                        }
+                    }
+                };
+                let connect = async {
+                    if let Err(error) = start_bot(core.clone()).await {
+                        app_log::error(format_args!("Discord bot did not start: {error:#}"));
+                        core.set_alert("discord", Some(error.to_string())).await;
+                    }
+                };
+                tokio::join!(connect, restore);
             });
             Ok(())
         })

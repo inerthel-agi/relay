@@ -59,13 +59,13 @@ test("media previews stay visible and isolated from the live media queue", () =>
 
 test("media outputs identify their source and local client context", () => {
   const obs = createHarness("?secret=private", "visual");
-  assert.match(obs.socket.url, /role=overlay&source=visual&client=obs&secret=private$/);
+  assert.match(obs.socket.url, /role=overlay&source=visual&client=obs&secret=private&deadlines=1$/);
 
   const widget = createHarness("?secret=private&widget=1", "audio");
-  assert.match(widget.socket.url, /role=overlay&source=audio&client=widget&secret=private$/);
+  assert.match(widget.socket.url, /role=overlay&source=audio&client=widget&secret=private&deadlines=1$/);
 
   const preview = createHarness("?secret=private&preview=1", "visual");
-  assert.match(preview.socket.url, /role=overlay&source=visual&client=preview&secret=private$/);
+  assert.match(preview.socket.url, /role=overlay&source=visual&client=preview&secret=private&deadlines=1$/);
 });
 
 test("local visual tests reach matching outputs without affecting previews", () => {
@@ -294,6 +294,8 @@ function createHarness(search = "?secret=private", mode = "all", autoGrantStage 
     WebSocket: MockWebSocket,
     getComputedStyle: (...args) => window.getComputedStyle(...args),
     document: {
+      listeners: {},
+      addEventListener(name, fn) { this.listeners[name] = fn; },
       documentElement: {
         classList: classList(),
         dataset: {},
@@ -2192,4 +2194,27 @@ test("a Discord image acknowledges its display ticket only when the image is sho
   assert.deepEqual(acks(), [{ type: "mediaDisplayed", payload: 42 }]);
   page.elements["#image"].emit("load");
   assert.equal(acks().length, 1);
+});
+
+test("a timed image uses Relay's deadline and a late expiry cannot skip its successor", () => {
+  const page = createHarness("?secret=private", "visual");
+  page.setNow(1000);
+  sendMediaClock(page);
+  sendMedia(page, { kind: "image", url: "/sample.png", displayTicket: 42, endsAt: 3400 });
+  sendMediaGrant(page, true, { videoBusy: true });
+  page.setNow(1700);
+  page.elements["#image"].emit("load");
+  assert.ok(page.timerDelays().includes(1700));
+  const expire = id => page.socket.emit("message", JSON.stringify({ type: "mediaExpired", payload: id }));
+  expire(40);
+  assert.equal(vm.runInContext("currentMedia.displayTicket", page.context), 42);
+  page.setNow(4500);
+  page.context.document.listeners.visibilitychange();
+  assert.equal(vm.runInContext("currentMedia", page.context), undefined);
+  sendMedia(page, { kind: "image", url: "/other.png", displayTicket: 43, endsAt: 6000 });
+  sendMediaGrant(page, true, { videoBusy: true });
+  expire(42);
+  assert.equal(vm.runInContext("currentMedia.displayTicket", page.context), 43);
+  expire(43);
+  assert.equal(vm.runInContext("currentMedia", page.context), undefined);
 });

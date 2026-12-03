@@ -104,7 +104,7 @@ test("the requested palettes and signature details are in place", () => {
 });
 
 test("the new design descriptions exist in all 13 languages", () => {
-  const { translations } = require("../gui/translations.mjs");
+  const { translations } = require("./all-translations.cjs");
   const languages = ["en", "fr", "es", "de", "it", "pt", "pl", "tr", "ru", "zh", "ko", "ja", "id"];
   for (const language of languages) {
     for (const design of newDesigns) {
@@ -127,7 +127,7 @@ test("Afterglow is a sunset design with a dark night and a light cream mode", ()
   // The sunset gradient is reserved for the primary action and the active page.
   assert.match(panelCss, /--afterglow-sunset: linear-gradient\(120deg, #ffb18a, #f47dae 52%, #b18adb\);/);
   assert.match(panelCss, /data-design="afterglow"\] \.button--primary \{[^}]*background: var\(--afterglow-sunset\);/);
-  const { translations } = require("../gui/translations.mjs");
+  const { translations } = require("./all-translations.cjs");
   for (const language of ["en", "fr", "es", "de", "it", "pt", "pl", "tr", "ru", "zh", "ko", "ja", "id"]) {
     assert.ok(translations[language].afterglowDesignCopy, language);
   }

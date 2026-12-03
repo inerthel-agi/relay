@@ -1,3 +1,6 @@
+#[cfg(windows)]
+pub(crate) mod image_worker;
+
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -474,7 +477,7 @@ fn risk_for_score(score: u8, level: ProtectionLevel) -> PrivacyClassification {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct ImageSignals {
     gps: bool,
     exif_incomplete: bool,
@@ -936,7 +939,10 @@ async fn analyze_image_async(
     }
     let Some((mut report, unread_frames)) = scan_first_frame_async(bytes, text, config).await
     else {
-        return PrivacyReport::low("scan_incomplete");
+        let mut report = classify_text(text, config);
+        report.merge(PrivacyReport::low("scan_incomplete"));
+        report.apply_score_policy(config);
+        return report;
     };
     if unread_frames && !library_gif {
         // Outside the scan pool: FFmpeg never holds a scan worker.
@@ -1094,7 +1100,7 @@ fn inspect_image(bytes: Vec<u8>, ocr_requested: bool) -> Result<ImageSignals> {
     let gps = exif.gps;
     #[cfg(target_os = "windows")]
     {
-        let mut signals = inspect_image_windows(&bytes, ocr_requested)?;
+        let mut signals = image_worker::inspect(&bytes, ocr_requested)?;
         signals.gps = gps;
         signals.exif_incomplete = exif.incomplete;
         Ok(signals)

@@ -146,6 +146,7 @@ async fn app_core_restores_persisted_interface_preferences() {
 fn media(kind: MediaKind, message_id: &str) -> MediaEvent {
     MediaEvent {
         display_ticket: None,
+        ends_at: None,
         kind,
         guild_tag: None,
         url: "https://cdn.discordapp.com/media".into(),
@@ -170,6 +171,7 @@ fn media(kind: MediaKind, message_id: &str) -> MediaEvent {
 fn sticker(message_id: &str) -> StickerEvent {
     StickerEvent {
         display_ticket: None,
+        ends_at: None,
         id: format!("sticker-{message_id}"),
         name: "Test sticker".into(),
         format: "png".into(),
@@ -1957,4 +1959,24 @@ async fn pause_filters_on_arrival_and_releases_only_the_accepted_text() {
     core.stage_scheduler.set_soft_paused(false).await.unwrap();
     assert!(matches!(rx.try_recv(),Ok(RelayEvent::Notification(event)) if event.id=="2"));
     assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn history_replays_get_a_deadline_without_a_second_discord_arrival_measurement() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = AppCore::load(dir.path().join("config.json")).unwrap();
+    let mut events = core.relay_tx.subscribe();
+    core.replay_media_event(media(MediaKind::Image, "123456789012345678"))
+        .await
+        .unwrap();
+    let RelayEvent::Media(replay) = events.try_recv().unwrap() else {
+        panic!("expected a replay")
+    };
+    assert!(replay.ends_at.unwrap() > crate::clock::now_ms());
+    assert_eq!(
+        core.stage_scheduler
+            .media_display_delay(replay.display_ticket.unwrap(), crate::clock::now_ms())
+            .await,
+        None
+    );
 }

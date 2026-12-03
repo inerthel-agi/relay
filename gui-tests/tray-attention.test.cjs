@@ -105,7 +105,7 @@ test("a rejected tray action displays its translated error", async () => {
 test("the session dismiss button clears its row and the tray error only when no other alert remains", async () => {
   const panel = fs.readFileSync(__dirname + "/../gui/panel.js", "utf8");
   const { alertLines } = require("../gui/diagnostics.mjs");
-  const { fr } = require("../gui/translations.mjs").translations;
+  const { fr } = require("./all-translations.cjs").translations;
   const nodes = new Map();
   function element(tag) {
     const classes = new Set();

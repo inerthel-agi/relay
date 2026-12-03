@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { pageMetadata, statusMessage, cardStates } = require("../gui/navigation-layout.mjs");
 const { initializeLiveComfort } = require("../gui/live-comfort.mjs");
-const { translations } = require("../gui/translations.mjs");
+const { translations } = require("./all-translations.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const gui = name => fs.readFileSync(path.join(__dirname, "../gui", name), "utf8");

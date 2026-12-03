@@ -55,6 +55,35 @@ pub struct StageOrderKey {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct StageTicket(pub(crate) u64);
 
+pub(crate) struct WaitingTicket {
+    pub ticket: StageTicket,
+    scheduler: StageScheduler,
+    started: bool,
+}
+
+impl WaitingTicket {
+    pub fn begin(mut self) -> StageTicket {
+        self.started = true;
+        if self.ticket.0 != 0 {
+            self.scheduler.spawn_ready_timeout(self.ticket);
+        }
+        self.ticket
+    }
+}
+
+impl Drop for WaitingTicket {
+    fn drop(&mut self) {
+        if self.started || self.ticket.0 == 0 {
+            return;
+        }
+        let scheduler = self.scheduler.clone();
+        let ticket = self.ticket;
+        tokio::spawn(async move {
+            scheduler.cancel(ticket).await;
+        });
+    }
+}
+
 /// What became of an item handed to the stage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Readiness {
@@ -217,6 +246,7 @@ impl SchedulerState {
 
 struct TicketEntry {
     soft_order: Option<u64>,
+    duration_ms: Option<u64>,
     original_key: StageOrderKey,
     key: Option<StageOrderKey>,
     lane: StageLane,
@@ -228,6 +258,30 @@ struct ActiveTicket {
     ticket: StageTicket,
     lane: StageLane,
     saw_busy: bool,
+}
+
+fn stamp_deadline(
+    event: &mut RelayEvent,
+    ticket: StageTicket,
+    duration_ms: Option<u64>,
+) -> Option<tokio::time::Instant> {
+    let ms = duration_ms?;
+    let (id, ends_at) = match event {
+        RelayEvent::Media(media) => (&mut media.display_ticket, &mut media.ends_at),
+        RelayEvent::Sticker(sticker) => (&mut sticker.display_ticket, &mut sticker.ends_at),
+        RelayEvent::TestOutput(sample) => {
+            if let Some(media) = sample.media.as_mut() {
+                (&mut media.display_ticket, &mut media.ends_at)
+            } else {
+                let sticker = sample.sticker.as_mut()?;
+                (&mut sticker.display_ticket, &mut sticker.ends_at)
+            }
+        }
+        _ => return None,
+    };
+    *id = Some(ticket.0);
+    *ends_at = Some(now_ms().saturating_add(ms));
+    Some(tokio::time::Instant::now() + Duration::from_millis(ms))
 }
 
 impl StageScheduler {
@@ -278,6 +332,19 @@ impl StageScheduler {
         part: u16,
         lane: StageLane,
     ) -> StageTicket {
+        self.reserve_waiting(timestamp_ms, message_id, part, lane)
+            .await
+            .begin()
+    }
+
+    /// Keep Discord order while waiting for an ingest slot, without timing out work that has not started.
+    pub(crate) async fn reserve_waiting(
+        &self,
+        timestamp_ms: u64,
+        message_id: &str,
+        part: u16,
+        lane: StageLane,
+    ) -> WaitingTicket {
         let ticket = StageTicket(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
         let key = StageOrderKey {
             timestamp_ms,
@@ -289,13 +356,18 @@ impl StageScheduler {
             let mut state = self.inner.state.lock().await;
             let soft_buffered = state.soft_paused;
             if soft_buffered && state.waiting_count() >= SOFT_QUEUE_LIMIT {
-                return StageTicket(0);
+                return WaitingTicket {
+                    ticket: StageTicket(0),
+                    scheduler: self.clone(),
+                    started: false,
+                };
             }
             state.ordered.insert(key, ticket);
             state.entries.insert(
                 ticket,
                 TicketEntry {
                     soft_order: soft_buffered.then_some(key.insertion),
+                    duration_ms: None,
                     original_key: key,
                     key: Some(key),
                     lane,
@@ -303,9 +375,13 @@ impl StageScheduler {
                 },
             );
         }
-        self.spawn_ready_timeout(ticket);
+        let reservation = WaitingTicket {
+            ticket,
+            scheduler: self.clone(),
+            started: false,
+        };
         self.try_dispatch().await;
-        ticket
+        reservation
     }
 
     pub async fn enqueue(&self, event: RelayEvent, lane: StageLane) -> StageTicket {
@@ -347,6 +423,7 @@ impl StageScheduler {
     pub(crate) async fn send_test(
         &self,
         event: crate::model::OutputTestEvent,
+        duration: Option<u64>,
     ) -> Result<(), &'static str> {
         let state = self.inner.state.lock().await;
         if self.is_paused() {
@@ -355,10 +432,13 @@ impl StageScheduler {
         if state.soft_paused {
             return Err("livePaused");
         }
-        let _ = self
-            .inner
-            .relay_tx
-            .send(RelayEvent::TestOutput(Box::new(event)));
+        let ticket = StageTicket(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
+        let mut event = RelayEvent::TestOutput(Box::new(event));
+        let deadline = stamp_deadline(&mut event, ticket, duration);
+        let _ = self.inner.relay_tx.send(event);
+        if let Some(at) = deadline {
+            self.expire_at(ticket, at);
+        }
         Ok(())
     }
 
@@ -530,11 +610,20 @@ impl StageScheduler {
         self.inner.paused.load(Ordering::SeqCst)
     }
 
+    pub async fn ready(&self, ticket: StageTicket, event: RelayEvent) -> Readiness {
+        self.ready_timed(ticket, event, None).await
+    }
+
     #[expect(
         clippy::expect_used,
         reason = "the ticket was checked just before, under the same lock"
     )]
-    pub async fn ready(&self, ticket: StageTicket, event: RelayEvent) -> Readiness {
+    pub(crate) async fn ready_timed(
+        &self,
+        ticket: StageTicket,
+        event: RelayEvent,
+        duration_ms: Option<u64>,
+    ) -> Readiness {
         if ticket.0 == 0 {
             return Readiness::Dropped("queue_full");
         }
@@ -575,6 +664,7 @@ impl StageScheduler {
                     .entries
                     .get_mut(&ticket)
                     .expect("checked stage ticket");
+                entry.duration_ms = duration_ms;
                 entry.event = Some(event);
                 let demoted = entry.key.is_none();
                 if demoted {
@@ -898,7 +988,8 @@ impl StageScheduler {
                 };
                 let entry = state.entries.get_mut(&ticket).expect("ready stage ticket");
                 entry.soft_order = None;
-                let event = entry.event.take().expect("ready stage event");
+                let mut event = entry.event.take().expect("ready stage event");
+                let duration = entry.duration_ms;
                 let discord_posted_at_ms = match &event {
                     RelayEvent::Media(media) if media.display_ticket == Some(ticket.0) => {
                         media.message_id.parse().ok()
@@ -909,6 +1000,7 @@ impl StageScheduler {
                     _ => None,
                 }
                 .map(crate::clock::discord_timestamp_ms);
+                let deadline = stamp_deadline(&mut event, ticket, duration);
                 let lane = entry.lane;
                 state.ordered.remove(&key);
                 if let Some(posted_at) = discord_posted_at_ms {
@@ -924,9 +1016,29 @@ impl StageScheduler {
                 });
                 let _ = self.inner.relay_tx.send(event);
                 drop(state);
+                if let Some(at) = deadline {
+                    self.expire_at(ticket, at);
+                }
                 self.spawn_claim_timeout(ticket);
             }
         })
+    }
+
+    fn expire_at(&self, ticket: StageTicket, at: tokio::time::Instant) {
+        let scheduler = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep_until(at).await;
+            let mut state = scheduler.inner.state.lock().await;
+            if state.is_active(ticket) {
+                state.finish(ticket);
+            }
+            let _ = scheduler
+                .inner
+                .relay_tx
+                .send(RelayEvent::MediaExpired(ticket.0));
+            drop(state);
+            scheduler.try_dispatch().await;
+        });
     }
 
     fn spawn_ready_timeout(&self, ticket: StageTicket) {

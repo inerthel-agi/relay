@@ -57,7 +57,7 @@ function createHarness() {
     URL,
     URLSearchParams,
     WebSocket: MockWebSocket,
-    document: { querySelector: (selector) => elements[selector] },
+    document: { listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, querySelector: (selector) => elements[selector] },
     encodeURIComponent,
     window,
   });
@@ -68,7 +68,7 @@ function createHarness() {
 
 test("sticker output identifies itself and accepts isolated tests", () => {
   const { elements, socket } = createHarness();
-  assert.match(socket.url, /role=sticker&source=sticker&client=obs&secret=private$/);
+  assert.match(socket.url, /role=sticker&source=sticker&client=obs&secret=private&deadlines=1$/);
 
   socket.emit("message", JSON.stringify({
     type: "testOutput",

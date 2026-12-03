@@ -1,18 +1,32 @@
 import en from "./locales/en.mjs";
-import fr from "./locales/fr.mjs";
-import es from "./locales/es.mjs";
-import de from "./locales/de.mjs";
-import ru from "./locales/ru.mjs";
-import zh from "./locales/zh.mjs";
-import ko from "./locales/ko.mjs";
-import ja from "./locales/ja.mjs";
-import id from "./locales/id.mjs";
-import it from "./locales/it.mjs";
-import pt from "./locales/pt.mjs";
-import pl from "./locales/pl.mjs";
-import tr from "./locales/tr.mjs";
 
-export const translations = { en, fr, es, de, ru, zh, ko, ja, id, it, pt, pl, tr };
+export const translations = { en };
+const loaders = {
+  fr: () => import("./locales/fr.mjs"),
+  es: () => import("./locales/es.mjs"),
+  de: () => import("./locales/de.mjs"),
+  ru: () => import("./locales/ru.mjs"),
+  zh: () => import("./locales/zh.mjs"),
+  ko: () => import("./locales/ko.mjs"),
+  ja: () => import("./locales/ja.mjs"),
+  id: () => import("./locales/id.mjs"),
+  it: () => import("./locales/it.mjs"),
+  pt: () => import("./locales/pt.mjs"),
+  pl: () => import("./locales/pl.mjs"),
+  tr: () => import("./locales/tr.mjs"),
+};
+
+export async function loadLanguage(language) {
+  if (Object.hasOwn(translations, language)) return translations[language];
+  if (!Object.hasOwn(loaders, language)) return en;
+  try {
+    const { default: words } = await loaders[language]();
+    translations[language] = words;
+    return words;
+  } catch {
+    return en;
+  }
+}
 
 export const regionalTranslations = {
   "en-US": {

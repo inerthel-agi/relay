@@ -173,8 +173,12 @@ pub enum OutputTarget {
 #[tauri::command]
 pub async fn get_bootstrap(
     app: AppHandle,
+    obs_port: Option<u16>,
     core: State<'_, Arc<AppCore>>,
 ) -> Result<Bootstrap, String> {
+    if let Some(port) = obs_port {
+        core.startup_obs_port.send_replace(Some(port));
+    }
     build_bootstrap(&app, &core).await.map_err(display_error)
 }
 
@@ -1150,19 +1154,18 @@ pub async fn preview_output_sample(
         }
         .into();
     }
-    core.stage_scheduler
-        .send_test(OutputTestEvent {
-            target: if sample == "audio" {
-                OutputTestTarget::Audio
-            } else {
-                OutputTestTarget::Visual
-            },
-            media: Some(media),
-            notification: None,
-            sticker: None,
-        })
-        .await
-        .map_err(str::to_owned)
+    core.send_output_test(OutputTestEvent {
+        target: if sample == "audio" {
+            OutputTestTarget::Audio
+        } else {
+            OutputTestTarget::Visual
+        },
+        media: Some(media),
+        notification: None,
+        sticker: None,
+    })
+    .await
+    .map_err(str::to_owned)
 }
 
 pub(crate) async fn emit_output_test(
@@ -1225,6 +1228,7 @@ pub(crate) async fn emit_output_test(
             notification: None,
             sticker: Some(StickerEvent {
                 display_ticket: None,
+                ends_at: None,
                 id: "relay-test-sticker".into(),
                 name: "Relay sticker test".into(),
                 format: "png".into(),
@@ -1239,8 +1243,7 @@ pub(crate) async fn emit_output_test(
     if let Some(notification) = event.notification.as_ref() {
         core.remember_authoritative_notification(notification).await;
     }
-    core.stage_scheduler
-        .send_test(event)
+    core.send_output_test(event)
         .await
         .map_err(anyhow::Error::msg)
 }
@@ -1248,6 +1251,7 @@ pub(crate) async fn emit_output_test(
 fn test_media(kind: MediaKind, filename: &str, audio_id: Option<String>) -> MediaEvent {
     MediaEvent {
         display_ticket: None,
+        ends_at: None,
         kind,
         guild_tag: None,
         url: "/overlay-assets/relay-radar.png".into(),

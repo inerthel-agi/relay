@@ -9,7 +9,7 @@ const locales = [
   "en-US", "fr-FR", "de-DE", "es-ES", "it-IT", "pt-BR", "pl-PL", "tr-TR",
   "ru-RU", "zh-CN", "ko-KR", "ja-JP", "id-ID",
 ];
-const { translations } = require("../gui/translations.mjs");
+const { translations } = require("./all-translations.cjs");
 const flags = ["us", "fr", "de", "es", "it", "br", "pl", "tr", "ru", "cn", "kr", "jp", "id"];
 
 test("the language picker exposes every supported regional locale", () => {

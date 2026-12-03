@@ -9,7 +9,7 @@ function stickerSocketUrl(
   client = "obs",
   protocol = window.location.protocol === "https:" ? "wss:" : "ws:",
 ) {
-  return `${protocol}//${host}/ws?role=sticker&source=sticker&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}`;
+  return `${protocol}//${host}/ws?role=sticker&source=sticker&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}&deadlines=1`;
 }
 
 let config = { stickerDurationMs: 8000 };
@@ -73,13 +73,15 @@ function reveal(element) {
   const sticker = currentSticker;
   window.requestAnimationFrame(() => {
     if (sticker !== currentSticker) return;
+    if (sticker?.endsAt != null && sticker.endsAt <= Date.now()) { finishCurrent(); return; }
     element.classList.add("is-visible");
     if (element === stickerElement && sticker?.displayTicket != null && socket?.readyState === 1) {
       socket.send(JSON.stringify({ type: "mediaDisplayed", payload: sticker.displayTicket }));
     }
   });
   const duration = Math.min(60000, Math.max(1000, Number(config.stickerDurationMs) || 8000));
-  displayTimer = window.setTimeout(finishCurrent, duration);
+  displayTimer = window.setTimeout(() => { if (currentSticker === sticker) finishCurrent(); },
+    sticker?.endsAt == null ? duration : Math.max(0, sticker.endsAt - Date.now()));
 }
 
 function showFallback() {
@@ -135,10 +137,14 @@ function playNext() {
 }
 
 function enqueue(sticker) {
-  if (!sticker || queue.length >= queueLimit()) return;
+  if (!sticker || (sticker.endsAt != null && sticker.endsAt <= Date.now()) || queue.length >= queueLimit()) return;
   queue.push(sticker);
   playNext();
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentSticker?.endsAt != null && currentSticker.endsAt <= Date.now()) finishCurrent();
+});
 
 function clearStickers() {
   queue.length = 0;
@@ -185,6 +191,15 @@ function handleMessage(event) {
     reconnect.setPort(Number(message.payload?.port));
   } else if (message.type === "sticker") {
     enqueue(message.payload);
+  } else if (message.type === "mediaExpired") {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].displayTicket === message.payload) queue.splice(i, 1);
+    }
+    if (currentSticker?.displayTicket === message.payload) finishCurrent();
+    if (!currentSticker && !queue.length && mediaStageClaimPending) {
+      mediaStageClaimPending = false;
+      syncMediaStageBusy();
+    }
   } else if (message.type === "testOutput") {
     const outputTest = message.payload;
     if (outputTest?.target === "sticker" && outputTest.sticker) {

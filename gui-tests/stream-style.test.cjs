@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const test = require("node:test");
 
 const { describeStreamStyle, initializeStreamStyle, normalizeStreamBackground, normalizeStreamStyle, streamStyles } = require("../gui/stream-style.mjs");
-const { translations } = require("../gui/translations.mjs");
+const { translations } = require("./all-translations.cjs");
 
 const t = (key) => key;
 const format = (key, values) => `${key}:${JSON.stringify(values)}`;

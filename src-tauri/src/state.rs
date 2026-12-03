@@ -139,6 +139,7 @@ pub struct AppCore {
     pub custom_command_sync: Mutex<()>,
     pub custom_command_confirmations: Mutex<CustomCommandConfirmations>,
     pub server_runtime: Mutex<Option<ServerRuntime>>,
+    pub startup_obs_port: tokio::sync::watch::Sender<Option<u16>>,
     pub panel_token: String,
     pub widget_move_generation: AtomicU64,
     pub widget_resize_generation: AtomicU64,
@@ -163,6 +164,21 @@ pub struct AppCore {
     /// Replaces the AI provider of the message watch in tests.
     #[cfg(test)]
     pub ai_watch_stub: Arc<std::sync::Mutex<crate::ai::watch::WatchStub>>,
+}
+
+fn media_duration(config: &AppConfig, kind: MediaKind) -> Option<u64> {
+    match kind {
+        MediaKind::Image => Some(config.display_duration_ms),
+        MediaKind::Gif => Some(config.gif_duration_ms),
+        MediaKind::Video | MediaKind::Audio => (config.moderation.max_media_seconds > 0)
+            .then(|| u64::from(config.moderation.max_media_seconds) * 1000),
+    }
+}
+
+pub(crate) enum TextDecision {
+    Allowed,
+    Held(&'static str),
+    Rejected,
 }
 
 impl AppCore {
@@ -229,6 +245,7 @@ impl AppCore {
             custom_command_sync: Mutex::new(()),
             custom_command_confirmations: Mutex::new(CustomCommandConfirmations::default()),
             server_runtime: Mutex::new(None),
+            startup_obs_port: tokio::sync::watch::Sender::new(None),
             panel_token: random_session_token(),
             widget_move_generation: AtomicU64::new(0),
             widget_resize_generation: AtomicU64::new(0),
@@ -280,21 +297,42 @@ impl AppCore {
 
     pub async fn complete_media(&self, ticket: StageTicket, mut event: MediaEvent) -> Readiness {
         event.display_ticket = Some(ticket.0);
+        self.ready_media(ticket, event).await
+    }
+
+    async fn ready_media(&self, ticket: StageTicket, event: MediaEvent) -> Readiness {
         let message_id = event.message_id.clone();
+        let duration = media_duration(&*self.config.read().await, event.kind);
         let readiness = self
             .stage_scheduler
-            .ready(ticket, RelayEvent::Media(event))
+            .ready_timed(ticket, RelayEvent::Media(event), duration)
             .await;
         self.record_stage_drop(readiness, crate::moderation::Lane::Media, &message_id);
         readiness
     }
 
+    pub(crate) async fn send_output_test(
+        &self,
+        event: crate::model::OutputTestEvent,
+    ) -> Result<(), &'static str> {
+        let duration = {
+            let config = self.config.read().await;
+            if let Some(media) = event.media.as_ref() {
+                media_duration(&config, media.kind)
+            } else {
+                event.sticker.as_ref().map(|_| config.sticker_duration_ms)
+            }
+        };
+        self.stage_scheduler.send_test(event, duration).await
+    }
+
     pub async fn complete_sticker(&self, ticket: StageTicket, mut event: StickerEvent) {
         event.display_ticket = Some(ticket.0);
         let message_id = event.message_id.clone();
+        let duration = self.config.read().await.sticker_duration_ms;
         let readiness = self
             .stage_scheduler
-            .ready(ticket, RelayEvent::Sticker(event))
+            .ready_timed(ticket, RelayEvent::Sticker(event), Some(duration))
             .await;
         self.record_stage_drop(readiness, crate::moderation::Lane::Media, &message_id);
     }
@@ -436,6 +474,7 @@ impl AppCore {
             .await;
     }
 
+    #[cfg(test)]
     pub async fn submit_analyzed_media_with_text_and_roles(
         &self,
         media: MediaEvent,
@@ -655,6 +694,7 @@ impl AppCore {
         };
         let media = MediaEvent {
             display_ticket: None,
+            ends_at: None,
             kind: media_kind,
             guild_tag: None,
             url: sticker.url.clone(),
@@ -970,9 +1010,18 @@ impl AppCore {
             }
         }
         self.prepare_video_compatibility(&mut event).await;
-        self.stage_scheduler
-            .enqueue(RelayEvent::Media(event), StageLane::Media)
+        // This is a new presentation, not a second Discord-arrival measurement.
+        event.display_ticket = None;
+        event.ends_at = None;
+        let ticket = self
+            .register_stage_output(
+                crate::clock::now_ms(),
+                &event.message_id,
+                200,
+                StageLane::Media,
+            )
             .await;
+        self.ready_media(ticket, event).await;
         Ok(())
     }
 
@@ -1183,6 +1232,7 @@ impl AppCore {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn publish_notification_card_if_allowed_with_ticket_and_roles(
         &self,
@@ -1195,6 +1245,27 @@ impl AppCore {
         segments: Vec<VisualSegment>,
         role_ids: &[String],
     ) -> bool {
+        matches!(
+            self.decide_notification(
+                ticket, id, text, author, guild_tag, timestamp, segments, role_ids
+            )
+            .await,
+            TextDecision::Allowed
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn decide_notification(
+        &self,
+        ticket: StageTicket,
+        id: String,
+        text: String,
+        author: crate::model::AuthorIdentity,
+        guild_tag: Option<crate::model::GuildTagIdentity>,
+        timestamp: u64,
+        segments: Vec<VisualSegment>,
+        role_ids: &[String],
+    ) -> TextDecision {
         let config = self.config.read().await.clone();
         let scoped_config = crate::moderation::scope_config(
             privacy::scoped_config_for_roles(&config, role_ids),
@@ -1205,8 +1276,7 @@ impl AppCore {
         let mut hold_reason = verdict
             .as_ref()
             .and_then(|verdict| verdict.hold)
-            .filter(|_| !trusted)
-            .map(str::to_owned);
+            .filter(|_| !trusted);
         if privacy::privacy_rules_enabled(&scoped_config) {
             let report = classify_notification_privacy(&text, &segments, &scoped_config);
             let action = privacy::action_for(&report, &scoped_config);
@@ -1226,10 +1296,10 @@ impl AppCore {
                         verdict.map(|verdict| verdict.author_id),
                     );
                     self.cancel_stage_message(ticket).await;
-                    return false;
+                    return TextDecision::Rejected;
                 }
                 if !trusted {
-                    hold_reason = Some(reason.to_owned());
+                    hold_reason = Some(reason);
                 }
             }
         }
@@ -1238,10 +1308,10 @@ impl AppCore {
         if let Some(reason) = hold_reason {
             self.cancel_stage_message(ticket).await;
             self.hold_text(
-                id, text, author, guild_tag, timestamp, segments, &reason, None,
+                id, text, author, guild_tag, timestamp, segments, reason, None,
             )
             .await;
-            return false;
+            return TextDecision::Held(reason);
         }
         // Last step before publishing: the AI watch can only hold the message.
         if let Some(advice) = self
@@ -1260,13 +1330,13 @@ impl AppCore {
                 Some(advice),
             )
             .await;
-            return false;
+            return TextDecision::Held(crate::ai::watch::HOLD_REASON);
         }
         self.publish_notification_card_with_ticket(
             ticket, id, text, author, guild_tag, timestamp, segments,
         )
         .await;
-        true
+        TextDecision::Allowed
     }
 }
 

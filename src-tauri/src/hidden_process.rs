@@ -30,3 +30,29 @@ pub(crate) fn hide_window_low_priority(command: &mut Command) {
     #[cfg(not(windows))]
     let _ = command;
 }
+
+/// Kills and reaps a local helper on timeout or a failed process query.
+pub(crate) fn wait_until(
+    child: &mut std::process::Child,
+    deadline: std::time::Instant,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {}
+            // Cannot watch it any more: stop it rather than leave it running.
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error).context("failed to monitor local helper");
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("local helper timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

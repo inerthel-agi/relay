@@ -537,72 +537,44 @@ fn preserves_custom_notification_widget_size_and_output_geometry() {
 }
 
 #[test]
-fn migrates_stretched_notification_default_to_compact_toast() {
+fn preserves_saved_980_by_180_notification_size() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.json");
     let mut legacy = serde_json::to_value(AppConfig::default()).unwrap();
     let object = legacy.as_object_mut().unwrap();
-    object.insert(
-        "notificationWidgetWidth".into(),
-        serde_json::json!(LEGACY_NOTIFICATION_WIDGET_WIDTH),
-    );
-    object.insert(
-        "notificationWidgetHeight".into(),
-        serde_json::json!(LEGACY_NOTIFICATION_WIDGET_HEIGHT),
-    );
+    object.insert("notificationWidgetWidth".into(), serde_json::json!(980.0));
+    object.insert("notificationWidgetHeight".into(), serde_json::json!(180.0));
     object.insert("notificationWidgetX".into(), serde_json::json!(940));
     object.insert("notificationWidgetY".into(), serde_json::json!(12));
     fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
 
+    let original = fs::read(&path).unwrap();
     let migrated = ConfigStore::new(path.clone()).load().unwrap();
-    assert_eq!(
-        migrated.notification_widget_width,
-        DEFAULT_NOTIFICATION_WIDGET_WIDTH
-    );
-    assert_eq!(
-        migrated.notification_widget_height,
-        DEFAULT_NOTIFICATION_WIDGET_HEIGHT
-    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(migrated.notification_widget_width, 980.0);
+    assert_eq!(migrated.notification_widget_height, 180.0);
     assert_eq!(migrated.notification_widget_x, Some(940));
     assert_eq!(migrated.notification_widget_y, Some(12));
     let persisted: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(
-        persisted["notificationWidgetWidth"],
-        DEFAULT_NOTIFICATION_WIDGET_WIDTH
-    );
-    assert_eq!(
-        persisted["notificationWidgetHeight"],
-        DEFAULT_NOTIFICATION_WIDGET_HEIGHT
-    );
+    assert_eq!(persisted["notificationWidgetWidth"], 980.0);
+    assert_eq!(persisted["notificationWidgetHeight"], 180.0);
     assert_eq!(persisted["notificationWidgetX"], 940);
 }
 
 #[test]
-fn migrates_previous_compact_notification_size() {
+fn preserves_saved_480_by_112_notification_size() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.json");
     let mut previous = serde_json::to_value(AppConfig::default()).unwrap();
     let object = previous.as_object_mut().unwrap();
-    object.insert(
-        "notificationWidgetWidth".into(),
-        serde_json::json!(PREVIOUS_NOTIFICATION_WIDGET_WIDTH),
-    );
-    object.insert(
-        "notificationWidgetHeight".into(),
-        serde_json::json!(PREVIOUS_NOTIFICATION_WIDGET_HEIGHT),
-    );
+    object.insert("notificationWidgetWidth".into(), serde_json::json!(480.0));
+    object.insert("notificationWidgetHeight".into(), serde_json::json!(112.0));
     object.insert("notificationWidgetX".into(), serde_json::json!(1440));
     fs::write(&path, serde_json::to_vec_pretty(&previous).unwrap()).unwrap();
 
     let migrated = ConfigStore::new(path).load().unwrap();
-    assert_eq!(
-        migrated.notification_widget_width,
-        DEFAULT_NOTIFICATION_WIDGET_WIDTH
-    );
-    assert_eq!(
-        migrated.notification_widget_height,
-        DEFAULT_NOTIFICATION_WIDGET_HEIGHT
-    );
+    assert_eq!(migrated.notification_widget_width, 480.0);
+    assert_eq!(migrated.notification_widget_height, 112.0);
     assert_eq!(migrated.notification_widget_x, Some(1440));
 }
 

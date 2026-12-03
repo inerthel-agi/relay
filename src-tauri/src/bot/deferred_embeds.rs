@@ -47,13 +47,8 @@ impl Handler {
                 }
             },
         };
-        // One media slot per message, taken where processing starts: the
-        // slots are not reentrant, so a nested acquire would wait forever.
-        let Ok(_media_slot) = self.core.media_ingest_slots.acquire().await else {
-            return;
-        };
         let staff = is_server_staff(&context.cache, &message);
-        submit_embedded_gifs(&self.core, &context.http, &message, staff).await;
+        submit_embedded_gifs(&self.core, &context.http, &message, staff, None).await;
     }
 }
 
@@ -155,6 +150,7 @@ pub(super) async fn submit_embedded_gifs(
     http: &Http,
     message: &Message,
     staff: bool,
+    reserved: Option<Vec<crate::stage_scheduler::WaitingTicket>>,
 ) -> bool {
     let config = core.config.read().await.clone();
     if message.author.bot || !config.relays_media(&message.channel_id.to_string()) {
@@ -200,6 +196,7 @@ pub(super) async fn submit_embedded_gifs(
     let notifies = config
         .channel_feeds(&message.channel_id.to_string())
         .is_some_and(|feeds| feeds.notifications)
+        && !(config.show_media_text_obs || config.show_media_text_widget)
         && notification_text(message).is_some();
     // The text goes under the first media only: an attachment shows before the GIFs.
     let has_media_attachment = message.attachments.iter().any(|attachment| {
@@ -210,6 +207,7 @@ pub(super) async fn submit_embedded_gifs(
         http,
         (message, staff),
         download_embedded_gif,
+        reserved,
         DeferredEmbedMessage {
             channel_id: message.channel_id.to_string(),
             message_id: message.id.to_string(),
@@ -232,6 +230,23 @@ pub(super) async fn submit_embedded_gifs(
     .await
 }
 
+pub(super) async fn reserve_gif_tickets(
+    core: &AppCore,
+    at: u64,
+    id: &str,
+    count: usize,
+) -> Vec<crate::stage_scheduler::WaitingTicket> {
+    let mut tickets = Vec::with_capacity(count);
+    for index in 0..count {
+        tickets.push(
+            core.stage_scheduler
+                .reserve_waiting(at, id, 400 + index as u16, StageLane::Media)
+                .await,
+        );
+    }
+    tickets
+}
+
 /// Returns true when the message was blocked. `source` and `staff` (the
 /// Discord message and whether its author is a moderator) are for the block
 /// follow-up (log, warning, escalation) and the AI image check.
@@ -240,6 +255,7 @@ pub(super) async fn submit_deferred_embeds(
     http: &Http,
     (source, staff): (&Message, bool),
     download: impl AsyncFn(EmbeddedGif, Vec<EmbeddedGif>) -> (EmbeddedGif, Option<Vec<u8>>),
+    reserved: Option<Vec<crate::stage_scheduler::WaitingTicket>>,
     message: DeferredEmbedMessage,
 ) -> bool {
     if message.author.bot {
@@ -270,7 +286,20 @@ pub(super) async fn submit_deferred_embeds(
         core.observe_gif_embed(source.id, Some(source.author.id))
             .await;
     }
-    for (index, gif) in gifs.into_iter().enumerate() {
+    let needs_slot = reserved.is_none() && !gifs.is_empty();
+    let tickets = match reserved {
+        Some(tickets) => tickets,
+        None => reserve_gif_tickets(core, message.timestamp, &message.message_id, gifs.len()).await,
+    };
+    let _slot = if needs_slot {
+        let Ok(slot) = core.media_ingest_slots.acquire().await else {
+            return false;
+        };
+        Some(slot)
+    } else {
+        None
+    };
+    for (index, (gif, reservation)) in gifs.into_iter().zip(tickets).enumerate() {
         let event_id = format!("{}-embed-{index}", message.message_id);
         if core.embed_claimed(&event_id).await {
             continue;
@@ -280,15 +309,18 @@ pub(super) async fn submit_deferred_embeds(
         } else {
             Vec::new()
         };
+        let ticket = reservation.begin();
         let (embed, downloaded) = download(gif, fallbacks).await;
         // Claimed only now, so the embed update can still retry a failed link.
         if downloaded.is_none() && wait_for_link_embed(direct_link, &message.embeds) {
             core.observe_gif_embed(source.id, Some(source.author.id))
                 .await;
+            core.cancel_stage_output(ticket).await;
             continue;
         }
         core.observe_gif_embed(source.id, None).await;
         if !core.claim_embed(event_id).await {
+            core.cancel_stage_output(ticket).await;
             continue;
         }
         let mut content_type = embed.content_type;
@@ -297,6 +329,7 @@ pub(super) async fn submit_deferred_embeds(
         }
         let event = MediaEvent {
             display_ticket: None,
+            ends_at: None,
             kind: MediaKind::Gif,
             url: embed.url,
             proxy_url: embed.proxy_url,
@@ -374,9 +407,11 @@ pub(super) async fn submit_deferred_embeds(
         )
         .await
         else {
+            core.cancel_stage_message(ticket).await;
             return true;
         };
-        core.submit_analyzed_media_with_text_and_roles(
+        core.submit_analyzed_media_with_ticket_and_roles(
+            ticket,
             event,
             Some(privacy_report),
             Some(&message.content),

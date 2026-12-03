@@ -34,6 +34,8 @@ pub enum MediaKind {
 pub struct MediaEvent {
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub display_ticket: Option<u64>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<u64>,
     pub kind: MediaKind,
     pub url: String,
     pub proxy_url: String,
@@ -218,6 +220,8 @@ pub struct PendingText {
 pub struct StickerEvent {
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub display_ticket: Option<u64>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<u64>,
     pub id: String,
     pub name: String,
     pub format: String,
@@ -419,6 +423,7 @@ pub enum RelayEvent {
     Reaction(Option<crate::reactions::ReactionPlayback>),
     MessagePin(MessagePinEvent),
     Media(MediaEvent),
+    MediaExpired(u64),
     AudioPlayback(AudioPlaybackState),
     AudioControl(AudioControlEvent),
     MusicPlay(MusicPlaybackEvent),

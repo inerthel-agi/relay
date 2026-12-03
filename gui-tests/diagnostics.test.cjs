@@ -27,7 +27,7 @@ test("common backend errors map to translated categories", () => {
 });
 
 test("every error category is translated in all interface languages", () => {
-  const { translations } = require("../gui/translations.mjs");
+  const { translations } = require("./all-translations.cjs");
   const keys = [...fs.readFileSync(__dirname + "/../gui/diagnostics.mjs", "utf8").matchAll(/"(err[A-Z]\w+)"/g)].map((match) => match[1]);
   for (const language of ["en", "fr", "es", "de", "ru", "zh", "ko", "ja", "id"]) {
     for (const key of keys) assert.ok(translations[language][key], `${language} ${key}`);
@@ -100,14 +100,14 @@ test("the report says which AI provider is chosen and which keys exist, never mo
 
 test("known errors use localized descriptions and unknown errors keep their detail", () => {
   const { translatedError } = require("../gui/diagnostics.mjs");
-  const fr = require("../gui/translations.mjs").translations.fr;
+  const fr = require("./all-translations.cjs").translations.fr;
   assert.equal(translatedError("Relay is paused.", (key) => fr[key]), fr.errPaused);
   assert.equal(translatedError("unrecognized failure", (key) => fr[key]), "unrecognized failure");
 });
 
 test("dated alerts keep their feature and use translated reasons", () => {
   const { alertLines } = require("../gui/diagnostics.mjs");
-  const fr = require("../gui/translations.mjs").translations.fr;
+  const fr = require("./all-translations.cjs").translations.fr;
   assert.deepEqual(alertLines([
     { source: "discord", atMs: 10, message: "discordReconnecting" },
     { source: "imageCheck", atMs: 20, message: "imageCheckUnavailable" },
@@ -118,7 +118,7 @@ test("dated alerts keep their feature and use translated reasons", () => {
 
 test("cleanup shows its last result and next pass and only enables the saved channel", () => {
   const { cleanupView } = require("../gui/diagnostics.mjs");
-  const en = require("../gui/translations.mjs").translations.en;
+  const en = require("./all-translations.cjs").translations.en;
   const config = { watchedChannelId: "2", mediaCleanupEnabled: true };
   const bot = { connected: true, alerts: [], cleanup: { lastAtMs: 100, deleted: 5, alreadyGone: 2, refused: 1, nextAtMs: 200 } };
   const view = (channel, enabled) => cleanupView(bot, config, channel, enabled, (key) => en[key], String);

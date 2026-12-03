@@ -215,6 +215,7 @@ enum StageLane {
 
 #[derive(Debug, Deserialize)]
 struct AccessQuery {
+    deadlines: Option<u8>,
     role: Option<String>,
     secret: Option<String>,
     token: Option<String>,
@@ -499,7 +500,41 @@ async fn websocket(
     // message hold that much memory.
     upgrade
         .max_message_size(MAX_PAGE_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_socket(socket, state, output, plays_music))
+        .on_upgrade(move |socket| {
+            handle_socket(
+                socket,
+                state,
+                output,
+                plays_music,
+                query.deadlines == Some(1),
+            )
+        })
+}
+
+const SOCKET_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
+const SOCKET_PONG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+#[derive(Default)]
+struct Heartbeat {
+    unanswered_since: Option<tokio::time::Instant>,
+    previous_tick: Option<tokio::time::Instant>,
+}
+
+impl Heartbeat {
+    fn ping(&mut self, now: tokio::time::Instant) -> bool {
+        // The PC itself may have slept. Give the peer a fresh probe on wake.
+        if self
+            .previous_tick
+            .replace(now)
+            .is_some_and(|last| now.duration_since(last) >= SOCKET_PONG_TIMEOUT)
+        {
+            self.unanswered_since = None;
+        }
+        now.duration_since(*self.unanswered_since.get_or_insert(now)) < SOCKET_PONG_TIMEOUT
+    }
+    fn pong(&mut self) {
+        self.unanswered_since = None;
+    }
 }
 
 #[expect(
@@ -511,6 +546,7 @@ async fn handle_socket(
     state: RelayServerState,
     output: Option<OutputConnection>,
     plays_music: bool,
+    handles_deadlines: bool,
 ) {
     let is_output = output.is_some();
     let tracked_clock_source = match output {
@@ -641,8 +677,23 @@ async fn handle_socket(
     if plays_music {
         music_players(&state).connected += 1;
     }
+    let mut media_ticket = None;
+    let mut claimed_ticket = None;
+    let mut heartbeat = Heartbeat::default();
+    let mut pings = tokio::time::interval_at(
+        tokio::time::Instant::now() + SOCKET_PING_INTERVAL,
+        SOCKET_PING_INTERVAL,
+    );
+    pings.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            _ = pings.tick() => {
+                if !heartbeat.ping(tokio::time::Instant::now()) {
+                    let _ = send_message(&mut sender, Message::Close(None)).await;
+                    break;
+                }
+                if send_message(&mut sender, Message::Ping(Default::default())).await.is_err() { break; }
+            }
             _ = shutdown_rx.recv() => {
                 let _ = send_message(&mut sender, Message::Close(None)).await;
                 break;
@@ -651,6 +702,7 @@ async fn handle_socket(
                 match event {
                     Ok(RelayEvent::MusicHistory(_)) if is_output => {}
                     Ok(RelayEvent::MusicPlay(playback)) if receives_music => {
+                        (media_ticket, claimed_ticket) = (None, None);
                         let message = music_play_message(&state, playback, true)
                             .expect("music clock must be established for dispatched playback");
                         if send_json(&mut sender, &message).await.is_err() {
@@ -663,6 +715,7 @@ async fn handle_socket(
                         }
                     }
                     Ok(RelayEvent::Clear) => {
+                        (media_ticket, claimed_ticket) = (None, None);
                         if send_json(&mut sender, &RelayEvent::Clear).await.is_err() {
                             break;
                         }
@@ -671,7 +724,30 @@ async fn handle_socket(
                         let payload = json!({ "type": "config", "payload": OverlayConfig::from(config.as_ref()) });
                         if send_json(&mut sender, &payload).await.is_err() { break; }
                     }
+                    Ok(RelayEvent::MediaExpired(ticket)) => {
+                        let owns = claimed_ticket == Some(ticket) && reported_stage_lane == Some(StageLane::Media);
+                        // Only the old page still claiming this ticket gets its legacy Skip.
+                        let expiry = if handles_deadlines {
+                            Some(RelayEvent::MediaExpired(ticket))
+                        } else {
+                            owns.then_some(RelayEvent::Skip)
+                        };
+                        if let Some(event) = expiry && send_json(&mut sender, &event).await.is_err() {
+                            break;
+                        }
+                        if media_ticket == Some(ticket) { media_ticket = None; }
+                        if owns {
+                            claimed_ticket = None;
+                            apply_stage_clock_report(&state, StageLane::Media, false, &mut reported_stage_lane);
+                            if let Some(source) = tracked_clock_source {
+                                release_output_lease(&state, source, &mut reported_busy);
+                            }
+                            sync_stage_scheduler(&state).await;
+                        }
+                    }
                     Ok(event) => {
+                        media_ticket = delivered_media_ticket(&event, output, media_ticket);
+                        if matches!(event, RelayEvent::Skip) { claimed_ticket = None; }
                         if send_json(&mut sender, &event).await.is_err() { break; }
                     }
                     // A lagging client only misses events; keep the socket
@@ -693,6 +769,7 @@ async fn handle_socket(
             incoming = receiver.next() => {
                 match incoming {
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(Message::Pong(_))) => heartbeat.pong(),
                     Some(Ok(Message::Ping(payload))) => {
                         if send_message(&mut sender, Message::Pong(payload)).await.is_err() { break; }
                     }
@@ -786,6 +863,9 @@ async fn handle_socket(
                                     report.busy,
                                     &mut reported_stage_lane,
                                 );
+                                if granted && report.lane == StageLane::Media {
+                                    claimed_ticket = if report.busy { media_ticket } else { None };
+                                }
                                 sync_stage_scheduler(&state).await;
                                 // Rejected busy claims do not change the watch value, so echo
                                 // the clock to this claimant so pending UI can clear/retry.
@@ -892,6 +972,38 @@ where
     tokio::time::timeout(limit, sender.send(message))
         .await
         .unwrap_or_else(|_| Err(axum::Error::new("websocket send timed out")))
+}
+
+fn delivered_media_ticket(
+    event: &RelayEvent,
+    output: Option<OutputConnection>,
+    previous: Option<u64>,
+) -> Option<u64> {
+    let source = output?.source;
+    let accepts = |kind: MediaKind| {
+        source == OutputSource::All
+            || (source == OutputSource::Audio && matches!(kind, MediaKind::Audio))
+            || (source == OutputSource::Visual && !matches!(kind, MediaKind::Audio))
+    };
+    match event {
+        RelayEvent::Media(item) if accepts(item.kind) => item.display_ticket,
+        RelayEvent::Sticker(item) if source == OutputSource::Sticker => item.display_ticket,
+        RelayEvent::TestOutput(sample) => {
+            if let Some(item) = &sample.media
+                && accepts(item.kind)
+            {
+                item.display_ticket
+            } else if let Some(sticker) = &sample.sticker
+                && source == OutputSource::Sticker
+            {
+                sticker.display_ticket
+            } else {
+                previous
+            }
+        }
+        RelayEvent::Skip => None,
+        _ => previous,
+    }
 }
 
 fn output_connection(role: &str, query: &AccessQuery) -> Option<OutputConnection> {

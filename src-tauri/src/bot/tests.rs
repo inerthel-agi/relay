@@ -2131,7 +2131,7 @@ async fn a_gif_blocked_after_an_edit_is_logged_like_any_block() {
     // The GIF embed arrives with a message update.
     let mut message = relay_message(1_000_000_000_000_000_270, "blockedname");
     message.embeds = vec![gifv_embed("https://relay.invalid/dance")];
-    assert!(submit_embedded_gifs(&core, &Http::new(""), &message, false).await);
+    assert!(submit_embedded_gifs(&core, &Http::new(""), &message, false, None).await);
     let (entries, _) = core.moderation_entries();
     assert!(
         entries.iter().any(|entry| {
@@ -2153,7 +2153,7 @@ async fn a_gif_dropped_for_an_unknown_member_age_is_logged_once() {
     let mut message = relay_message(1_000_000_000_000_000_280, "look");
     message.embeds = vec![gifv_embed("https://relay.invalid/dance")];
     for _ in 0..2 {
-        assert!(!submit_embedded_gifs(&core, &Http::new(""), &message, false).await);
+        assert!(!submit_embedded_gifs(&core, &Http::new(""), &message, false, None).await);
     }
     let (entries, _) = core.moderation_entries();
     let logged = entries
@@ -2314,10 +2314,17 @@ async fn an_older_message_waiting_for_a_media_slot_keeps_its_place_on_stage() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     route(relay_message(1_000_000_000_000_000_280, "second")).await;
-    assert!(events.try_recv().is_err(), "a later text showed first");
+    let crate::model::RelayEvent::Notification(first) = events.try_recv().unwrap() else {
+        panic!("expected the older text before its attachment")
+    };
+    assert_eq!(first.text, "first");
+    assert!(
+        events.try_recv().is_err(),
+        "a later text passed the occupied text lane"
+    );
     drop(busy);
     older.await.unwrap();
-    let mut outputs = Vec::new();
+    let mut outputs = vec![Output::Notification(first.text)];
     while let Ok(event) = events.try_recv() {
         outputs.push(match event {
             crate::model::RelayEvent::Notification(event) => Output::Notification(event.text),
@@ -2601,6 +2608,7 @@ async fn deferred_link_waits_without_claiming_and_uses_the_arriving_embed() {
         &http,
         (&source, false),
         async |gif, _| (gif, None),
+        None,
         message(vec![]),
     )
     .await;
@@ -2620,6 +2628,7 @@ async fn deferred_link_waits_without_claiming_and_uses_the_arriving_embed() {
                 Some(vec![0; 4]),
             )
         },
+        None,
         message(vec![updated]),
     )
     .await;
@@ -2651,6 +2660,7 @@ async fn deferred_gifs_show_the_text_under_the_first_one_only() {
         &Http::new(""),
         (&source, false),
         async |gif, _| (gif, Some(vec![0; 4])),
+        None,
         DeferredEmbedMessage {
             channel_id: source.channel_id.to_string(),
             message_id: source.id.to_string(),
@@ -2706,4 +2716,166 @@ fn gateway_disconnect_and_resume_preserve_other_alerts_and_reset_the_connection_
     set_gateway_connection(&mut status, true, &tx);
     assert!(status.connected && status.alert("discord").is_none());
     assert_eq!(status.alert("imageCheck"), Some("imageCheckUnavailable"));
+}
+
+#[tokio::test]
+async fn filtered_text_of_a_mixed_post_is_decided_before_either_ingest_slot_opens() {
+    let (_dir, core) = relay_core(relay_config()).await;
+    let busy = core.media_ingest_slots.acquire_many(2).await.unwrap();
+    let mut msg = relay_message(1_000_000_000_000_001_105, "visible now");
+    msg.attachments = vec![attachment(105, "fixture.png", "image/png")];
+    let mut events = core.relay_tx.subscribe();
+    let task = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let config = core.config.read().await.clone();
+            route_relay_message(&core, &Http::new(""), &msg, &config, &[], false).await;
+        }
+    });
+    let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(event,crate::model::RelayEvent::Notification(text) if text.text=="visible now")
+    );
+    assert!(!task.is_finished());
+    drop(busy);
+    task.await.unwrap();
+
+    let mut cfg = relay_config();
+    cfg.privacy_concepts = vec![crate::privacy::ForbiddenConcept {
+        canonical: "fixtureblocked".into(),
+        aliases: vec![],
+        regexes: vec![],
+    }];
+    cfg.privacy_auto_delete_blocked_messages = false;
+    let (_dir, core) = relay_core(cfg).await;
+    let mut msg = relay_message(1_000_000_000_000_001_106, "fixtureblocked");
+    msg.attachments = vec![attachment(106, "fixture.webm", "video/webm")];
+    assert!(relay_outputs(&core, &msg).await.is_empty());
+}
+
+#[tokio::test]
+async fn discord_receives_music_and_clip_acknowledgements_while_the_queue_is_locked() {
+    use axum::{
+        Json, Router,
+        http::{Method, StatusCode, Uri},
+        response::IntoResponse,
+    };
+    use serde_json::{Value, json};
+    let (observed, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let router =
+        Router::new().fallback(move |method: Method, uri: Uri, Json(body): Json<Value>| {
+            let observed = observed.clone();
+            async move {
+                let callback = uri.path().ends_with("/callback");
+                observed.send((method, callback, body)).unwrap();
+                if callback {
+                    StatusCode::NO_CONTENT.into_response()
+                } else {
+                    Json(Message::default()).into_response()
+                }
+            }
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let http = Arc::new(
+        serenity::http::HttpBuilder::new("offline-fixture")
+            .proxy(format!("http://{address}"))
+            .ratelimiter_disabled(true)
+            .application_id(serenity::all::ApplicationId::new(72))
+            .build(),
+    );
+    let (_directory, core) = relay_core(relay_config()).await;
+    for clip in [false, true] {
+        let guard = core.music.lock().await;
+        let mut wire = json!({"id":"71","application_id":"72","channel_id":RELAY_CHANNEL,
+            "token":"fixture","version":1,"locale":"en-US","entitlements":[],"attachment_size_limit":1024});
+        let http = http.clone();
+        let core = core.clone();
+        let handler = tokio::spawn(async move {
+            if clip {
+                wire["data"] = json!({"custom_id":format!("{MUSIC_CUSTOM_PREFIX}sample"),"components":[
+                    {"type":1,"components":[{"type":4,"custom_id":MUSIC_CUSTOM_START_ID,"value":"0:01"}]},
+                    {"type":1,"components":[{"type":4,"custom_id":MUSIC_CUSTOM_END_ID,"value":"0:10"}]}]});
+                handle_music_custom_modal(&core, &http, &serde_json::from_value(wire).unwrap())
+                    .await;
+            } else {
+                wire["message"] = serde_json::to_value(Message::default()).unwrap();
+                wire["data"] = json!({"custom_id":format!("{MUSIC_MODE_PREFIX}sample:full"),"component_type":2});
+                handle_music_component(&core, &http, &serde_json::from_value(wire).unwrap()).await;
+            }
+        });
+        let (method, callback, body) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(method, Method::POST);
+        assert!(callback);
+        assert_eq!(body["type"], if clip { 5 } else { 6 });
+        if clip {
+            assert_eq!(body["data"]["flags"], 64);
+        }
+        assert!(!handler.is_finished());
+        drop(guard);
+        let (method, callback, body) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(!callback);
+        assert_eq!(method, if clip { Method::PATCH } else { Method::POST });
+        assert!(body["content"].as_str().is_some_and(|s| !s.is_empty()));
+        handler.await.unwrap();
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_known_gif_waiting_for_ingest_keeps_its_soft_pause_arrival_order() {
+    let (_dir, core) = relay_core(relay_config()).await;
+    core.stage_scheduler.set_soft_paused(true).await.unwrap();
+    let busy = core.media_ingest_slots.acquire_many(2).await.unwrap();
+    let mut events = core.relay_tx.subscribe();
+    let first = tokio::spawn({
+        let core = core.clone();
+        async move {
+            let source = relay_message(1_000_000_000_000_000_511, "");
+            let input=DeferredEmbedMessage{channel_id:source.channel_id.to_string(),message_id:source.id.to_string(),
+            author:source.author.clone(),timestamp:1,content:"".into(),caption:None,
+            embeds:vec![serde_json::from_value(serde_json::json!({"type":"gifv","url":"https://example.invalid/a","video":{"url":"https://relay.invalid/a.mp4"}})).unwrap()],role_ids:vec![]};
+            submit_deferred_embeds(
+                &core,
+                &Http::new(""),
+                (&source, false),
+                async |gif, _| (gif, Some(vec![0; 4])),
+                None,
+                input,
+            )
+            .await;
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while core.stage_scheduler.soft_state().await.waiting != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let second = relay_message(1_000_000_000_000_000_512, "later");
+    let cfg = core.config.read().await.clone();
+    route_relay_message(&core, &Http::new(""), &second, &cfg, &[], false).await;
+    drop(busy);
+    first.await.unwrap();
+    assert!(events.try_recv().is_err());
+    core.stage_scheduler.set_soft_paused(false).await.unwrap();
+    assert!(
+        matches!(events.try_recv(),Ok(crate::model::RelayEvent::Media(media)) if matches!(media.kind,MediaKind::Gif))
+    );
+    assert!(
+        matches!(events.try_recv(),Ok(crate::model::RelayEvent::Notification(text)) if text.text=="later")
+    );
 }
