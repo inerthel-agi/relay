@@ -13,6 +13,14 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+### English
+
+#### Fixed
+
+- **Nude or sexual GIFs and images no longer pass the AI image check.** When OpenAI's free filter flags nudity or sexual content, the paid model can no longer clear it: the media waits for review at least, and is blocked when either check is sure. The paid model is now told that implied or partly covered nudity, sexualized poses and slurs written in the image (captions included) are clear problems on a public stream, whatever the cosplay, art or meme context. An answer that calls an image a clear problem without naming a category now holds it instead of showing it.
+- **Text notifications in the Windows widget are readable again.** With an anchor other than "Current layout", the vertical margin took 32 px of a 90 px widget window, and a long message shrank to about 8 px to fit what was left. The widget now ignores the vertical margin (its window is placed by hand), so the same message shows at about 12 px; a taller widget shows it larger.
+- Text notifications show the whole message instead of three lines ending in "…": OBS cards grow with the text, and the Windows widget shrinks it to fit its window. "Message character limit" still shortens long messages when set.
+
 ## [1.5.8] - 2026-12-02
 
 ### English

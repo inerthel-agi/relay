@@ -168,9 +168,15 @@ fn from_advice(
     // A doubt about harmful content waits for approval, never shown nor
     // deleted (user's choice, 2026-11-10). Personal data the model listed
     // holds the image whatever its verdict.
+    // A clear problem the model put in no category the user can turn off
+    // (none, `other`, `evasion`) is never shown: it waits for approval.
+    let unexplained = categories
+        .iter()
+        .all(|category| matches!(category, AiCategory::Other | AiCategory::Evasion));
     match (verdict, harmful) {
         (AiVerdict::ClearProblem, Some(category)) => Some(Outcome::Block(blocked(category))),
         (AiVerdict::Ambiguous, Some(_)) => Some(Outcome::Hold(HOLD_DOUBT)),
+        (AiVerdict::ClearProblem, None) if guard && unexplained => Some(Outcome::Hold(HOLD_DOUBT)),
         _ => personal.then_some(Outcome::Hold(HOLD_PERSONAL_DATA)),
     }
 }
@@ -332,6 +338,7 @@ async fn check_image(
     let (_, paid) = requests(settings, guard, relay, key.is_some());
     // A doubt of the free filter is kept unless the paid model settles it.
     let mut doubt = None;
+    let mut sexual_flag = false;
     if let Some(key) = key {
         // During an outage or with a refused key, every image would wait the
         // whole deadline: the breaker sends it to review at once instead.
@@ -345,10 +352,13 @@ async fn check_image(
         let result = client::moderate_image(&key, &image, FREE_DEADLINE).await;
         super::gate().record(provider, &result, crate::clock::now_ms());
         match result {
-            Ok(groups) => match free_hit(settings, &groups) {
-                Some(Outcome::Block(reason)) => return Some(Outcome::Block(reason)),
-                hit => doubt = hit,
-            },
+            Ok(groups) => {
+                sexual_flag = flags_sexual(settings, &groups);
+                match free_hit(settings, &groups) {
+                    Some(Outcome::Block(reason)) => return Some(Outcome::Block(reason)),
+                    hit => doubt = hit,
+                }
+            }
             Err(_) => return Some(Outcome::Hold(HOLD_UNCHECKED)),
         }
     }
@@ -372,8 +382,16 @@ async fn check_image(
     strongest(
         doubt,
         from_advice(settings, guard, relay, &advice),
-        settles_doubt(settings, &advice),
+        !sexual_flag && settles_doubt(settings, &advice),
     )
+}
+
+/// The free filter flagged nudity or sexual content, with that category on.
+/// The paid model never settles such a doubt: a general model cleared nude
+/// GIFs the filter had flagged (user's choice, 2026-12-03: NSFW never passes).
+fn flags_sexual(settings: &AiSettings, groups: &[(&str, bool)]) -> bool {
+    enabled(settings, ImageGuardCategory::Sexual)
+        && groups.iter().any(|(group, _)| *group == "sexual")
 }
 
 /// The paid model saw the image (its prompt names the free filter's

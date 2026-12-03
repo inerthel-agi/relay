@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay v1.6.0 : plan et aperçus</title>
+<style>
+  :root {
+    --bg: #100c17; --surface: #1d1426; --raised: #261a31; --ink: #fff3ec; --muted: #afa3b6;
+    --line: #3a2c44; --sun: linear-gradient(120deg, #ffb18a, #f47dae 52%, #b18adb);
+    --ok: #58b989; --warn: #f2b866; --bad: #ef4444; --pink: #f47dae;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; }
+  h2 { font-size: 21px; margin: 56px 0 6px; padding-top: 20px; border-top: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 0 0 4px; }
+  h4 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
+  p { margin: 0 0 10px; }
+  ul, ol { margin: 0 0 10px; padding-left: 20px; }
+  li { margin-bottom: 4px; }
+  code { font: 12.5px Consolas, monospace; color: #e7c7ff; background: #2a1d36; padding: 1px 5px; border-radius: 4px; }
+  .lead { color: var(--muted); max-width: 70ch; }
+  .banner { margin: 16px 0 0; padding: 10px 14px; border: 1px solid var(--warn); border-radius: 8px; background: var(--surface); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  nav a { color: var(--ink); text-decoration: none; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; }
+  nav a:hover, nav a:focus-visible { border-color: var(--pink); outline: none; }
+  .feature { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 22px; margin-top: 22px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+  @media (max-width: 820px) { .feature { grid-template-columns: 1fr; } }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+  .tag { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .tag--s { color: var(--ok); border-color: #2c5a45; }
+  .tag--m { color: var(--warn); border-color: #6b5127; }
+  .tag--l { color: #ff9a8a; border-color: #6e3434; }
+  .tag--top { color: #100c17; background: var(--sun); border: 0; }
+  .cap { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+
+  /* Mock-ups */
+  .shot { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; border: 1px solid var(--line);
+    background: linear-gradient(160deg, #22384c, #0b1220 55%, #33203a); }
+  .shot::before { content: ""; position: absolute; inset: 58% -10% -20% -10%; background: repeating-linear-gradient(90deg, #ffffff0a 0 2px, transparent 2px 46px); transform: perspective(300px) rotateX(58deg); }
+  .shot__label { position: absolute; left: 10px; top: 8px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: #ffffffb0; }
+  .card { position: absolute; display: grid; grid-template-columns: 30px 1fr; gap: 9px; align-items: center; padding: 9px 12px 9px 9px; border: 1px solid var(--line); border-radius: 12px;
+    background: linear-gradient(180deg, transparent 55%, #f47dae1a), var(--surface); box-shadow: 0 8px 24px #0008; font-size: 12.5px; }
+  .avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--sun); border: 1px solid var(--line); }
+  .avatar--b { background: linear-gradient(140deg, #7ad0ff, #5a6bff); } .avatar--c { background: linear-gradient(140deg, #9be37d, #2f9e79); }
+  .name { display: inline-block; padding: 1px 6px; border-radius: 3px; background: var(--sun); color: #100c17; font-weight: 700; font-size: 11.5px; }
+  .time { color: var(--muted); font-size: 11.5px; margin-left: 5px; }
+  .chip { position: absolute; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 12px; box-shadow: 0 6px 18px #0008; }
+  .chip .avatar { width: 20px; height: 20px; margin-left: -8px; } .chip .avatar:first-child { margin-left: 0; }
+  .review { position: absolute; right: 12px; bottom: 12px; width: 62%; padding: 10px; border-radius: 12px; border: 1px solid var(--pink); background: var(--surface); box-shadow: 0 10px 30px #000a; font-size: 12px; }
+  .review__row { display: grid; grid-template-columns: 84px 1fr; gap: 10px; }
+  .thumb { height: 62px; border-radius: 8px; background: linear-gradient(135deg, #c98d7a, #7a4a63 60%, #2d2233); filter: blur(5px); }
+  .thumb-wrap { position: relative; overflow: hidden; border-radius: 8px; }
+  .thumb-wrap span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; text-shadow: 0 1px 3px #000; }
+  .btns { display: flex; gap: 6px; margin-top: 8px; }
+  .btn { flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); font-size: 11.5px; font-weight: 600; text-align: center; }
+  .btn--go { background: #1f4a3a; border-color: #2c6b53; } .btn--no { background: #4a1f24; border-color: #6e3434; } .btn--sun { background: var(--sun); color: #100c17; border: 0; }
+  kbd { font: 11px Consolas, monospace; padding: 1px 4px; border: 1px solid #ffffff40; border-radius: 4px; margin-left: 4px; opacity: .85; white-space: nowrap; display: inline-block; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); font-size: 12.5px; flex-wrap: wrap; }
+  .bar .btn { flex: none; }
+  .row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); margin-bottom: 8px; }
+  .row small { display: block; color: var(--muted); font-size: 12px; }
+  .toggle { flex: none; width: 34px; height: 20px; border-radius: 999px; background: var(--sun); position: relative; }
+  .toggle::after { content: ""; position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #100c17; }
+  .status { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+  .dot--warn { background: var(--warn); } .dot--bad { background: var(--bad); }
+  .num { display: inline-block; min-width: 44px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); text-align: center; font-weight: 600; white-space: nowrap; flex: none; }
+  .discord { padding: 10px 12px; border-radius: 8px; background: #2b2d31; color: #dbdee1; font-size: 13px; margin-top: 8px; }
+  .discord b { color: #fff; } .discord .react { display: inline-block; margin-top: 6px; padding: 1px 7px; border-radius: 8px; background: #3b3f6b; border: 1px solid #5865f2; font-size: 12px; }
+  .credits { position: absolute; inset: 14% 22% 8%; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: #1d1426ee; text-align: center; font-size: 12.5px; overflow: hidden; }
+  .credits h5 { margin: 0 0 8px; font-size: 15px; background: var(--sun); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .credits li { list-style: none; margin: 0 0 5px; } .credits ul { padding: 0; margin: 0; } .credits em { color: var(--muted); font-style: normal; font-size: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+  .tile { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); font-size: 12px; color: var(--muted); }
+  .tile b { display: block; font-size: 18px; color: var(--ink); }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  th { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  td:first-child { white-space: nowrap; font-weight: 600; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 16px; }
+  @media (max-width: 820px) { .two { grid-template-columns: 1fr; } .tiles { grid-template-columns: repeat(2, 1fr); } }
+  .box { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  .seen { color: var(--warn); font-weight: 600; } .sure { color: var(--ok); font-weight: 600; } .maybe { color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Relay v1.6.0 : plan et aperçus</h1>
+  <p class="lead">Ce qu'on ajoute, corrige et retire, expliqué simplement, avec une image de ce que ça donnera. Plan finalisé le 3 décembre 2026, écrit après lecture du code et de ton journal.</p>
+  <p class="banner"><strong>Le plan est décidé, rien n'est encore fait.</strong> Les images ci-dessous sont des maquettes dessinées pour ce document, pas des captures de Relay. Aucun fichier de l'application n'a été modifié pour ce plan.</p>
+  <nav aria-label="Sections">
+    <a href="#summary">En bref</a><a href="#features">1. Nouveautés</a><a href="#cleanup">2. Nettoyage 24 h</a><a href="#improve">3. Améliorations et retraits</a><a href="#stability">4. Stabilité et vitesse</a><a href="#order">5. Ordre et décisions</a><a href="#layout">6. Disposition du panneau</a>
+  </nav>
+
+  <h2 id="summary">La 1.6.0 en bref</h2>
+  <p class="lead">Tout ce qui suit est décidé. Le détail et les maquettes sont dans les sections 1 à 6.</p>
+  <div class="two">
+    <div class="box">
+      <h3>Ce que contient la 1.6.0, dans l'ordre</h3>
+      <ol>
+        <li><strong>Fiabilité.</strong> Nettoyage 24 h corrigé, messages épinglés protégés, liste d'alertes, état réel du bot, mesures de délais.</li>
+        <li><strong>Nouveau panneau.</strong> Cinq destinations, des cartes, un état en clair. Le mode Simple / Avancé est retiré.</li>
+        <li><strong>Confort en live.</strong> Valider un média en jeu (A), pause douce (B), limite par membre (C), message vedette (H).</li>
+        <li><strong>Délais et chargement.</strong> Le texte n'attend plus l'image, lancement et panneau plus rapides.</li>
+        <li><strong>À l'écran.</strong> « À suivre » (D), sondage en direct (G), widget qui grandit, hauteur maximale des cartes.</li>
+        <li><strong>Game Troll (F).</strong> Tout le catalogue, la commande <code>/relay troll</code>, Alt+F4 seulement par la roulette.</li>
+      </ol>
+      <p>C'est une grosse version. Chaque étape est terminée et essayée avec toi avant de passer à la suivante.</p>
+    </div>
+    <div class="box">
+      <h3>Avant de commencer</h3>
+      <ul>
+        <li>Créer le dépôt git local, pour pouvoir annuler un changement. Rien n'est envoyé sur GitHub.</li>
+        <li>Un salon Discord de test, pour essayer le nettoyage 24 h sans toucher au vrai salon.</li>
+        <li>Jeux pour les essais du Game Troll : Fortnite, GTA V, Rainbow Six Siege. D'autres peuvent s'ajouter.</li>
+      </ul>
+      <h3 style="margin-top:16px">Reporté à la version suivante</h3>
+      <ul>
+        <li>Bilan du stream et générique (E), historique conservé après fermeture.</li>
+        <li>Retrait réel de l'ancien salon « messages » et des anciennes adresses OBS : la 1.6.0 prévient seulement.</li>
+        <li>Rangement des longues pages du panneau en onglets.</li>
+      </ul>
+      <h3 style="margin-top:16px">Ce qui n'est pas prouvé</h3>
+      <ul>
+        <li>Nettoyage 24 h : seule la pause due au message protégé a été vue dans ton journal. Les autres causes sont lues dans le code.</li>
+        <li>Game Troll : rien n'est testé sur un vrai jeu. Tu indiques que Fortnite, GTA V et Rainbow Six Siege ne posent pas de souci ; je ne l'ai pas vérifié. Un anti-triche peut bloquer les trolls de clavier et de souris, ou mettre ton compte en danger, et cela peut changer d'une mise à jour à l'autre.</li>
+        <li>Délais : aucun n'est mesuré. L'étape 1 ajoute les mesures avant toute correction de vitesse.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2 id="features">1. Nouveautés</h2>
+  <p class="lead">Cinq idées classées par utilité pendant un live, puis celles que tu as ajoutées (F, G, H). Tout est gardé pour la 1.6.0, sauf E. Chaque étiquette de taille indique le travail à prévoir : <span class="tag tag--s">Petit</span> quelques fichiers, <span class="tag tag--m">Moyen</span> une nouvelle partie visible, <span class="tag tag--l">Gros</span> plusieurs parties à relier.</p>
+
+  <section class="feature">
+    <div>
+      <h3>A. Valider un média sans quitter le jeu</h3>
+      <div class="tags"><span class="tag tag--top">Gardé pour la 1.6.0</span><span class="tag tag--top">Priorité 1</span><span class="tag tag--m">Moyen</span></div>
+      <p>Aujourd'hui, un média retenu attend dans la page « En direct » du panneau. Il faut quitter le jeu pour cliquer. Depuis le correctif NSFW d'aujourd'hui, Relay retient plus de médias : ce va-et-vient va arriver plus souvent.</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Une petite fenêtre apparaît dans un coin de ton écran dès qu'un média est retenu.</li>
+        <li>Deux raccourcis clavier, utilisables partout : approuver, refuser.</li>
+        <li>L'aperçu est flouté tant que tu ne passes pas la souris dessus.</li>
+        <li>La fenêtre demande à Windows de ne pas apparaître dans les captures d'écran.</li>
+      </ul>
+      <h4>Limites</h4>
+      <p>Le masquage dans OBS dépend du mode de capture : à tester dans OBS avant de le promettre. Les raccourcis se règlent comme « Passer » et « Panique », qui existent déjà.</p>
+    </div>
+    <div>
+      <p class="cap">Toi seul vois ceci (maquette)</p>
+      <div class="shot">
+        <span class="shot__label">Ton écran de jeu</span>
+        <div class="review">
+          <div class="review__row">
+            <div class="thumb-wrap"><div class="thumb"></div><span>Flouté</span></div>
+            <div><span class="name">Kiro_</span><span class="time">18:42</span><br>GIF retenu : doute sur de la nudité<br><span style="color:var(--muted)">2 autres en attente</span></div>
+          </div>
+          <div class="btns"><span class="btn btn--go">Approuver<kbd>Ctrl Alt A</kbd></span><span class="btn btn--no">Refuser<kbd>Ctrl Alt R</kbd></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div>
+      <h3>B. Pause douce</h3>
+      <div class="tags"><span class="tag tag--top">Gardé pour la 1.6.0</span><span class="tag tag--top">Priorité 2</span><span class="tag tag--s">Petit</span></div>
+      <p>Le bouton « Panique » vide tout et ignore ce qui arrive ensuite : les posts envoyés pendant la pause sont perdus. Il manque une pause qui garde tout.</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Un bouton et un raccourci « Pause » : rien de nouveau ne s'affiche, mais les posts s'accumulent.</li>
+        <li>À la reprise, ils passent dans l'ordre d'arrivée.</li>
+        <li>Utile pour un boss, une cinématique ou un moment sérieux.</li>
+      </ul>
+      <h4>Limites</h4>
+      <p>La file garde au plus 50 éléments, comme la file de modération. Les contrôles (mots, données personnelles, IA) se font à l'arrivée, pas à la reprise.</p>
+    </div>
+    <div>
+      <p class="cap">Barre du haut du panneau (maquette)</p>
+      <div class="bar"><span class="btn btn--no">Panique</span><span class="btn btn--sun">Reprendre<kbd style="border-color:#100c1760">Ctrl Alt P</kbd></span><span><span class="dot dot--warn" style="display:inline-block"></span> En pause depuis 3 min 12 s : 7 posts en attente</span></div>
+      <p class="cap" style="margin-top:14px">Ce que voient les viewers, si tu actives l'option (maquette)</p>
+      <div class="shot" style="aspect-ratio: 16 / 5">
+        <div class="chip" style="right:12px; top:12px">⏸ Relay en pause : 7 en attente</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div>
+      <h3>C. Limite par membre pour les médias</h3>
+      <div class="tags"><span class="tag tag--top">Gardé pour la 1.6.0</span><span class="tag tag--top">Priorité 3</span><span class="tag tag--s">Petit</span></div>
+      <p>Les sons et la musique ont déjà une limite par membre. Les images, GIF et vidéos n'en ont pas : une seule personne peut remplir la file.</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Deux réglages : un délai entre deux médias du même membre, et un nombre maximum en attente.</li>
+        <li>Le post en trop reçoit une réaction ⏳ dans Discord, sans message du bot.</li>
+        <li>Le staff et les membres de confiance ne sont pas limités.</li>
+      </ul>
+      <h4>Limites</h4>
+      <p>Désactivé par défaut pour ne rien changer chez ceux qui mettent à jour.</p>
+    </div>
+    <div>
+      <p class="cap">Page Médias du panneau (maquette)</p>
+      <div class="row"><div><strong>Délai entre deux médias d'un même membre</strong><small>0 pour désactiver.</small></div><span class="num">30 s</span></div>
+      <div class="row"><div><strong>Médias en attente par membre</strong><small>Au-delà, le post n'est pas relayé.</small></div><span class="num">2</span></div>
+      <p class="cap" style="margin-top:14px">Dans Discord (maquette)</p>
+      <div class="discord"><b>Kiro_</b> <span style="color:#949ba4;font-size:12px">18:44</span><br>encore un 😂 <span style="color:#00a8fc">chat.gif</span><br><span class="react">⏳ 1</span></div>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div>
+      <h3>D. « À suivre » à l'écran</h3>
+      <div class="tags"><span class="tag tag--top">Gardé pour la 1.6.0</span><span class="tag tag--s">Petit</span></div>
+      <p>Quand un viewer poste pendant qu'un autre média passe, il ne sait pas si son post a été pris. Certains repostent.</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Une pastille discrète dans OBS : le nombre de médias en attente et les photos des prochains expéditeurs.</li>
+        <li>Elle disparaît quand la file est vide.</li>
+        <li>Elle suit le design choisi et se place comme les cartes de notification.</li>
+      </ul>
+      <h4>Limites</h4>
+      <p>Les médias retenus pour validation ne sont pas comptés : on n'annonce pas ce qui ne passera peut-être pas.</p>
+    </div>
+    <div>
+      <p class="cap">Ce que voient les viewers (maquette)</p>
+      <div class="shot">
+        <span class="shot__label">Source Relay Visual</span>
+        <div class="card" style="right:12px; top:26px; max-width:58%">
+          <span class="avatar"></span>
+          <div><span class="name">Mila</span><span class="time">18:47</span><br>gg pour le boss, c'était propre</div>
+        </div>
+        <div class="chip" style="left:12px; bottom:12px"><span class="avatar avatar--b"></span><span class="avatar avatar--c"></span><span class="avatar"></span> À suivre : 3 médias</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div>
+      <h3>E. Bilan du stream et générique de fin</h3>
+      <div class="tags"><span class="tag tag--s">Version suivante</span><span class="tag tag--l">Gros</span></div>
+      <p>L'historique garde 50 éléments et s'efface à la fermeture. Rien ne résume le live, et rien ne remercie ceux qui ont participé.</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Relay compte pendant la session : médias, messages, sons, musiques, et qui les a envoyés.</li>
+        <li>Un bouton « Générique » affiche dans OBS la liste des participants, qui défile.</li>
+        <li>Le bilan reste lisible dans le panneau après le live.</li>
+      </ul>
+      <h4>Limites</h4>
+      <p>Les compteurs restent sur ton PC. Un membre refusé ou bloqué n'apparaît pas. À faire après A, B et C.</p>
+    </div>
+    <div>
+      <p class="cap">Ce que voient les viewers (maquette)</p>
+      <div class="shot">
+        <div class="credits">
+          <h5>Merci pour ce live</h5>
+          <ul>
+            <li><b>Mila</b> <em>12 médias, 31 messages</em></li>
+            <li><b>Kiro_</b> <em>9 médias, 4 sons</em></li>
+            <li><b>Tomoe</b> <em>6 musiques</em></li>
+            <li><b>Sacha</b> <em>18 messages</em></li>
+            <li><em>et 23 autres</em></li>
+          </ul>
+        </div>
+      </div>
+      <div class="tiles"><div class="tile"><b>42</b>médias</div><div class="tile"><b>118</b>messages</div><div class="tile"><b>9</b>sons</div><div class="tile"><b>14</b>musiques</div></div>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div>
+      <h3>F. Game Troll</h3>
+      <div class="tags"><span class="tag tag--top">Demandé par toi</span><span class="tag tag--l">Gros</span><span class="tag tag--l">Sensible</span></div>
+      <p>Les viewers déclenchent une petite action dans ton jeu depuis Discord : te faire avancer, sauter, secouer la souris. Chaque troll a son propre délai. Relay appuie sur les touches à ta place : ce serait la première fonction qui agit sur ton PC, et plus seulement sur l'écran.</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Tu crées ta liste de trolls dans le panneau : un nom, une action, une durée, un délai.</li>
+        <li>Un viewer tape <code>/relay troll</code> puis choisit dans la liste que Discord propose : avancer, sauter, secouer la souris, roulette… La liste montre seulement les trolls que tu as activés, avec les noms que tu leur as donnés. Même principe que <code>/relay reaction</code>, qui existe déjà : salons et rôles autorisés, délai global, délai par membre.</li>
+        <li>Une carte dans OBS dit qui a fait quoi.</li>
+        <li><strong>La roulette</strong> : <code>/relay troll roulette</code> tire un troll au hasard dans ta liste. C'est le seul endroit où Alt+F4 peut tomber, avec 1 chance sur 100 au départ. Un troll demandé par son nom ne ferme jamais le jeu.</li>
+        <li>Quand Alt+F4 tombe, un compte à rebours de 5 secondes s'affiche et ton raccourci Panique l'annule. Aucune limite par stream (ton choix) : il peut tomber plusieurs fois.</li>
+        <li>Abuser de la roulette allonge l'attente et fait chuter la chance d'Alt+F4. Les chiffres sont plus bas.</li>
+      </ul>
+      <h4>Garde-fous prévus</h4>
+      <ul>
+        <li>Désactivé par défaut, et désarmé à chaque fermeture de Relay. Option : seulement quand OBS est en live, ce que Relay sait déjà demander à OBS.</li>
+        <li>N'agit que si la fenêtre au premier plan est un jeu que tu as choisi. Sinon le troll est refusé et son délai n'est pas consommé. Jamais dans Discord, le navigateur ou OBS.</li>
+        <li>Les viewers choisissent dans ta liste. Jamais de touche ni de texte libre.</li>
+        <li>Touches permises : lettres, chiffres, flèches, espace, Maj, Ctrl, Tab, Échap. Pas de touche Windows, pas d'Alt+Tab, pas de clic de souris dans la première version.</li>
+        <li>5 secondes au plus par action. Les touches sont relâchées à la fin, à la panique et à la fermeture.</li>
+        <li>Le raccourci Panique arrête tout et désarme.</li>
+        <li>Chaque troll est noté dans le journal : qui, quoi, quand.</li>
+      </ul>
+      <h4>Limites et risques</h4>
+      <ul>
+        <li><strong>Anti-triche.</strong> Un jeu en ligne protégé peut ignorer ces appuis, ou les prendre pour de la triche et sanctionner ton compte. À réserver aux jeux solo. Relay l'écrirait en clair avant d'armer.</li>
+        <li><strong>Alt+F4 ferme le jeu sans sauvegarder.</strong> La progression non sauvegardée est perdue. En partie en ligne, c'est un abandon. Sans limite par stream, cela peut arriver plusieurs fois dans la soirée.</li>
+        <li>Un jeu lancé en administrateur ne reçoit pas les appuis d'un Relay normal. Relay ne sera pas lancé en administrateur.</li>
+        <li>Si Relay plante pendant une action, une touche peut rester enfoncée : appuyer une fois dessus la débloque.</li>
+        <li>Rien n'est testé : il faudra essayer sur deux ou trois de tes jeux avant de promettre que ça marche.</li>
+      </ul>
+    </div>
+    <div>
+      <p class="cap">Ce que voient les viewers (maquette)</p>
+      <div class="shot">
+        <span class="shot__label">Source Relay Visual</span>
+        <div class="card" style="right:12px; top:26px; max-width:60%">
+          <span class="avatar avatar--b"></span>
+          <div><span class="name">Kiro_</span><span class="time">troll</span><br>te fait avancer pendant 2 s</div>
+        </div>
+        <div class="chip" style="left:50%; bottom:14px; transform:translateX(-50%); border-color:var(--bad); white-space:nowrap"><span class="avatar"></span> Roulette : Mila ferme le jeu dans <b style="font-size:16px">4</b> s</div>
+      </div>
+      <p class="cap" style="margin-top:14px">Nouvelle page Game Troll du panneau (maquette)</p>
+      <div class="row">
+        <div><strong>Game Troll armé</strong>
+          <small>Se désarme quand Relay se ferme.</small>
+          <div class="status"><span class="dot"></span>Jeu autorisé au premier plan : hollow_knight.exe</div>
+        </div><span class="toggle"></span>
+      </div>
+      <div class="row"><div><strong>Avancer</strong><small>Touche Z tenue 2 s</small></div><span class="num">60 s</span></div>
+      <div class="row"><div><strong>Sauter</strong><small>Touche Espace</small></div><span class="num">30 s</span></div>
+      <div class="row"><div><strong>Secouer la souris</strong><small>Pendant 2 s, sans clic</small></div><span class="num">90 s</span></div>
+      <div class="row" style="border-color:#6e3434"><div><strong>Roulette</strong><small>Tire un troll au hasard. Alt+F4 possible : 1 sur 100, divisé par 2 à chaque tirage récent. À activer séparément.</small></div><span class="num">60 s</span></div>
+      <p class="cap" style="margin-top:14px">Dans Discord (maquette)</p>
+      <div class="discord"><b>Kiro_</b> a utilisé <span style="color:#00a8fc">/relay troll avancer</span><br><span style="color:#949ba4">Toi seul vois ceci :</span> C'est parti. Prochain « Avancer » dans 60 s.</div>
+    </div>
+  </section>
+
+  <div class="box" style="margin-top:22px">
+    <h3>F. Catalogue de trolls</h3>
+    <p class="cap">Tu actives ceux que tu veux, et tu règles pour chacun la touche, la durée et le délai. Les trolls d'écran n'envoient aucune touche : ils marchent sur tous les jeux, sans risque anti-triche.</p>
+    <table>
+      <thead><tr><th>Troll</th><th>Ce que Relay fait</th><th>Ce que ça donne en live</th></tr></thead>
+      <tbody>
+        <tr><th colspan="3">Clavier</th></tr>
+        <tr><td>Avancer, reculer, pas de côté</td><td>Tient une touche de déplacement 1 à 5 s.</td><td>Ton personnage part tout seul, souvent vers le vide.</td></tr>
+        <tr><td>Sauter</td><td>Un appui sur la touche de saut.</td><td>Un saut au mauvais moment.</td></tr>
+        <tr><td>Danse</td><td>Alterne accroupi et debout pendant 2 s.</td><td>Ton personnage s'agite sur place.</td></tr>
+        <tr><td>Pause surprise</td><td>Un appui sur Échap, ou sur ta touche de carte ou d'inventaire.</td><td>Un menu s'ouvre en plein combat.</td></tr>
+        <tr><td>Changement d'arme</td><td>Un appui sur un chiffre tiré au hasard parmi ceux que tu donnes.</td><td>Tu te retrouves avec la mauvaise arme en main.</td></tr>
+        <tr><td>Lâcher l'objet</td><td>Un appui sur la touche que tu choisis.</td><td>Ton objet tombe par terre.</td></tr>
+        <tr><th colspan="3">Souris, sans clic</th></tr>
+        <tr><td>Secouer la souris</td><td>Petits mouvements au hasard pendant 2 s.</td><td>Ta visée tremble.</td></tr>
+        <tr><td>Regarder le ciel</td><td>Un mouvement vers le haut, ou vers le bas.</td><td>La caméra part vers le ciel ou vers tes pieds.</td></tr>
+        <tr><td>Demi-tour</td><td>Un mouvement horizontal, d'une distance que tu règles.</td><td>Tu te retournes d'un coup. La distance dépend de ta sensibilité : à régler par jeu.</td></tr>
+        <tr><td>Toupie</td><td>Un mouvement horizontal continu pendant 2 s.</td><td>Tu tournes sur toi-même.</td></tr>
+        <tr><td>Molette folle</td><td>Fait tourner la molette pendant 2 s.</td><td>Tes armes ou ton zoom défilent.</td></tr>
+        <tr><th colspan="3">Écran, sans toucher au jeu</th></tr>
+        <tr><td>Tache d'encre</td><td>Une tache couvre une partie de ton écran pendant 5 s, dans une fenêtre Relay au-dessus du jeu.</td><td>Tu joues à moitié à l'aveugle. Les viewers voient la tache aussi.</td></tr>
+        <tr><td>Pluie d'emojis</td><td>Des emojis tombent sur ton écran pendant 5 s.</td><td>Une gêne légère, visible de tous.</td></tr>
+        <tr><td>Fausse alerte</td><td>Une fausse fenêtre « Connexion perdue » pendant 3 s, sans son.</td><td>Deux secondes de panique, puis rien.</td></tr>
+        <tr><th colspan="3">Roulette</th></tr>
+        <tr><td>Roulette</td><td>Tire un des trolls activés. Très rarement : Alt+F4, après un compte à rebours de 5 s annulable.</td><td>Personne ne sait ce qui va tomber, toi non plus.</td></tr>
+      </tbody>
+    </table>
+    <h4>Écartés pour l'instant</h4>
+    <ul>
+      <li><strong>Clics de souris</strong> : dans un menu, un clic peut acheter ou supprimer quelque chose.</li>
+      <li><strong>Bloquer ou inverser tes touches</strong> : il faudrait intercepter ton clavier, ce que les anti-triche et les antivirus traitent comme un logiciel espion.</li>
+      <li><strong>Couper le son du jeu, ralentir la souris</strong> : cela change un réglage de Windows, qui resterait changé si Relay plantait.</li>
+      <li><strong>Écrans qui clignotent</strong> : risque pour les personnes photosensibles.</li>
+    </ul>
+    <p class="cap">Les trolls d'écran ne se voient pas sur un jeu en plein écran exclusif : il faut le mode fenêtré sans bordure. Non testé.</p>
+  </div>
+
+  <div class="two">
+    <div class="box">
+      <h3>F. La roulette en chiffres</h3>
+      <p>Trois règles, toutes réglables. « Récent » veut dire : dans les 10 dernières minutes.</p>
+      <ol>
+        <li><strong>Délai global</strong> : 60 secondes entre deux tirages, tous viewers confondus.</li>
+        <li><strong>Délai par membre</strong> : 2 minutes, doublé à chaque tirage récent du même membre. 2 min, puis 4, puis 8.</li>
+        <li><strong>Chance d'Alt+F4</strong> : 1 sur 100, divisée par 2 à chaque tirage récent, tous viewers confondus.</li>
+      </ol>
+      <p style="margin:10px 0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); font:14px Consolas, monospace">chance = 1 % ÷ 2<sup>n</sup> &nbsp; (n = tirages des 10 dernières minutes)</p>
+      <table>
+        <thead><tr><th>Tirages récents</th><th>Chance d'Alt+F4 à ce tirage</th></tr></thead>
+        <tbody>
+          <tr><td>0</td><td>1 sur 100</td></tr>
+          <tr><td>1</td><td>1 sur 200</td></tr>
+          <tr><td>2</td><td>1 sur 400</td></tr>
+          <tr><td>3</td><td>1 sur 800</td></tr>
+          <tr><td>5</td><td>1 sur 3 200</td></tr>
+          <tr><td>10</td><td>1 sur 102 400</td></tr>
+        </tbody>
+      </table>
+      <h4>Pourquoi le spam ne paie pas</h4>
+      <p>Chaque tirage vaut la moitié du précédent : 1 % + 0,5 % + 0,25 %… ne dépasse jamais 2 %. Dix minutes de tirages en rafale ont donc moins de 2 % de chances de fermer le jeu, et trois heures de spam continu 2,3 %. Dix minutes de calme remettent la chance à 1 sur 100.</p>
+    </div>
+    <div class="box">
+      <h3>Sur un stream de 3 heures</h3>
+      <p class="cap">Chance qu'Alt+F4 tombe au moins une fois. Calculé, pas observé.</p>
+      <table>
+        <thead><tr><th>Comportement du chat</th><th>Tirages</th><th>Alt+F4 au moins une fois</th></tr></thead>
+        <tbody>
+          <tr><td>Calme : 1 tirage toutes les 10 min</td><td>18</td><td>16,6 %</td></tr>
+          <tr><td>Actif : 1 toutes les 5 min</td><td>36</td><td>16,9 %</td></tr>
+          <tr><td>Spam : 1 par minute, le maximum</td><td>180</td><td>2,3 %</td></tr>
+          <tr><td>Spam, sans la règle 3</td><td>180</td><td>83,6 %</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:10px">Le chat patient a plus de chances que le chat qui spamme. Sans limite par stream, un stream calme voit Alt+F4 tomber environ une fois sur six.</p>
+      <p class="cap" style="margin-top:14px">Ce que voient les viewers pendant un tirage (maquette)</p>
+      <div class="shot" style="aspect-ratio: 16 / 6">
+        <span class="shot__label">Source Relay Visual</span>
+        <div class="chip" style="left:50%; top:50%; transform:translate(-50%,-50%); gap:0; padding:0; overflow:hidden; white-space:nowrap">
+          <span style="padding:7px 10px; color:var(--muted)">Toupie</span>
+          <span style="padding:7px 10px; color:var(--muted)">Alt+F4</span>
+          <span style="padding:7px 12px; background:var(--sun); color:#100c17; font-weight:700">Tache d'encre</span>
+          <span style="padding:7px 10px; color:var(--muted)">Sauter</span>
+          <span style="padding:7px 10px; color:var(--muted)">Demi-tour</span>
+        </div>
+        <div class="chip" style="left:12px; bottom:10px; font-size:12px"><span class="avatar avatar--c"></span> Tomoe lance la roulette. Alt+F4 : 1 sur 400</div>
+      </div>
+    </div>
+  </div>
+
+  <section class="feature">
+    <div>
+      <h3>G. Sondage en direct</h3>
+      <div class="tags"><span class="tag tag--top">Gardé pour la 1.6.0</span><span class="tag tag--m">Moyen</span><span class="tag tag--s">Avis : convient</span></div>
+      <p>Tu poses une question, les viewers votent dans Discord en un clic, et les barres bougent en direct sur le stream. « Quel boss ensuite ? », « On continue ou on change de jeu ? »</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Tu lances le sondage depuis la page « En direct » du panneau, ou avec <code>/relay poll</code> : une question, 2 à 4 réponses, une durée.</li>
+        <li>Le bot poste un message dans le salon Relay, avec un bouton par réponse. Un vote par membre, modifiable jusqu'à la fin.</li>
+        <li>Une carte dans OBS montre la question, les barres, le nombre de votes et le temps restant.</li>
+        <li>À la fin, la réponse gagnante reste affichée 10 secondes, et le message Discord garde le résultat.</li>
+      </ul>
+      <h4>Pourquoi ça convient</h4>
+      <ul>
+        <li>Relay sait déjà gérer des boutons Discord (ceux de la musique) et afficher des cartes dans OBS : on réutilise les deux.</li>
+        <li>Rien n'agit sur ton PC, aucune nouvelle dépendance, aucune demande payante à l'IA.</li>
+        <li>C'est utile à chaque stream, contrairement au Game Troll qui dépend du jeu.</li>
+      </ul>
+      <h4>Limites</h4>
+      <ul>
+        <li>Seuls les membres du Discord votent, pas le chat Twitch ou YouTube.</li>
+        <li>Un seul sondage à la fois. Les votes ne sont pas affichés par nom.</li>
+        <li>Discord exige une réponse à chaque clic en moins de 3 secondes. Les boutons de musique ont déjà ce point faible (section 4) : à régler avant.</li>
+        <li>Le nettoyage 24 h supprime le message du sondage comme les autres.</li>
+      </ul>
+      <h4>Écartée en la comparant</h4>
+      <p>Des points gagnés en regardant, à dépenser en trolls : ne convient pas pour la 1.6.0. Il faudrait garder un compte par membre entre les streams, et Relay ne garde aujourd'hui rien sur les membres.</p>
+    </div>
+    <div>
+      <p class="cap">Ce que voient les viewers (maquette)</p>
+      <div class="shot">
+        <span class="shot__label">Source Relay Visual</span>
+        <div class="card" style="left:12px; bottom:12px; width:62%; display:block; padding:12px">
+          <div style="font-weight:700; margin-bottom:8px">Quel boss ensuite ?</div>
+          <div style="position:relative; margin-bottom:5px; padding:4px 8px; border-radius:6px; background:var(--raised); overflow:hidden"><span style="position:absolute; inset:0 43% 0 0; background:linear-gradient(120deg, #a8552f, #a8437a 52%, #6d55a0)"></span><span style="position:relative; display:flex; justify-content:space-between; font-weight:700"><span>Le dragon</span><span>57 %</span></span></div>
+          <div style="position:relative; margin-bottom:5px; padding:4px 8px; border-radius:6px; background:var(--raised); overflow:hidden"><span style="position:absolute; inset:0 69% 0 0; background:#5a4a6b"></span><span style="position:relative; display:flex; justify-content:space-between"><span>La sorcière</span><span>31 %</span></span></div>
+          <div style="position:relative; margin-bottom:8px; padding:4px 8px; border-radius:6px; background:var(--raised); overflow:hidden"><span style="position:absolute; inset:0 88% 0 0; background:#5a4a6b"></span><span style="position:relative; display:flex; justify-content:space-between"><span>On explore</span><span>12 %</span></span></div>
+          <div style="display:flex; justify-content:space-between; color:var(--muted); font-size:12px"><span>42 votes</span><span>0:38</span></div>
+        </div>
+      </div>
+      <p class="cap" style="margin-top:14px">Dans Discord (maquette)</p>
+      <div class="discord"><b>Relay</b> <span style="background:#5865f2; color:#fff; font-size:11px; padding:0 4px; border-radius:3px">APP</span><br><b>Quel boss ensuite ?</b> Fin dans 38 s.<br>
+        <span class="react" style="background:#4e5058; border-color:#4e5058">Le dragon</span> <span class="react" style="background:#4e5058; border-color:#4e5058">La sorcière</span> <span class="react" style="background:#4e5058; border-color:#4e5058">On explore</span></div>
+      <p class="cap" style="margin-top:14px">Page « En direct » du panneau (maquette)</p>
+      <div class="row"><div><strong>Question</strong><small>Quel boss ensuite ?</small></div><span class="num">1 min</span></div>
+      <div class="row"><div><strong>Réponses</strong><small>Le dragon, La sorcière, On explore</small></div><span class="btn btn--sun" style="flex:none">Lancer</span></div>
+    </div>
+  </section>
+
+  <section class="feature">
+    <div>
+      <h3>H. Message vedette</h3>
+      <div class="tags"><span class="tag tag--top">Gardé pour la 1.6.0</span><span class="tag tag--m">Moyen</span><span class="tag tag--s">Avis : convient</span></div>
+      <p>Toi ou un modérateur faites un clic droit sur n'importe quel message Discord, puis « Afficher sur le stream ». Le message apparaît en grand à l'écran. Pratique pour répondre à une question, ou montrer une bonne blague du chat.</p>
+      <h4>Ce que ça donne</h4>
+      <ul>
+        <li>Clic droit sur un message, « Applications », « Afficher sur le stream ». Sur téléphone : appui long.</li>
+        <li>Le message passe devant la file et s'affiche dans une carte plus grande, 20 secondes par défaut.</li>
+        <li>Il marche depuis tous les salons du serveur, pas seulement le salon Relay.</li>
+        <li>Le raccourci « Passer » le retire. Un deuxième message vedette remplace le premier.</li>
+      </ul>
+      <h4>Pourquoi ça convient</h4>
+      <ul>
+        <li>C'est le cœur de Relay : un message Discord qui arrive à l'écran. Ici quelqu'un le choisit, au lieu de tout laisser passer.</li>
+        <li>Relay sait déjà garder un message à l'écran (le bouton « Épingler » du panneau) : on réutilise ce mécanisme.</li>
+        <li>Tes modérateurs peuvent t'aider sans toucher à ton PC.</li>
+      </ul>
+      <h4>Limites</h4>
+      <ul>
+        <li>Texte seulement dans la première version : l'image d'un message n'est pas affichée par ce chemin.</li>
+        <li>Le texte passe les mêmes filtres que les autres (mots, données personnelles), même choisi par un modérateur.</li>
+        <li>Réservé aux rôles que tu choisis. Par défaut : toi et ceux qui ont « Gérer les messages ».</li>
+        <li>Relay n'a encore aucune commande de ce type (clic droit) : c'est une première, à tester sur ordinateur et sur téléphone.</li>
+      </ul>
+      <h4>Écartée en la comparant</h4>
+      <p>Un compte à rebours à l'écran (« Pause : retour dans 5:00 ») : ne convient pas, OBS sait déjà le faire avec un script fourni.</p>
+    </div>
+    <div>
+      <p class="cap">Dans Discord (maquette)</p>
+      <div class="discord"><b>Sacha</b> <span style="color:#949ba4;font-size:12px">19:12</span><br>Tu conseilles quel build pour débuter ?
+        <div style="margin-top:8px; width:230px; padding:6px; border-radius:6px; background:#111214; font-size:12.5px">
+          <div style="padding:5px 8px; color:#b5bac1">Répondre</div>
+          <div style="padding:5px 8px; color:#b5bac1">Applications ›</div>
+          <div style="padding:5px 8px; border-radius:4px; background:#5865f2; color:#fff; font-weight:600">Afficher sur le stream</div>
+        </div>
+      </div>
+      <p class="cap" style="margin-top:14px">Ce que voient les viewers (maquette)</p>
+      <div class="shot">
+        <span class="shot__label">Source Relay Visual</span>
+        <div class="card" style="left:8%; right:8%; bottom:14px; grid-template-columns:40px 1fr; padding:12px 14px; border-color:var(--pink)">
+          <span class="avatar avatar--c" style="width:40px; height:40px"></span>
+          <div><span class="name">Sacha</span><span class="time">Message vedette</span><div style="font-size:15px; font-weight:600; margin-top:3px">Tu conseilles quel build pour débuter ?</div></div>
+        </div>
+      </div>
+      <p class="cap" style="margin-top:14px">Page Messages du panneau (maquette)</p>
+      <div class="row"><div><strong>Message vedette</strong><small>Rôles autorisés : Modérateur, VIP</small></div><span class="num">20 s</span></div>
+    </div>
+  </section>
+
+  <h2 id="cleanup">2. « Supprimer les messages du salon Relay après 24 heures »</h2>
+  <p class="lead">Pourquoi ça ne marche pas à 100 %, ce qui a été vu sur ton PC, et ce qu'on change. Tout vient d'un seul fichier : <code>src-tauri/src/channel_cleanup.rs</code>.</p>
+
+  <table>
+    <thead><tr><th>Cause</th><th>Ce qui se passe</th><th>Preuve</th></tr></thead>
+    <tbody>
+      <tr><td>1. Le message protégé</td><td>Avant chaque passage, Relay vérifie que le message de bienvenue protégé existe. Au moindre échec (message supprimé, coupure réseau, Discord lent), tout le nettoyage s'arrête, et recommence à échouer toutes les 5 minutes.</td><td><span class="seen">Vu chez toi</span> : 3 alertes le 3 décembre entre 17:27 et 17:37. Le champ est vide depuis, et l'alerte n'est plus revenue. Lignes 93 à 99.</td></tr>
+      <tr><td>2. Une erreur bloque la suite</td><td>Relay supprime du plus récent au plus ancien et s'arrête à la première suppression refusée. Au passage suivant il repart du même endroit : si ce message reste impossible à supprimer, tout ce qui est plus ancien reste pour toujours.</td><td><span class="sure">Lu dans le code</span>, lignes 130 à 135. Pas reproduit sur ton salon.</td></tr>
+      <tr><td>3. Aucun retour</td><td>Un passage réussi ne laisse aucune trace. Une erreur va dans une case d'état que 24 autres endroits du code écrivent aussi : elle peut être effacée par autre chose, ou rester affichée après réparation.</td><td><span class="sure">Lu dans le code</span>, ligne 160. Je ne peux pas dire, avec ton journal, si les passages d'aujourd'hui ont supprimé quelque chose.</td></tr>
+      <tr><td>4. Lent</td><td>Un message à la fois, avec une pause, 1000 messages examinés au plus par passage, un passage toutes les 5 minutes. Le premier passage attend 5 minutes après le lancement.</td><td><span class="sure">Lu dans le code</span>, lignes 102 à 132. Le délai du premier passage est <span class="maybe">probable</span>, pas mesuré.</td></tr>
+      <tr><td>5. Les messages épinglés</td><td>Un message épinglé dans Discord est supprimé comme les autres. Un seul message peut être protégé, par son identifiant.</td><td><span class="sure">Lu dans le code</span>, lignes 119 à 125.</td></tr>
+      <tr><td>6. Relay fermé</td><td>Le nettoyage tourne seulement quand Relay est ouvert et le bot connecté. Un message peut donc vivre plus de 24 heures, jusqu'au prochain lancement.</td><td>Voulu, mais jamais dit dans le panneau.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="two">
+    <div class="box">
+      <h3>Ce qu'on change</h3>
+      <ol>
+        <li><strong>Une erreur ne bloque plus rien.</strong> Message déjà supprimé : compté comme fait. Autre refus : on le saute, on continue, on le signale à la fin.</li>
+        <li><strong>Épinglé dans Discord = jamais supprimé.</strong> Plus d'identifiant à copier, plus de vérification fragile. Le champ « message protégé » disparaît (décidé).</li>
+        <li><strong>Suppression par paquets de 100</strong> pour les messages de moins de 14 jours. La commande <code>/relay clear</code> le fait déjà : on réutilise son code.</li>
+        <li><strong>Premier passage 30 secondes après la connexion</strong> du bot, puis toutes les 5 minutes.</li>
+        <li><strong>Un état visible</strong> sous l'interrupteur, et un bouton « Nettoyer maintenant ».</li>
+        <li><strong>Une ligne dans le journal</strong> par passage qui supprime quelque chose : le nombre, jamais le contenu.</li>
+      </ol>
+      <h4>Comment on vérifie</h4>
+      <p>Un test automatique par règle (erreur sautée, message épinglé gardé, message de 23 h 59 gardé). Puis un essai réel sur un salon de test avec toi, avant de toucher au vrai salon.</p>
+      <h4>Ce qui restera vrai</h4>
+      <p>Relay fermé, rien n'est supprimé. Les messages de plus de 14 jours partent un par un : c'est une règle de Discord.</p>
+    </div>
+    <div class="box">
+      <p class="cap">Page Discord du panneau, après le correctif (maquette)</p>
+      <div class="row">
+        <div><strong>Supprimer les messages du salon Relay après 24 heures</strong>
+          <small>Quand Relay est ouvert. Les messages épinglés dans Discord sont gardés.</small>
+          <div class="status"><span class="dot"></span>Dernier passage à 18:20 : 14 messages supprimés. Prochain dans 4 min.</div>
+        </div><span class="toggle"></span>
+      </div>
+      <div class="btns" style="margin:0 0 14px"><span class="btn">Nettoyer maintenant</span></div>
+      <p class="cap">Quand quelque chose ne va pas (maquette)</p>
+      <div class="row">
+        <div><strong>Supprimer les messages du salon Relay après 24 heures</strong>
+          <div class="status"><span class="dot dot--bad"></span>Arrêté à 18:25 : le bot n'a pas la permission « Gérer les messages » dans ce salon.</div>
+        </div><span class="toggle"></span>
+      </div>
+      <div class="row">
+        <div><strong>Supprimer les messages du salon Relay après 24 heures</strong>
+          <div class="status"><span class="dot dot--warn"></span>Passage de 18:25 : 12 supprimés, 1 message refusé par Discord et laissé en place.</div>
+        </div><span class="toggle"></span>
+      </div>
+    </div>
+  </div>
+
+  <h2 id="improve">3. Améliorations et retraits</h2>
+  <div class="two">
+    <div class="box">
+      <h3>À améliorer</h3>
+      <ul>
+        <li><strong>Widget de notification : la fenêtre grandit avec le message.</strong> Aujourd'hui le texte rétrécit jusqu'à environ 8,5 px puis est coupé en bas. La fenêtre s'agrandirait jusqu'à une hauteur maximale que tu choisis.</li>
+        <li><strong>Cartes OBS : une hauteur maximale.</strong> Depuis aujourd'hui la carte montre tout le message. Sans limite de caractères, un très long message fait une carte très haute.</li>
+        <li><strong>Vérification IA : garder une trace des médias acceptés.</strong> Seuls les refus sont notés. On n'a pas pu prouver par où le GIF de 17:46 était passé. On noterait la décision et les scores pendant 24 heures, jamais l'image.</li>
+        <li><strong>Vérification IA : option « vérifier aussi les membres de confiance ».</strong> Aujourd'hui tes 6 membres de confiance et le staff ne sont jamais vérifiés. Décidé : un interrupteur dans Protection, éteint par défaut.</li>
+        <li><strong>Filtre de mots sur les médias.</strong> Chez toi il est coupé pour les médias. Le panneau le dirait clairement à côté de la vérification d'images.</li>
+        <li><strong>Historique qui survit à la fermeture.</strong> Aujourd'hui : 50 éléments, perdus en quittant. Nécessaire pour le bilan (idée E).</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>À retirer</h3>
+      <p class="cap">Chaque retrait casse quelque chose pour quelqu'un. Décidé : le champ part en 1.6.0, les deux autres préviennent d'abord.</p>
+      <ul>
+        <li><strong>Le champ « message de bienvenue protégé »</strong> du salon Relay, remplacé par les messages épinglés (section 2).</li>
+        <li><strong>L'ancien salon « messages »</strong> d'avant la fusion des salons, avec son nettoyage et sa question au lancement. Il revient encore à chaque lancement : c'est un défaut connu. La 1.6.0 prévient et corrige cette question qui revient ; le retrait se fait à la version suivante.</li>
+        <li><strong>Les anciennes adresses OBS</strong> (<code>/medias</code>, <code>/audios</code>, <code>/stickers</code>, <code>/notifications</code>, <code>/youtube</code>), remplacées par Relay Visual et Relay Audio. Décidé : la 1.6.0 prévient dans le panneau quand une ancienne adresse est utilisée, et le retrait se fait à la version suivante.</li>
+      </ul>
+      <h3 style="margin-top:16px">À ne pas faire</h3>
+      <ul>
+        <li>Étendre le nettoyage 24 h aux salons d'autres serveurs : tu n'en as aucun, personne ne l'a demandé.</li>
+        <li>Une adresse locale pour Stream Deck : les raccourcis clavier font déjà le travail.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2 id="stability">4. Stabilité, vitesse, délais et garde-fous</h2>
+  <p class="lead">Rien n'a été chronométré : cette liste vient de la lecture du code. <span class="sure">Vérifié</span> veut dire que j'ai relu moi-même les lignes citées. <span class="maybe">Relevé</span> veut dire que l'audit du code l'a trouvé et que je ne l'ai pas relu ligne par ligne. <span class="seen">Probable</span> veut dire que le code le permet mais que l'effet n'a pas été observé.</p>
+
+  <table>
+    <thead><tr><th>Ce que tu peux ressentir</th><th>Pourquoi</th><th>Ce qu'on change</th></tr></thead>
+    <tbody>
+      <tr><th colspan="3">Délais d'affichage</th></tr>
+      <tr><td>Texte en retard</td><td>Un message avec du texte et une image : la notification du texte attend la fin des contrôles de l'image. Dans le pire cas, plusieurs dizaines de secondes (GIF : jusqu'à 45 s). <span class="sure">Vérifié</span>, <code>bot/relay_channel.rs:436</code>.</td><td>La notification part tout de suite, sauf quand tu as choisi d'afficher le texte sous le média.</td></tr>
+      <tr><td>Médias dans le désordre</td><td>Chaque média a 20 secondes pour être prêt, mais le compte à rebours démarre avant qu'il ait une des 2 places de traitement. Quand plusieurs arrivent ensemble, certains sont déclassés. <span class="seen">Probable</span>, <code>relay_channel.rs:225-240</code>.</td><td>Le compte à rebours démarre quand le traitement commence.</td></tr>
+      <tr><td>Média qui reste trop longtemps</td><td>La durée d'affichage est comptée par la page OBS, pas par Relay. Une source cachée dans OBS compte plus lentement. <span class="seen">Probable</span>, <code>overlay/overlay.js</code>.</td><td>Relay envoie l'heure de fin avec le média, comme il le fait déjà pour les sons.</td></tr>
+      <tr><td>Réglage « en live » figé</td><td>Relay demande à OBS chaque seconde si le stream est lancé. Si OBS ne répond pas, cette vérification peut bloquer environ 20 secondes. <span class="maybe">Relevé</span>, <code>moderation/live.rs:22</code>.</td><td>Une seule vérification à la fois, avec une limite de temps globale.</td></tr>
+
+      <tr><th colspan="3">Chargement</th></tr>
+      <tr><td>Fenêtre lente au lancement</td><td>Relay prépare l'icône de la barre des tâches, la bibliothèque et le journal avant d'afficher la fenêtre. Ensuite il démarre le serveur, les widgets puis le bot, l'un après l'autre. <span class="maybe">Relevé</span>, <code>lib.rs:141-207</code>.</td><td>La fenêtre d'abord, le bot en même temps que les widgets.</td></tr>
+      <tr><td>Panneau lent à rouvrir</td><td>Le panneau est détruit 5 secondes après sa fermeture. Chaque ouverture recharge environ 500 Ko de page et les 13 langues (1,1 Mo) alors qu'une seule sert. <span class="maybe">Relevé</span>, <code>lib.rs:97</code>.</td><td>Charger seulement ta langue, avec l'anglais en secours.</td></tr>
+      <tr><td>Fichier de réglages réécrit sans raison</td><td>Relay réécrit <code>config.json</code> et sa copie à chaque demande, même si rien n'a changé : à chaque ouverture du panneau, à chaque déplacement de widget, y compris ceux que Windows déclenche seul. <span class="sure">Vérifié</span>, <code>state.rs:340-349</code>.</td><td>Ne rien écrire quand les réglages sont identiques.</td></tr>
+
+      <tr><th colspan="3">Garde-fous</th></tr>
+      <tr><td>« Connecté » alors que non</td><td>Pendant une coupure de Discord, le panneau continue d'afficher le bot comme connecté. <span class="sure">Vérifié</span> : aucun suivi de l'état de la connexion dans <code>bot.rs</code>.</td><td>Afficher l'état réel, et noter les coupures dans le journal.</td></tr>
+      <tr><td>Erreur qui reste ou qui disparaît</td><td>Une seule case pour toutes les erreurs, écrite depuis 24 endroits. Une erreur réglée reste affichée, ou une erreur en cours est remplacée par une autre. <span class="sure">Vérifié</span>.</td><td>Une liste d'alertes datées, une par fonction, effacée quand la fonction remarche.</td></tr>
+      <tr><td>Plantage invisible</td><td>Le journal note chaque démarrage, jamais la fermeture. Un plantage et une fermeture normale se ressemblent. <span class="sure">Vérifié</span>, <code>lib.rs:112</code> et <code>1329</code>.</td><td>Noter la fermeture. Au lancement suivant, prévenir si la session d'avant n'a pas fini proprement.</td></tr>
+      <tr><td>Source OBS vide</td><td>Si OBS charge la source avant que Relay soit lancé, la page d'erreur ne se recharge jamais seule. <span class="seen">Probable</span>.</td><td>Au démarrage, Relay demande à OBS de recharger ses sources.</td></tr>
+      <tr><td>Widget introuvable</td><td>Un widget placé sur un écran débranché reste hors de l'écran. <span class="seen">Probable</span>, <code>widget.rs:302</code>.</td><td>Le ramener à l'écran quand la disposition des écrans change.</td></tr>
+      <tr><td>Page muette après une veille</td><td>Relay ne vérifie pas que les pages OBS sont encore là : il le découvre au prochain envoi. <span class="seen">Probable</span>, <code>server.rs:695</code>.</td><td>Un signal toutes les 20 secondes, et fermeture si la page ne répond pas.</td></tr>
+      <tr><td>PC chargé pendant un GIF</td><td>Quand l'analyse d'un GIF dépasse son délai, Relay libère la place alors que FFmpeg tourne encore : deux analyses peuvent tourner ensemble. <span class="maybe">Relevé</span>, <code>privacy.rs:943</code>.</td><td>Garder la place jusqu'à la fin réelle de FFmpeg.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="two">
+    <div class="box">
+      <h3>Mesurer avant de corriger</h3>
+      <p>Aucun des délais ci-dessus n'a été mesuré. Première étape : Relay note dans son journal trois durées, sans aucun contenu.</p>
+      <ul>
+        <li>Lancement : jusqu'à la fenêtre, puis jusqu'au bot connecté.</li>
+        <li>Chaque média : de l'arrivée dans Discord à l'affichage.</li>
+        <li>Chaque passage du nettoyage 24 h.</li>
+      </ul>
+      <p>On corrige ensuite avec des chiffres, et on vérifie avec les mêmes chiffres.</p>
+      <h4>Restes de l'audit du 2 décembre</h4>
+      <ul>
+        <li>Certains boutons Discord (musique, extrait personnalisé) peuvent afficher « échec de l'interaction » si Relay met plus de 3 secondes.</li>
+        <li>Deux tailles de widget (980×180 et 480×112) sont réécrites au lancement.</li>
+        <li>Une analyse d'image bloquée garde sa place : après plusieurs, les suivantes attendent.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <p class="cap">Page Vue d'ensemble du panneau, liste d'alertes (maquette)</p>
+      <div class="row"><div><strong>Discord</strong><div class="status"><span class="dot dot--warn"></span>Connexion perdue à 19:02, rétablie à 19:03.</div></div><small>il y a 14 min</small></div>
+      <div class="row"><div><strong>Nettoyage 24 h</strong><div class="status"><span class="dot"></span>Dernier passage à 19:15 : rien à supprimer.</div></div><small>il y a 1 min</small></div>
+      <div class="row"><div><strong>Vérification des images</strong><div class="status"><span class="dot dot--bad"></span>Clé refusée par le fournisseur : les images attendent ta validation.</div></div><small>il y a 3 min</small></div>
+      <p class="cap" style="margin-top:14px">Délais de la session (maquette)</p>
+      <div class="tiles"><div class="tile"><b>1,8 s</b>Discord vers écran, habituel</div><div class="tile"><b>6,2 s</b>le plus long</div><div class="tile"><b>2,1 s</b>lancement</div><div class="tile"><b>0</b>arrêt anormal</div></div>
+    </div>
+  </div>
+
+  <h2 id="order">5. Ordre retenu et décisions prises</h2>
+  <div class="two">
+    <div class="box">
+      <h3>Ordre retenu</h3>
+      <ol>
+        <li><strong>Fiabilité d'abord.</strong> Nettoyage 24 h (section 2), liste d'alertes, état réel du bot, fermeture notée dans le journal, réglages non réécrits, mesures de délais.</li>
+        <li><strong>Nouvelle disposition, la coquille</strong> (section 6). Avant les nouveautés, pour que chacune arrive directement à sa place dans le nouveau panneau.</li>
+        <li><strong>Confort en live.</strong> Validation sans quitter le jeu (A), pause douce (B), limite par membre (C), message vedette (H).</li>
+        <li><strong>Délais et chargement.</strong> Texte qui n'attend plus l'image, ordre des médias, durée tenue par Relay, lancement et panneau plus rapides, autres garde-fous.</li>
+        <li><strong>À l'écran.</strong> « À suivre » (D), sondage en direct (G), widget qui grandit, hauteur maximale des cartes.</li>
+        <li><strong>Game Troll (F).</strong> En dernier, parce qu'il agit sur ton PC : il a besoin de la liste d'alertes et du raccourci Panique de l'étape 1, et d'essais sur tes jeux.</li>
+        <li><strong>Version suivante.</strong> Bilan et générique (E), historique conservé, retrait effectif des anciennes adresses, rangement des longues pages en onglets.</li>
+      </ol>
+      <p>La 1.6.0 contient les étapes 1 à 6. L'étape 7 part dans la version suivante.</p>
+    </div>
+    <div class="box">
+      <h3>Tes décisions</h3>
+      <p>Toutes prises le 3 décembre. Le plan est finalisé.</p>
+      <ol>
+        <li><strong>Messages épinglés = protégés</strong> : <span class="sure">décidé</span>, oui. Le champ « message protégé » est retiré du panneau.</li>
+        <li><strong>Nouveautés de la 1.6.0</strong> : <span class="sure">décidé</span>, A, B, C et D sont gardées, avec F, G et H. E (bilan et générique) reste pour la version suivante.</li>
+        <li><strong>Ancien salon « messages » et anciennes adresses OBS</strong> : <span class="sure">décidé</span>, avertissement en 1.6.0, retrait réel dans la version suivante.</li>
+        <li><strong>Membres de confiance</strong> : <span class="sure">décidé</span>, un interrupteur dans Protection pour vérifier aussi la nudité sur leurs images. Éteint par défaut : rien ne change tant que tu ne l'allumes pas.</li>
+        <li><strong>Historique du code</strong> : <span class="sure">décidé</span>, un dépôt git local, créé avant de commencer la 1.6.0. Rien n'est envoyé sur GitHub.</li>
+        <li><strong>Game Troll, Alt+F4</strong> : <span class="sure">décidé</span>, seulement par la roulette, sans limite par stream. Chiffres validés le 3 décembre : 1 sur 100, divisé par 2 à chaque tirage des 10 dernières minutes, délai global de 60 s, délai par membre de 2 min doublé à chaque abus.</li>
+        <li><strong>Sondage en direct (G)</strong> : <span class="sure">décidé</span> le 3 décembre, gardé pour la 1.6.0, à l'étape « À l'écran », avant le Game Troll.</li>
+        <li><strong>Message vedette (H)</strong> : <span class="sure">décidé</span> le 3 décembre, gardé pour la 1.6.0, à l'étape « Confort en live ».</li>
+        <li><strong>Game Troll, catalogue</strong> : <span class="sure">décidé</span>, tout le catalogue dès la 1.6.0 : clavier, souris, écran et roulette. C'est plus de travail et plus d'essais que ma recommandation.</li>
+        <li><strong>Game Troll, déclenchement</strong> : <span class="sure">décidé</span>, la commande <code>/relay troll</code> seule. Pas de boutons.</li>
+        <li><strong>Game Troll, jeux</strong> : <span class="sure">décidé</span>, jeux solo et jeux en ligne. Sur un jeu avec anti-triche, les trolls de clavier et de souris peuvent être bloqués, ou mettre ton compte en danger : Relay n'essaiera jamais de se cacher d'un anti-triche. Tu choisis chaque jeu dans une liste, avec un avertissement à l'ajout. Les trolls d'écran, eux, marchent partout sans ce risque. Jeux donnés pour les essais : Fortnite (anti-triche EAC), GTA V et Rainbow Six Siege (BattlEye). D'après ton expérience, ces jeux ne posent pas de souci. <span class="maybe">Non vérifié de mon côté</span> : rien n'est testé avec Relay, et un éditeur peut changer ses règles sans prévenir.</li>
+        <li><strong>Disposition du panneau</strong> (section 6) : <span class="sure">décidé</span>, la nouvelle organisation en cinq destinations est gardée, sa coquille se fait à l'étape 2, et le mode Simple / Avancé est retiré.</li>
+      </ol>
+    </div>
+  </div>
+
+  <h2 id="layout">6. Nouvelle disposition du panneau</h2>
+  <p class="lead">Ta remarque du 3 décembre : on ne s'y retrouve pas, le menu est une liste de lignes qui ne saute pas aux yeux. La maquette cliquable est dans <code>docs/v1.6.0-panel-preview.html</code>. Elle utilise des données d'exemple : rien n'y est branché à Relay.</p>
+  <div class="two">
+    <div class="box">
+      <h3>Ce qui gêne aujourd'hui</h3>
+      <ul>
+        <li><strong>15 pages dans une seule liste</strong>, rangées en 6 groupes dont 3 ne contiennent qu'une page. La liste dépasse la hauteur de la fenêtre : il faut faire défiler le menu.</li>
+        <li><strong>Toutes les lignes ont le même poids.</strong> « À propos » pèse autant que « Modération ».</li>
+        <li><strong>Des noms de l'intérieur</strong> : « Outputs », « Control room », « Overview » décrivent l'application, pas ce que tu veux faire.</li>
+        <li><strong>L'accueil est la liste d'installation</strong>, utile une fois. Ce qui sert à chaque live est une ligne parmi d'autres.</li>
+        <li><strong>L'état est codé</strong> : « Relay », « Server online », « 0 », et un triangle rouge sans texte pour la panique.</li>
+        <li><strong>Des pages très longues</strong> avec des blocs qui s'ouvrent dans d'autres blocs : un lien t'emmène au milieu d'une page sans dire où tu es.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>Ce que propose la maquette</h3>
+      <ul>
+        <li><strong>Cinq destinations</strong> en grosses icônes avec leur nom, toujours visibles, sans défilement : Accueil, En direct, Fonctions, Protection, Réglages.</li>
+        <li><strong>Des cartes à la place des lignes.</strong> Chaque fonction est une carte avec son icône, une phrase qui dit à quoi elle sert, et son état : Activé, Éteint, À faire.</li>
+        <li><strong>Un accueil qui répond à « que veux-tu faire ? »</strong> : ce qui reste à régler en premier, l'état en trois tuiles, puis quatre grandes actions.</li>
+        <li><strong>Un fil d'Ariane et un bouton retour</strong> sur chaque page de détail : « Fonctions › Musique ».</li>
+        <li><strong>Des onglets</strong> à la place des blocs imbriqués : Réglages, À l'écran, Tester.</li>
+        <li><strong>Un seul bouton d'état en clair</strong> (« 1 chose à régler ») qui ouvre la liste, et un bouton « Panique » avec son nom.</li>
+      </ul>
+    </div>
+  </div>
+  <table>
+    <thead><tr><th>Nouvelle destination</th><th>Pages actuelles qui y vont</th><th>Pourquoi</th></tr></thead>
+    <tbody>
+      <tr><td>Accueil</td><td>Overview</td><td>L'installation se réduit à ce qui reste à faire.</td></tr>
+      <tr><td>En direct</td><td>Control room</td><td>Tout ce que tu touches pendant un stream, sur une page.</td></tr>
+      <tr><td>Fonctions</td><td>Messages, Media, History, Music, Sounds and reactions, Discord commands, et les nouveautés (sondage, message vedette, Game Troll)</td><td>Ce que les viewers peuvent faire apparaître. L'historique entre dans Médias.</td></tr>
+      <tr><td>Protection</td><td>Moderation, et le nettoyage 24 h qui est aujourd'hui dans la page Discord</td><td>Tout ce qui bloque un contenu gênant, une carte par protection.</td></tr>
+      <tr><td>Réglages</td><td>Discord, Outputs, Settings, Help, Changelog, About</td><td>Ce qu'on règle une fois.</td></tr>
+    </tbody>
+  </table>
+  <div class="two">
+    <div class="box">
+      <h3>Travail à prévoir</h3>
+      <p><span class="tag tag--l">Gros</span> si on refait tout d'un coup. Je propose deux temps.</p>
+      <ol>
+        <li><strong>La coquille</strong> : la barre à cinq icônes, l'accueil, les pages de cartes, le fil d'Ariane, l'état en clair. Les pages actuelles restent telles quelles derrière les cartes.</li>
+        <li><strong>Le rangement des longues pages</strong> en onglets, une page à la fois.</li>
+      </ol>
+      <p>La recherche de réglages et les liens directs vers un réglage existent déjà : ils doivent continuer à marcher. Les 13 langues reçoivent de nouveaux textes. Les 205 tests du panneau sont à mettre à jour.</p>
+    </div>
+    <div class="box">
+      <h3>Ce que la maquette ne montre pas</h3>
+      <ul>
+        <li>Le contenu réel des pages de détail : seules Musique et OBS ont des lignes d'exemple.</li>
+        <li>Le mode Simple / Avancé : <span class="sure">décidé</span> le 3 décembre, il est retiré. À terme, les réglages avancés vont dans un onglet « Avancé » de chaque page. En attendant le rangement en onglets, ils restent repliés dans leur page (transition proposée, à confirmer en voyant la coquille).</li>
+        <li>Le thème clair et les 14 autres designs : la maquette montre Afterglow sombre.</li>
+        <li>Les polices de Relay ne se chargent pas dans l'aperçu : il affiche la police de Windows à la place.</li>
+      </ul>
+    </div>
+  </div>
+</main>
+</body>
+</html>

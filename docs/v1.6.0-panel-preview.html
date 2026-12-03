@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay : nouvelle disposition du panneau (maquette)</title>
+<style>
+  /* Prototype only: sample data, nothing is wired to Relay. Tokens copied from gui/panel.css (afterglow, dark). */
+  @font-face { font-family: "Relay Inter"; src: url("../gui/assets/fonts/Inter.woff2") format("woff2"); font-weight: 100 900; }
+  @font-face { font-family: "Relay Space Grotesk"; src: url("../gui/assets/fonts/SpaceGrotesk.woff2") format("woff2"); font-weight: 300 700; }
+  :root {
+    --canvas: #100c17; --surface: #1d1426; --subtle: #261a31; --ink: #fff3ec; --muted: #afa3b6;
+    --line: #302536; --line-strong: #4a3a55; --success: #7fd9b0; --warn: #f2b866; --danger: #ff6b6b; --focus: #f47dae;
+    --sunset: linear-gradient(120deg, #ffb18a, #f47dae 52%, #b18adb);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; grid-template-rows: auto 1fr; color: var(--ink); background: linear-gradient(180deg, #100c17 0%, #130e1c 55%, #1f1424 100%); font: 14px/1.5 "Relay Inter", "Segoe UI", sans-serif; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  h1, h2 { font-family: "Relay Space Grotesk", "Relay Inter", "Segoe UI", sans-serif; font-weight: 600; letter-spacing: -0.03em; margin: 0; }
+  h1 { font-size: 30px; line-height: 1.15; }
+  h1:focus { outline: none; } /* focused by script after navigation, not a control */
+  h2 { font-size: 18px; }
+  p { margin: 0; }
+  .note { padding: 6px 16px; font-size: 12.5px; color: #100c17; background: var(--warn); text-align: center; }
+  .app { display: grid; grid-template-columns: 104px minmax(0, 1fr); min-height: 0; }
+
+  /* Rail: five destinations, always visible, never scrolls. */
+  .rail { display: flex; flex-direction: column; gap: 6px; padding: 14px 10px; background: #0d0a13; border-right: 1px solid var(--line); }
+  .rail__logo { display: grid; place-items: center; height: 44px; margin-bottom: 10px; font: 600 16px "Relay Space Grotesk", sans-serif; }
+  .rail__item { display: grid; justify-items: center; gap: 5px; padding: 10px 4px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .rail__item:hover { color: var(--ink); background: var(--surface); }
+  .rail__item[aria-current="page"] { color: var(--ink); background: var(--surface); border-color: var(--line-strong); }
+  .rail__icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--subtle); position: relative; }
+  .rail__item[aria-current="page"] .rail__icon { background: var(--sunset); color: #100c17; }
+  .rail__badge { position: absolute; top: -5px; right: -7px; min-width: 19px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #100c17; font-size: 12px; font-weight: 700; line-height: 19px; }
+  .rail__foot { margin-top: auto; text-align: center; color: var(--muted); font-size: 12px; }
+  svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .work { display: grid; grid-template-rows: auto auto 1fr; min-width: 0; min-height: 0; }
+  .top { display: flex; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: rgb(16 12 23 / 82%); }
+  .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
+  .crumbs button { padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-weight: 600; }
+  .crumbs button:hover { color: var(--ink); background: var(--surface); }
+  .crumbs span[aria-hidden] { color: var(--muted); }
+  .search { position: relative; flex: 1; max-width: 340px; margin-left: auto; }
+  .search input { width: 100%; padding: 9px 12px 9px 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .search input::placeholder { color: var(--muted); }
+  .search > svg { position: absolute; left: 10px; top: 9px; color: var(--muted); }
+  .results { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); display: grid; gap: 2px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 32px rgb(6 3 10 / 60%); }
+  .results button { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; }
+  .results button:hover, .results button:focus-visible { background: var(--subtle); }
+  .results small { color: var(--muted); }
+  .pill { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-weight: 600; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--success); flex: none; }
+  .dot--warn { background: var(--warn); } .dot--off { background: var(--muted); }
+  .panic { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid #7a3037; border-radius: 10px; background: #3a171c; color: #ffd7d7; font-weight: 700; }
+  .panic:hover { background: #4d1d24; }
+  .status-wrap { position: relative; }
+  .pop { position: absolute; z-index: 5; right: 0; top: calc(100% + 8px); width: 320px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 32px rgb(6 3 10 / 60%); }
+  .pop li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; }
+  .pop ul { list-style: none; margin: 8px 0 0; padding: 0; }
+  .pop li .btn { margin-left: auto; }
+  .paused { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 24px; background: #3a171c; border-bottom: 1px solid #7a3037; }
+
+  .page { overflow: auto; padding: 28px 24px 48px; }
+  .page__inner { max-width: 980px; margin: 0 auto; }
+  .lead { color: var(--muted); font-size: 15px; margin: 8px 0 22px; max-width: 62ch; }
+  .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 14px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 12px; }
+  .grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tile { display: grid; grid-template-rows: auto auto 1fr auto; gap: 6px; min-height: 164px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: left; transition: border-color .15s, transform .15s; }
+  .tile:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+  .tile__icon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 4px; border-radius: 12px; background: var(--subtle); color: #f7a7c6; }
+  .tile strong { font-size: 16px; }
+  .tile span.t { color: var(--muted); font-size: 13.5px; }
+  .tile__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .chip--on { color: var(--success); border-color: #2f5f4c; }
+  .chip--todo { color: var(--warn); border-color: #6b5127; }
+  .chip--new { color: #100c17; background: var(--sunset); border: 0; }
+  .go { color: var(--muted); font-size: 13px; font-weight: 600; }
+  .section { margin-top: 30px; }
+  .section > h2 { margin-bottom: 12px; }
+  .alert { display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid #6b5127; border-radius: 14px; background: #2a2018; }
+  .alert p { color: #e9d9bd; }
+  .btn { padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--subtle); font-weight: 600; white-space: nowrap; }
+  .btn:hover { border-color: var(--muted); }
+  .btn--main { border: 0; background: var(--sunset); color: #100c17; }
+  .btn--yes { background: #1f4a3a; border-color: #2c6b53; } .btn--no { background: #4a1f24; border-color: #6e3434; }
+  .state { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: left; }
+  .state small { display: block; color: var(--muted); font-size: 13px; }
+  .cols { display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; align-items: start; }
+  .panel { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+  .panel h2 { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .item:first-of-type { border-top: 0; }
+  .item small { display: block; color: var(--muted); font-size: 13px; }
+  .item .btn { margin-left: auto; }
+  .thumb { flex: none; width: 54px; height: 40px; border-radius: 8px; background: linear-gradient(135deg, #7a4a63, #2d2233); }
+  .avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--sunset); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); width: fit-content; max-width: 100%; overflow-x: auto; }
+  .tabs button { padding: 8px 16px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .tabs button[aria-selected="true"] { color: #100c17; background: var(--sunset); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row small { display: block; color: var(--muted); font-size: 13px; }
+  .val { flex: none; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--canvas); font-weight: 600; }
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 10px 16px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--subtle); box-shadow: 0 12px 32px rgb(6 3 10 / 60%); }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 88px minmax(0, 1fr); }
+    .rail { padding: 10px 6px; } .rail__item { font-size: 12px; padding: 8px 0; }
+    .top { flex-wrap: wrap; padding: 10px 14px; } .search { order: 3; max-width: none; flex-basis: 100%; margin: 0; }
+    .page { padding: 20px 14px 40px; } .grid--3, .cols { grid-template-columns: 1fr; }
+    h1 { font-size: 24px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }
+</style>
+</head>
+<body>
+<p class="note">Maquette cliquable de la nouvelle disposition. Données d'exemple : rien n'est branché à Relay.</p>
+<div class="app">
+  <nav class="rail" aria-label="Navigation principale">
+    <div class="rail__logo">Relay</div>
+    <button class="rail__item" type="button" data-view="home"><span class="rail__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg></span>Accueil</button>
+    <button class="rail__item" type="button" data-view="live"><span class="rail__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4"/></svg><span class="rail__badge" aria-label="2 médias à valider">2</span></span>En direct</button>
+    <button class="rail__item" type="button" data-view="features"><span class="rail__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></span>Fonctions</button>
+    <button class="rail__item" type="button" data-view="protection"><span class="rail__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.2 2.9 7.4 7 9 4.1-1.6 7-4.8 7-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>Protection</button>
+    <button class="rail__item" type="button" data-view="settings"><span class="rail__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></span>Réglages</button>
+    <div class="rail__foot">v1.6.0</div>
+  </nav>
+
+  <div class="work">
+    <header class="top">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input id="search" type="search" placeholder="Chercher un réglage" aria-label="Chercher un réglage" autocomplete="off">
+        <div class="results" id="results" hidden></div>
+      </div>
+      <div class="status-wrap">
+        <button class="pill" id="status" type="button" aria-expanded="false" aria-controls="status-pop"><span class="dot dot--warn"></span>1 chose à régler</button>
+        <div class="pop" id="status-pop" hidden>
+          <strong>État de Relay</strong>
+          <ul>
+            <li><span class="dot dot--warn"></span>OBS : aucune source ajoutée <button class="btn" type="button" data-open="settings:obs">Régler</button></li>
+            <li><span class="dot"></span>Bot Discord connecté</li>
+            <li><span class="dot"></span>Salon Relay : #relay</li>
+            <li><span class="dot"></span>Nettoyage 24 h : dernier passage à 18:20</li>
+          </ul>
+        </div>
+      </div>
+      <button class="panic" id="panic" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.5 20h19z"/><path d="M12 9v5M12 17.2h.01"/></svg>Panique</button>
+    </header>
+    <div class="paused" id="paused" role="status" hidden><span><strong>Relay est en pause.</strong> Tout est retiré de l'écran et rien de nouveau ne s'affiche.</span><button class="btn btn--main" id="resume" type="button">Reprendre</button></div>
+    <main class="page"><div class="page__inner" id="view"></div></main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+const ICON = {
+  chat: '<path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m4 17 5-4 4 3 3-2 4 3"/>',
+  music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+  sound: '<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>',
+  poll: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+  star: '<path d="m12 4 2.5 5.2 5.5.8-4 4 1 5.6-5-2.7-5 2.7 1-5.6-4-4 5.500-.8z"/>',
+  game: '<rect x="3" y="8" width="18" height="10" rx="4"/><path d="M8 11v4M6 13h4M16 12h.01M18 14h.01"/>',
+  cmd: '<path d="m6 8 4 4-4 4M13 16h5"/>',
+  hand: '<path d="M8 12V6a1.5 1.5 0 0 1 3 0v5M11 11V5a1.5 1.5 0 0 1 3 0v6M14 11V7a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6c-3 0-4.500-1.500-6-4l-1.500-3a1.500 1.500 0 0 1 2.500-1.500L8 14"/>',
+  filter: '<path d="M4 6h16l-6 7v5l-4 2v-7z"/>',
+  eye: '<path d="M3 12s3.500-6 9-6 9 6 9 6-3.500 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.500"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  trap: '<path d="M12 4v4M5 20l7-12 7 12z"/><path d="M12 13v3M12 18h.01"/>',
+  broom: '<path d="M14 4 9 13M6 13h9l2 7H4z"/>',
+  plug: '<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/>',
+  screen: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 21h6M12 17v4"/>',
+  brush: '<path d="M4 20c3 0 4-1.500 4-3.500L17 7.500a2.100 2.100 0 0 0-3-3L5 13.500C3 14 4 17 4 20z"/>',
+  key: '<circle cx="8" cy="14" r="3.500"/><path d="m10.500 11.500 8-8M15 7l2 2"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 1-1 1.700M12 17h.01"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+};
+const svg = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
+
+const HUBS = {
+  features: { title: 'Fonctions', lead: 'Ce que tes viewers peuvent faire apparaître sur ton stream. Une carte par fonction : tu vois d\'un coup d\'œil ce qui est allumé.', items: [
+    { id: 'messages', icon: 'chat', name: 'Messages', text: 'Les messages du salon Relay deviennent des cartes à l\'écran.', state: 'on' },
+    { id: 'media', icon: 'image', name: 'Médias', text: 'Images, GIF, vidéos et sons postés dans Discord. Historique inclus.', state: 'on' },
+    { id: 'music', icon: 'music', name: 'Musique', text: 'Les viewers demandent des titres YouTube. Tu gardes la main sur la file.', state: 'on' },
+    { id: 'reactions', icon: 'sound', name: 'Sons et réactions', text: 'Des sons courts que les viewers déclenchent, avec un délai.', state: 'off' },
+    { id: 'poll', icon: 'poll', name: 'Sondage', text: 'Une question, des boutons dans Discord, les barres en direct.', state: 'off', isNew: true },
+    { id: 'featured', icon: 'star', name: 'Message vedette', text: 'Un clic droit sur un message Discord l\'affiche en grand.', state: 'off', isNew: true },
+    { id: 'troll', icon: 'game', name: 'Game Troll', text: 'Les viewers te font avancer, sauter ou tourner dans ton jeu.', state: 'off', isNew: true },
+    { id: 'commands', icon: 'cmd', name: 'Commandes Discord', text: 'Choisis quelles commandes /relay sont disponibles.', state: 'on' },
+  ]},
+  protection: { title: 'Protection', lead: 'Ce qui empêche un contenu gênant d\'arriver sur ton stream.', items: [
+    { id: 'review', icon: 'hand', name: 'Validation manuelle', text: 'Rien ne passe sans ton accord. Tu approuves ou refuses chaque média.', state: 'off' },
+    { id: 'words', icon: 'filter', name: 'Filtre de mots', text: 'Bloque les insultes et les arnaques dans les messages.', state: 'on' },
+    { id: 'ai', icon: 'eye', name: 'Vérification des images', text: 'Une IA regarde chaque image et GIF avant affichage.', state: 'on' },
+    { id: 'privacy', icon: 'lock', name: 'Données personnelles', text: 'Repère les adresses, numéros et noms dans les images et les sons.', state: 'on' },
+    { id: 'honeypot', icon: 'trap', name: 'Piège à comptes piratés', text: 'Un salon où personne ne doit écrire. Qui y écrit est sanctionné.', state: 'off' },
+    { id: 'cleanup', icon: 'broom', name: 'Nettoyage 24 h', text: 'Supprime les vieux messages du salon Relay. Dernier passage à 18:20.', state: 'on' },
+  ]},
+  settings: { title: 'Réglages', lead: 'Ce que tu règles une fois : la connexion, les sorties et l\'apparence.', items: [
+    { id: 'discord', icon: 'plug', name: 'Connexion Discord', text: 'Le bot, le serveur et le salon Relay.', label: 'Connecté', state: 'on' },
+    { id: 'obs', icon: 'screen', name: 'OBS et widgets', text: 'Les sources à ajouter dans OBS et les fenêtres sur ton écran.', label: 'À faire', state: 'todo' },
+    { id: 'look', icon: 'brush', name: 'Apparence', text: 'Design, couleurs, taille du texte et langue.', label: 'Afterglow, sombre' },
+    { id: 'keys', icon: 'key', name: 'Raccourcis', text: 'Passer, Panique, Pause, Approuver et Refuser.', label: '2 réglés' },
+    { id: 'help', icon: 'help', name: 'Aide', text: 'Guides, dépannage et dossier du journal.', label: 'Ouvrir' },
+    { id: 'about', icon: 'info', name: 'Nouveautés et à propos', text: 'Notes de version, mises à jour et licences.', label: 'v1.6.0' },
+  ]},
+};
+const DETAIL = {
+  music: { tabs: ['Réglages', 'File d\'attente', 'À l\'écran', 'Tester'], rows: [
+    ['Salon de musique', 'Le salon où les viewers demandent un titre.', '#musique'],
+    ['Demandes en attente par membre', '0 pour ne pas limiter.', '3'],
+    ['Refuser les doublons', 'Un titre déjà en attente n\'est pas ajouté deux fois.', 'Oui'],
+    ['Volume', 'Le son de la musique dans OBS.', '60 %'],
+  ]},
+  obs: { tabs: ['Sources OBS', 'Widgets Windows', 'Tester'], rows: [
+    ['Ajouter les sources automatiquement', 'Relay crée Relay Visual et Relay Audio dans OBS.', 'Lancer'],
+    ['Relay Visual', 'Images, vidéos, messages et musique.', 'Copier le lien'],
+    ['Relay Audio', 'Les fichiers audio de Discord.', 'Copier le lien'],
+  ]},
+};
+const NAMES = { home: 'Accueil', live: 'En direct', features: 'Fonctions', protection: 'Protection', settings: 'Réglages' };
+const $ = id => document.getElementById(id);
+const chip = it => it.label ? `<span class="chip ${it.state === 'todo' ? 'chip--todo' : it.state === 'on' ? 'chip--on' : ''}">${it.label}</span>`
+  : `<span class="chip ${it.state === 'on' ? 'chip--on' : ''}">${it.state === 'on' ? 'Activé' : 'Éteint'}</span>`;
+const tile = (hub, it) => `<button class="tile" type="button" data-open="${hub}:${it.id}"><span class="tile__icon">${svg(it.icon)}</span><strong>${it.name}</strong><span class="t">${it.text}</span><span class="tile__foot">${chip(it)}${it.isNew ? '<span class="chip chip--new">Nouveau</span>' : '<span class="go">Ouvrir</span>'}</span></button>`;
+
+const VIEWS = {
+  home: () => `<h1>Relay est presque prêt.</h1><p class="lead">Il reste une étape avant ton prochain live. Le reste fonctionne.</p>
+    <div class="alert"><span class="tile__icon">${svg('screen')}</span><div><strong>Ajouter Relay à OBS</strong><p>Sans cela, rien ne s'affiche sur ton stream. Relay peut le faire pour toi.</p></div><button class="btn btn--main" type="button" data-open="settings:obs" style="margin-left:auto">Le faire</button></div>
+    <div class="section"><h2>État</h2><div class="grid grid--3">
+      <button class="state" type="button" data-open="settings:discord"><span class="dot"></span><span><strong>Bot Discord</strong><small>Connecté</small></span></button>
+      <button class="state" type="button" data-open="settings:discord"><span class="dot"></span><span><strong>Salon Relay</strong><small>#relay</small></span></button>
+      <button class="state" type="button" data-open="settings:obs"><span class="dot dot--warn"></span><span><strong>OBS</strong><small>Aucune source ajoutée</small></span></button>
+    </div></div>
+    <div class="section"><h2>Que veux-tu faire ?</h2><div class="grid">
+      <button class="tile" type="button" data-view="live"><span class="tile__icon">${svg('hand')}</span><strong>Piloter mon live</strong><span class="t">Ce qui passe à l'écran, la file d'attente et les médias à valider.</span><span class="tile__foot"><span class="chip chip--todo">2 à valider</span><span class="go">Ouvrir</span></span></button>
+      <button class="tile" type="button" data-view="features"><span class="tile__icon">${svg('image')}</span><strong>Choisir ce que les viewers peuvent faire</strong><span class="t">Messages, médias, musique, sons, sondage, Game Troll.</span><span class="tile__foot"><span class="chip chip--on">4 fonctions activées</span><span class="go">Ouvrir</span></span></button>
+      <button class="tile" type="button" data-view="protection"><span class="tile__icon">${svg('lock')}</span><strong>Protéger mon stream</strong><span class="t">Filtres, vérification des images et nettoyage du salon.</span><span class="tile__foot"><span class="chip chip--on">4 protections activées</span><span class="go">Ouvrir</span></span></button>
+      <button class="tile" type="button" data-toast="Test envoyé sur tes sorties (exemple : rien n'est branché)."><span class="tile__icon">${svg('screen')}</span><strong>Envoyer un test</strong><span class="t">Affiche un exemple sur tes sorties. Rien n'est posté dans Discord.</span><span class="tile__foot"><span class="chip">Image, GIF, message</span><span class="go">Envoyer</span></span></button>
+    </div></div>`,
+  live: () => `<h1>En direct</h1><p class="lead">Tout ce que tu touches pendant un stream, sur une seule page.</p>
+    <div class="cols">
+      <div class="panel"><h2>À valider <span class="chip chip--todo">2</span></h2>
+        <div class="item"><span class="thumb"></span><div><strong>Kiro_</strong> a envoyé un GIF<small>Retenu : doute sur de la nudité</small></div><button class="btn btn--yes" type="button" data-toast="Approuvé (exemple).">Approuver</button><button class="btn btn--no" type="button" style="margin-left:0" data-toast="Refusé (exemple).">Refuser</button></div>
+        <div class="item"><span class="thumb"></span><div><strong>Tomoe</strong> a envoyé une image<small>Retenu : texte illisible</small></div><button class="btn btn--yes" type="button" data-toast="Approuvé (exemple).">Approuver</button><button class="btn btn--no" type="button" style="margin-left:0" data-toast="Refusé (exemple).">Refuser</button></div>
+      </div>
+      <div class="panel"><h2>À l'écran</h2>
+        <div class="item"><span class="thumb"></span><div><strong>chat.gif</strong><small>Envoyé par Mila, encore 6 s</small></div><button class="btn" type="button" data-toast="Média passé (exemple).">Passer</button></div>
+        <div class="item"><span class="avatar"></span><div><strong>Message épinglé</strong><small>Aucun</small></div></div>
+      </div>
+      <div class="panel"><h2>File d'attente <span class="chip">3</span></h2>
+        <div class="item"><span class="avatar"></span><div><strong>Sacha</strong><small>Vidéo, 12 s</small></div></div>
+        <div class="item"><span class="avatar"></span><div><strong>Mila</strong><small>Image</small></div></div>
+        <div class="item"><span class="avatar"></span><div><strong>Kiro_</strong><small>Message</small></div></div>
+      </div>
+      <div class="panel"><h2>Actions rapides</h2>
+        <div class="item"><div><strong>Pause douce</strong><small>Rien de nouveau ne s'affiche, la file est gardée.</small></div><button class="btn" type="button" data-toast="Pause douce (exemple).">Pause</button></div>
+        <div class="item"><div><strong>Sondage</strong><small>Pose une question à tes viewers.</small></div><button class="btn" type="button" data-open="features:poll">Lancer</button></div>
+        <div class="item"><div><strong>Musique</strong><small>Rien en lecture</small></div><button class="btn" type="button" data-open="features:music">Ouvrir</button></div>
+      </div>
+    </div>`,
+};
+['features', 'protection', 'settings'].forEach(hub => {
+  VIEWS[hub] = () => `<h1>${HUBS[hub].title}</h1><p class="lead">${HUBS[hub].lead}</p><div class="grid">${HUBS[hub].items.map(it => tile(hub, it)).join('')}</div>`;
+});
+
+function detail(hub, id) {
+  const it = HUBS[hub].items.find(item => item.id === id);
+  const d = DETAIL[id] || { tabs: ['Réglages', 'À l\'écran', 'Tester'], rows: [
+    ['Activer ' + it.name, it.text, it.state === 'on' ? 'Activé' : 'Éteint'],
+    ['Exemple', 'Les réglages actuels de cette page seraient rangés ici, par onglet.', 'Exemple'],
+  ]};
+  return `<button class="back" type="button" data-view="${hub}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>${HUBS[hub].title}</button>
+    <h1>${it.name}</h1><p class="lead">${it.text}</p>
+    <div class="tabs" role="tablist">${d.tabs.map((tab, i) => `<button type="button" role="tab" aria-selected="${i === 0}">${tab}</button>`).join('')}</div>
+    <div class="panel" id="tabpanel">${d.rows.map(r => `<div class="row"><div><strong>${r[0]}</strong><small>${r[1]}</small></div><span class="val">${r[2]}</span></div>`).join('')}</div>`;
+}
+
+function show(view, sub) {
+  const [hub, id] = sub ? sub.split(':') : [view];
+  $('view').innerHTML = id ? detail(hub, id) : VIEWS[hub]();
+  document.querySelectorAll('.rail__item').forEach(b => b.dataset.view === hub ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  const item = id && HUBS[hub].items.find(entry => entry.id === id);
+  $('crumbs').innerHTML = item ? `<button type="button" data-view="${hub}">${NAMES[hub]}</button><span aria-hidden="true">›</span><span>${item.name}</span>` : `<span>${NAMES[hub]}</span>`;
+  $('status-pop').hidden = true; $('status').setAttribute('aria-expanded', 'false');
+  const h1 = $('view').querySelector('h1'); h1.tabIndex = -1; h1.focus({ preventScroll: true });
+  document.querySelector('.page').scrollTop = 0;
+}
+function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2600); }
+
+document.addEventListener('click', event => {
+  const el = event.target.closest('[data-view],[data-open],[data-toast],[role="tab"]');
+  if (!event.target.closest('.status-wrap')) { $('status-pop').hidden = true; $('status').setAttribute('aria-expanded', 'false'); }
+  if (!el) return;
+  if (el.dataset.toast) return toast(el.dataset.toast);
+  if (el.getAttribute('role') === 'tab') {
+    el.parentElement.querySelectorAll('[role="tab"]').forEach(tab => tab.setAttribute('aria-selected', tab === el));
+    return toast('Onglet « ' + el.textContent + ' » (exemple : même contenu dans la maquette).');
+  }
+  $('results').hidden = true; $('search').value = '';
+  el.dataset.open ? show(null, el.dataset.open) : show(el.dataset.view);
+});
+$('status').addEventListener('click', () => { const pop = $('status-pop'); pop.hidden = !pop.hidden; $('status').setAttribute('aria-expanded', String(!pop.hidden)); });
+$('panic').addEventListener('click', () => { $('paused').hidden = false; });
+$('resume').addEventListener('click', () => { $('paused').hidden = true; });
+$('search').addEventListener('input', event => {
+  const q = event.target.value.trim().toLowerCase(), box = $('results');
+  const hits = q ? Object.entries(HUBS).flatMap(([hub, h]) => h.items.filter(it => (it.name + ' ' + it.text).toLowerCase().includes(q)).map(it => `<button type="button" data-open="${hub}:${it.id}"><span>${it.name}</span><small>${h.title}</small></button>`)).slice(0, 6) : [];
+  box.innerHTML = hits.join('') || (q ? '<button type="button" disabled>Aucun résultat</button>' : '');
+  box.hidden = !q;
+});
+$('search').addEventListener('keydown', event => { if (event.key === 'Enter') $('results').querySelector('[data-open]')?.click(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { $('results').hidden = true; $('status-pop').hidden = true; $('status').setAttribute('aria-expanded', 'false'); } });
+show('home');
+</script>
+</body>
+</html>

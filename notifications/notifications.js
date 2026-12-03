@@ -95,7 +95,10 @@ function applyOutputGeometry() {
     const anchor = placement?.anchor || "legacy";
     stage.style.justifyContent = anchor === "legacy" ? "" : anchor.endsWith("Left") ? "flex-start" : anchor.endsWith("Right") ? "flex-end" : "center";
     stage.style.alignItems = anchor === "legacy" ? "" : anchor.startsWith("bottom") ? "flex-end" : anchor === "center" ? "center" : "flex-start";
-    stage.style.padding = anchor === "legacy" ? "" : (placement.marginY || 0) + "px " + (placement.marginX || 0) + "px";
+    // The user places the widget window itself: a vertical margin there only
+    // took room from a short window, and the text shrank to fit what was left.
+    const marginY = target === "widget" ? Math.min(4, placement.marginY || 0) : placement.marginY || 0;
+    stage.style.padding = anchor === "legacy" ? "" : marginY + "px " + (placement.marginX || 0) + "px";
     cardElement.style.alignSelf = anchor === "legacy" ? "" : "auto";
   }
   const geometry = target === "widget"

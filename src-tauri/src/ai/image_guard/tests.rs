@@ -404,6 +404,49 @@ fn the_paid_model_settles_a_free_filter_doubt_only_when_it_saw_nothing_harmful()
 }
 
 #[test]
+fn a_sexual_flag_of_the_free_filter_is_never_settled() {
+    let mut settings = settings();
+    assert!(flags_sexual(
+        &settings,
+        &[("violence", false), ("sexual", false)]
+    ));
+    assert!(!flags_sexual(&settings, &[("violence", false)]));
+    // Sexual content turned off: its flag is not the image check's job.
+    settings.image_guard_categories = vec![ImageGuardCategory::Violence];
+    assert!(!flags_sexual(&settings, &[("sexual", false)]));
+}
+
+#[test]
+fn a_clear_problem_without_a_category_is_held_never_shown() {
+    let settings = settings();
+    for categories in [
+        Vec::new(),
+        vec![AiCategory::Other],
+        vec![AiCategory::Evasion, AiCategory::Other],
+    ] {
+        assert_eq!(
+            from_advice(
+                &settings,
+                true,
+                false,
+                &done(AiVerdict::ClearProblem, categories.clone())
+            ),
+            Some(Outcome::Hold(HOLD_DOUBT))
+        );
+        // Without the image check, harmful content is not the relay's job.
+        assert_eq!(
+            from_advice(
+                &settings,
+                false,
+                false,
+                &done(AiVerdict::ClearProblem, categories)
+            ),
+            None
+        );
+    }
+}
+
+#[test]
 fn without_an_openai_key_the_paid_model_checks_the_free_categories() {
     let mut settings = settings();
     // Every category on: the free filter runs only with its key.

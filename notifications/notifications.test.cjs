@@ -97,6 +97,7 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
     },
     "#music-progress-fill": { style: { width: "0%" } },
     "#notification-move-label": { textContent: "" },
+    ".notification-stage": { style: {} },
   };
   const youtubeHostParent = {
     replaceChild(next) {
@@ -1004,10 +1005,23 @@ test("a widget card on screen fits again when a setting changes it", () => {
   assert.equal(card.style["--notification-fit"], "0.15");
 });
 
+test("the widget window keeps its height for the text, not for a vertical margin", () => {
+  const placement = { anchor: "topLeft", marginX: 12, marginY: 16 };
+  const widget = createHarness("widget", "en", false, true);
+  widget.socket.emit("message", JSON.stringify({ type: "config", payload: { notificationWidgetGeometry: placement } }));
+  assert.equal(widget.elements[".notification-stage"].style.padding, "4px 12px");
+  // In OBS the margin still moves the card inside the source.
+  const obs = createHarness("obs", "en", false, true);
+  obs.socket.emit("message", JSON.stringify({ type: "config", payload: { notificationObsGeometry: placement } }));
+  assert.equal(obs.elements[".notification-stage"].style.padding, "16px 12px");
+});
+
 test("a sticker-only text card grows with the content scale", () => {
   const css = fs.readFileSync(__dirname + "/notifications.css", "utf8");
   assert.match(css, /(?:^|\})\s*\.notification-card\.is-sticker-only\s*\{[^}]*max-width:\s*min\(calc\(360px \* var\(--notification-scale\)\)/);
   assert.match(css, /html\.notification-widget \.notification-card\.is-sticker-only\s*\{[^}]*max-width:\s*min\(calc\(360px \* var\(--notification-scale\)\), 100%\)/);
+  // The whole message shows, in OBS and in the widget: no line limit.
+  assert.doesNotMatch(css, /-webkit-line-clamp:\s*\d/);
   // The move label follows the text size (a later fixed size used to win).
   const badge = [...css.matchAll(/(?:^|\})\s*\.notification-move-badge\s*\{([^}]*)\}/g)].at(-1)[1];
   assert.match(badge, /font-size:\s*calc\(10px \* var\(--font-scale\)\)/);
@@ -1120,7 +1134,6 @@ test("the compact card follows its text, shows three lines and animates its exit
   assert.match(card, /border: var\(--out-border\) solid var\(--out-line\)/);
   assert.match(card, /display var\(--out-exit-duration\) allow-discrete/);
   assert.match(css, /@starting-style\s*\{\s*\.notification-card\.is-visible/);
-  assert.match(css, /\.notification-card__message\s*\{[^}]*-webkit-line-clamp: 3/s);
   // No overshooting curve: the entrance no longer bounces.
   assert.doesNotMatch(css, /cubic-bezier\([^)]*1\.12\)/);
   const html = fs.readFileSync(__dirname + "/index.html", "utf8");

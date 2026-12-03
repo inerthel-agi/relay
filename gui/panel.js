@@ -724,11 +724,13 @@ const outputGeometryTimers = new Map();
 const MAX_CONTENT_SCALE = 400;
 const MIN_MEDIA_MAX_SIZE = 10;
 
-/** Margins only move an anchored output; "Current layout" keeps its fixed place. */
+/** Margins only move an anchored output; "Current layout" keeps its fixed place.
+ * The notification widget ignores the vertical margin: its window is placed by hand. */
 function syncGeometryMargins(card) {
   const anchored = card.querySelector("[data-output-anchor]").value !== "legacy";
+  const widget = card.dataset.geometryTarget === "notificationWidget";
   for (const input of $$('[data-geometry-field="marginX"], [data-geometry-field="marginY"]', card)) {
-    input.disabled = !anchored;
+    input.disabled = !anchored || (widget && input.dataset.geometryField === "marginY");
   }
 }
 

@@ -188,8 +188,9 @@ body {
   display: none;
 }
 
+/* The whole message shows: OBS cards grow with it, the widget shrinks it to
+   fit its window (fitWidgetCard). */
 .notification-card__message {
-  display: -webkit-box;
   margin: 0;
   overflow: hidden;
   color: var(--out-ink);
@@ -199,8 +200,6 @@ body {
   line-height: var(--out-message-leading);
   text-wrap: pretty;
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
 }
 
 /* Subtitle style: outlined text instead of a card (0px elsewhere). */
@@ -313,10 +312,6 @@ html.widget-edit .notification-move-layer {
 }
 
 /* Use the audio card's visual language without a redundant side signal. */
-.notification-card__message:has(.notification-card__sticker) {
-  display: block;
-  -webkit-line-clamp: unset;
-}
 .notification-card__sticker {
   max-width: 100%;
   margin: 4px 4px 0 0;
