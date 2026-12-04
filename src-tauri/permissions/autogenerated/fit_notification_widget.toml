@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fit-notification-widget"
+description = "Enables the fit_notification_widget command without any pre-configured scope."
+commands.allow = ["fit_notification_widget"]
+
+[[permission]]
+identifier = "deny-fit-notification-widget"
+description = "Denies the fit_notification_widget command without any pre-configured scope."
+commands.deny = ["fit_notification_widget"]

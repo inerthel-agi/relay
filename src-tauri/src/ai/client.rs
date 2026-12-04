@@ -353,14 +353,20 @@ const MODERATION_GROUPS: [(&str, &[&str]); 3] = [
     ),
 ];
 
+#[derive(Debug, PartialEq)]
+pub struct ImageModeration {
+    pub flags: Vec<(&'static str, bool)>,
+    pub scores: super::image_guard::ImageScores,
+}
+
 /// One image through OpenAI's free moderation filter: the groups it flags,
 /// each with whether it is sure (`parse_moderation`).
-/// Nothing is stored or retried; any failure is an error the caller holds on.
+/// This call never stores an image and does not retry. A failed check is held.
 pub async fn moderate_image(
     api_key: &str,
     image: &AiImage,
     deadline: Duration,
-) -> Result<Vec<(&'static str, bool)>, AiError> {
+) -> Result<ImageModeration, AiError> {
     moderate_image_at(OPENAI_BASE_URL, api_key, image, deadline).await
 }
 
@@ -369,7 +375,7 @@ pub(super) async fn moderate_image_at(
     api_key: &str,
     image: &AiImage,
     deadline: Duration,
-) -> Result<Vec<(&'static str, bool)>, AiError> {
+) -> Result<ImageModeration, AiError> {
     let headers = headers(AiProvider::OpenAi, api_key)?;
     let body = serde_json::to_vec(&json!({
         "model": MODERATION_MODEL,
@@ -386,7 +392,7 @@ pub(super) async fn moderate_image_at(
     )
     .await
     .map_err(|(error, _)| error)?;
-    parse_moderation(&response)
+    scored_moderation(&response)
 }
 
 /// Score from which a flagged group blocks; below it, the image is held for
@@ -418,6 +424,26 @@ pub(super) fn parse_moderation(response: &Value) -> Result<Vec<(&'static str, bo
             Some((*group, sure))
         })
         .collect())
+}
+
+fn scored_moderation(response: &Value) -> Result<ImageModeration, AiError> {
+    let flags = parse_moderation(response)?;
+    let raw = &response["results"][0]["category_scores"];
+    let mut scores = super::image_guard::ImageScores::default();
+    for (name, variants) in MODERATION_GROUPS {
+        let high = variants
+            .iter()
+            .filter_map(|variant| raw[*variant].as_f64())
+            .filter(|value| (0.0..=1.0).contains(value))
+            .reduce(f64::max);
+        match name {
+            "sexual" => scores.sexual = high,
+            "violence" => scores.violence = high,
+            "self_harm" => scores.self_harm = high,
+            _ => {}
+        }
+    }
+    Ok(ImageModeration { flags, scores })
 }
 
 pub(super) fn parse_reply(provider: AiProvider, response: &Value) -> Result<AiReply, AiError> {

@@ -1,12 +1,33 @@
-// Discord uses four of the panel's translated strings. Bundle those same JSON
+// Discord and the OBS cards use the panel's translated strings. Bundle the same JSON
 // properties so the bot can reply while the panel is closed.
-fn bundle_featured_locales() -> std::io::Result<()> {
+fn bundle_discord_locales() -> std::io::Result<()> {
     use std::{fs, path::PathBuf};
-    const KEYS: [&str; 4] = [
+    const KEYS: &[&str] = &[
         "liveShowOnStream",
         "liveFeaturedAccepted",
         "liveFeaturedDenied",
         "liveFeaturedRefused",
+        "livePanicActive",
+        "livePaused",
+        "pollTitle",
+        "pollQuestion",
+        "pollAnswer",
+        "pollDuration",
+        "pollStart",
+        "pollStarted",
+        "pollInvalid",
+        "pollBusy",
+        "pollBlocked",
+        "pollUnavailable",
+        "pollPermission",
+        "pollVoteSaved",
+        "pollClosed",
+        "pollWinner",
+        "pollTie",
+        "pollNoVotes",
+        "screenUpNextCount",
+        "screenPollVotes",
+        "screenPollTimeLeft",
     ];
     let mut locales = Vec::new();
     for tag in [
@@ -32,13 +53,13 @@ fn bundle_featured_locales() -> std::io::Result<()> {
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo build output directory"));
     fs::write(
-        out.join("featured-locales.json"),
+        out.join("discord-locales.json"),
         format!("{{{}}}", locales.join(",")),
     )
 }
 
 fn main() {
-    bundle_featured_locales().expect("failed to bundle Discord translations");
+    bundle_discord_locales().expect("failed to bundle Discord translations");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_message_status",
@@ -76,6 +97,8 @@ fn main() {
             "get_runtime_status",
             "dismiss_session_alert",
             "save_live_comfort",
+            "start_live_poll",
+            "save_screen_settings",
             "set_live_shortcut",
             "set_soft_pause",
             "get_review_overlay",
@@ -113,6 +136,7 @@ fn main() {
             "set_widget_locked",
             "set_notification_widget_visible",
             "set_notification_widget_locked",
+            "fit_notification_widget",
             "set_notification_sound_enabled",
             "set_notification_sound_obs_enabled",
             "pick_notification_sound",

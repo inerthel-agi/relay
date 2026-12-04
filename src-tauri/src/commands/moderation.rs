@@ -35,6 +35,7 @@ pub struct ModerationOverview {
     active_preset: Option<ModerationPreset>,
     summary: LogSummary,
     entries: Vec<LogEntry>,
+    image_check_trace: Vec<crate::state::ImageCheckTraceEntry>,
     /// Discord name of each logged author Relay could find, by ID.
     author_names: HashMap<String, String>,
     pending_texts: Vec<PendingText>,
@@ -70,6 +71,7 @@ pub async fn moderation_overview(
         active_preset: presets::matching(&config),
         summary,
         author_names,
+        image_check_trace: core.recent_image_checks().await,
         entries,
         pending_texts: core.pending_texts.read().await.iter().cloned().collect(),
         packs: WordPack::ALL

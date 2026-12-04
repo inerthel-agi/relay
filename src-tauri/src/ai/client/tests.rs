@@ -556,12 +556,16 @@ async fn the_free_filter_sends_the_image_as_data_and_reads_three_groups() {
         mime: "image/png",
         data: vec![1, 2, 3],
     };
-    let groups = moderate_image_at(&base_url, KEY, &image, Duration::from_secs(5))
+    let moderation = moderate_image_at(&base_url, KEY, &image, Duration::from_secs(5))
         .await
         .unwrap();
-    // Text-only flags (harassment, hate) are not read for images. A score is
-    // read only for a flagged category (`sexual` scores high but is not flagged).
-    assert_eq!(groups, vec![("violence", true), ("self_harm", false)]);
+    // Only flagged groups affect moderation, even if an unflagged group scores high.
+    assert_eq!(
+        moderation.flags,
+        vec![("violence", true), ("self_harm", false)]
+    );
+    assert_eq!(moderation.scores.sexual, Some(0.95));
+    assert_eq!(moderation.scores.violence, Some(0.97));
     let seen = mock_server.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, "/v1/moderations");
@@ -624,5 +628,31 @@ fn a_flagged_group_is_sure_only_from_the_block_score() {
     assert_eq!(
         parse_moderation(&json!({ "results": [{ "categories": { "sexual": true } }] })),
         Ok(vec![("sexual", false)])
+    );
+}
+
+#[test]
+fn trace_scores_keep_actual_valid_values_even_when_no_group_is_flagged() {
+    let result = scored_moderation(
+        &json!({"results":[{"categories":{"sexual":false},"category_scores":{
+            "sexual":0.012, "sexual/minors":0.002, "violence":"unknown", "violence/graphic":1.1,
+            "self-harm":-0.1, "self-harm/intent":0.05, "self-harm/instructions":0.03
+        }}]}),
+    )
+    .unwrap();
+    assert!(result.flags.is_empty());
+    assert_eq!(
+        result.scores,
+        crate::ai::image_guard::ImageScores {
+            sexual: Some(0.012),
+            violence: None,
+            self_harm: Some(0.05)
+        }
+    );
+    assert_eq!(
+        scored_moderation(&json!({"results":[{"categories":{}}]}))
+            .unwrap()
+            .scores,
+        Default::default()
     );
 }

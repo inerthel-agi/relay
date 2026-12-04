@@ -1,4 +1,6 @@
+mod image_check_trace;
 mod media_cache;
+pub(crate) use image_check_trace::TraceEntry as ImageCheckTraceEntry;
 
 mod message_pin;
 
@@ -110,6 +112,7 @@ pub struct AppCore {
     pub review_changed: tokio::sync::Notify,
     pub member_media_limits: Mutex<crate::bot::MemberMediaLimits>,
     pub reactions: Mutex<crate::reactions::ReactionRuntime>,
+    pub(crate) poll: crate::poll::Runtime,
     pub reaction_trim: Mutex<crate::reaction_trim::ReactionTrimState>,
     message_pin: Mutex<message_pin::MessagePinRuntime>,
     pub config: RwLock<AppConfig>,
@@ -125,6 +128,7 @@ pub struct AppCore {
     pub pending_texts: RwLock<VecDeque<PendingText>>,
     pub moderation: std::sync::Mutex<crate::moderation::ModerationRuntime>,
     pub moderation_log: std::sync::Mutex<crate::moderation::log::ModerationLog>,
+    image_check_trace: image_check_trace::ImageCheckTrace,
     pub media_artwork: RwLock<VecDeque<MediaArtwork>>,
     pub media_audio: RwLock<VecDeque<MediaAudio>>,
     pub music: Mutex<MusicState>,
@@ -145,6 +149,7 @@ pub struct AppCore {
     pub widget_resize_generation: AtomicU64,
     pub notification_widget_move_generation: AtomicU64,
     pub notification_widget_resize_generation: AtomicU64,
+    pub(crate) notification_fit: std::sync::Mutex<crate::notification_widget::ContentFit>,
     /// True while Relay keeps the notification window off the media window:
     /// that place is never saved as the user's.
     pub notification_widget_dodged: AtomicBool,
@@ -210,12 +215,18 @@ impl AppCore {
             media_library: Arc::new(crate::media_library::MediaLibrary::open_or_unavailable(
                 data_directory.join("library"),
             )),
+            image_check_trace: image_check_trace::ImageCheckTrace::open(
+                data_directory.join("image-check-trace"),
+                config.screen.trace_accepted_images,
+                crate::clock::now_ms(),
+            ),
             data_directory,
             media_ingest_slots: Semaphore::const_new(2),
             member_media_limits: Default::default(),
             review_shown: AtomicU64::new(0),
             review_changed: Default::default(),
             reactions: Mutex::new(crate::reactions::ReactionRuntime::default()),
+            poll: crate::poll::Runtime::new(&config),
             reaction_trim: Mutex::new(crate::reaction_trim::ReactionTrimState::default()),
             message_pin: Mutex::new(message_pin::MessagePinRuntime::default()),
             config: RwLock::new(config),
@@ -251,6 +262,7 @@ impl AppCore {
             widget_resize_generation: AtomicU64::new(0),
             notification_widget_move_generation: AtomicU64::new(0),
             notification_widget_resize_generation: AtomicU64::new(0),
+            notification_fit: Default::default(),
             notification_widget_dodged: AtomicBool::new(false),
             widget_ephemeral_wake: AtomicBool::new(false),
             interface_preferences: RwLock::new(interface_preferences),
@@ -278,6 +290,7 @@ impl AppCore {
     pub async fn set_outputs_paused(&self, paused: bool) {
         self.stage_scheduler.set_paused(paused);
         if paused {
+            self.poll.invalidate();
             self.stage_scheduler.drop_soft_for_panic().await;
         }
         let _ = self.relay_tx.send(RelayEvent::OutputsPaused(paused));
@@ -411,6 +424,12 @@ impl AppCore {
         let to_save = config.clone();
         tokio::task::spawn_blocking(move || store.save(&to_save)).await??;
         let previous = std::mem::replace(&mut *self.config.write().await, config.clone());
+        self.poll.settings_changed(&previous, config);
+        if previous.screen.trace_accepted_images != config.screen.trace_accepted_images {
+            self.image_check_trace
+                .set_enabled(config.screen.trace_accepted_images)
+                .await;
+        }
         crate::channel_cleanup::settings_changed(self, &previous, config).await;
         let mut pending = self.pending_media.write().await;
         let mut removed = Vec::new();
@@ -1273,10 +1292,13 @@ impl AppCore {
         );
         let verdict = self.moderation_verdict(&id);
         let trusted = skips_review(verdict.as_ref());
-        let mut hold_reason = verdict
-            .as_ref()
-            .and_then(|verdict| verdict.hold)
-            .filter(|_| !trusted);
+        let sticker_hold = if segments.iter().any(|segment| segment.kind == "sticker") {
+            verdict.as_ref().and_then(|v| v.media_hold)
+        } else {
+            None
+        };
+        let mut hold_reason =
+            sticker_hold.or_else(|| verdict.as_ref().and_then(|v| v.hold).filter(|_| !trusted));
         if privacy::privacy_rules_enabled(&scoped_config) {
             let report = classify_notification_privacy(&text, &segments, &scoped_config);
             let action = privacy::action_for(&report, &scoped_config);
@@ -1560,6 +1582,9 @@ fn review_route(
     privacy_action: PrivacyAction,
     verdict: Option<&crate::moderation::MessageVerdict>,
 ) -> Option<ReviewRoute> {
+    if let Some(reason) = verdict.and_then(|v| v.media_hold) {
+        return Some(ReviewRoute::Review(Some(reason)));
+    }
     let trusted = skips_review(verdict);
     let hold = verdict.and_then(|verdict| verdict.hold);
     if (matches!(privacy_action, PrivacyAction::Review) || hold.is_some()) && !trusted {
@@ -1582,9 +1607,8 @@ fn review_route(
     Some(ReviewRoute::Publish)
 }
 
-/// Staff and the trusted roles and users never wait for manual review: a
-/// privacy review or a hold publishes their message. A privacy block is
-/// decided before and still applies.
+/// Ordinary holds and manual review exempt staff and trusted members. The
+/// media-specific opt-in nudity hold and hard privacy blocks apply separately.
 pub(crate) fn skips_review(verdict: Option<&crate::moderation::MessageVerdict>) -> bool {
     verdict.is_some_and(|verdict| verdict.trusted)
 }

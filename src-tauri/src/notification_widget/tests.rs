@@ -255,3 +255,152 @@ fn layout_change_only_rescues_a_fully_disconnected_widget() {
         Some(PhysicalPosition::new(1520, 0))
     );
 }
+
+#[test]
+fn content_growth_preserves_base_and_shifts_only_as_far_as_the_current_monitor_requires() {
+    let home = PhysicalPosition::new(-1200, 850);
+    assert_eq!(
+        super::content_geometry(home, 104., 800, 350, 1.0, 0, 1080),
+        (350, PhysicalPosition::new(-1200, 730))
+    );
+    assert_eq!(
+        super::content_geometry(home, 104., 80, 350, 1.0, 0, 1080),
+        (104, home)
+    );
+    assert_eq!(
+        super::content_geometry(home, 104., 0, 350, 1.0, 0, 1080),
+        (104, home)
+    );
+    assert_eq!(
+        super::content_geometry(home, 104., 500, 90, 1.0, 0, 1080),
+        (90, home)
+    );
+    assert_eq!(
+        super::content_geometry(
+            PhysicalPosition::new(0, -700),
+            100.,
+            800,
+            600,
+            2.0,
+            -900,
+            900
+        ),
+        (900, PhysicalPosition::new(0, -900))
+    );
+}
+
+#[test]
+fn automatic_sizes_and_positions_never_replace_the_owners_saved_geometry() {
+    let home = PhysicalPosition::new(40, 850);
+    let moved = PhysicalPosition::new(40, 730);
+    let mut fit = super::ContentFit {
+        size: Some(PhysicalSize::new(400, 350)),
+        home: Some(home),
+        placed: Some(moved),
+        ..Default::default()
+    };
+    assert_eq!(fit.owner_resize(PhysicalSize::new(400, 350)), None);
+    assert_eq!(fit.owner_resize(PhysicalSize::new(420, 350)), Some(false));
+    assert_eq!(fit.owner_resize(PhysicalSize::new(430, 350)), Some(false));
+    assert_eq!(fit.owner_resize(PhysicalSize::new(430, 200)), Some(true));
+    assert_eq!(fit.owner_position(moved), home);
+    let dragged = PhysicalPosition::new(42, 730);
+    assert_eq!(fit.owner_position(dragged), dragged);
+}
+
+#[test]
+fn content_resize_accepts_only_the_authenticated_relay_notification_window() {
+    let parse = |value: &str| tauri::Url::parse(value).unwrap();
+    let good = parse("http://localhost:4590/notifications?target=widget&secret=fixture");
+    assert!(super::widget_caller(
+        super::WINDOW_LABEL,
+        &good,
+        4590,
+        "fixture"
+    ));
+    assert!(!super::widget_caller("main", &good, 4590, "fixture"));
+    assert!(!super::widget_caller("widget", &good, 4590, "fixture"));
+    assert!(!super::widget_caller(
+        super::WINDOW_LABEL,
+        &good,
+        4591,
+        "fixture"
+    ));
+    assert!(!super::widget_caller(
+        super::WINDOW_LABEL,
+        &good,
+        4590,
+        "different"
+    ));
+    for url in [
+        "http://localhost:4590/notifications?target=obs&secret=fixture",
+        "https://example.invalid/notifications?target=widget&secret=fixture",
+        "http://localhost:4590/medias?target=widget&secret=fixture",
+    ] {
+        assert!(!super::widget_caller(
+            super::WINDOW_LABEL,
+            &parse(url),
+            4590,
+            "fixture"
+        ));
+    }
+}
+
+#[test]
+fn asynchronous_windows_resize_events_never_persist_an_intermediate_fit() {
+    let a = PhysicalSize::new(500, 208);
+    let b = PhysicalSize::new(500, 300);
+    let home = PhysicalPosition::new(12, 910);
+    let mid = PhysicalPosition::new(12, 872);
+    let end = PhysicalPosition::new(12, 780);
+    let mut fit = super::ContentFit {
+        size: Some(b),
+        size_events: vec![a, b],
+        home: Some(home),
+        placed: Some(end),
+        move_events: vec![mid, end],
+        ..Default::default()
+    };
+    assert_eq!(fit.owner_resize(a), None);
+    assert_eq!(fit.owner_resize(b), None);
+    assert_eq!(fit.owner_position(mid), home);
+    assert!(!fit.owner_moved(mid, false));
+    assert!(!fit.owner_moved(end, false));
+    assert_eq!(fit.owner_position(end), home);
+    assert!(fit.owner_moved(PhysicalPosition::new(3, 4), false));
+    assert_eq!(
+        fit.owner_position(PhysicalPosition::new(3, 4)),
+        PhysicalPosition::new(3, 4)
+    );
+}
+
+#[test]
+fn width_only_panel_edit_preserves_the_bottom_docked_home_while_a_card_is_lifted() {
+    let home = PhysicalPosition::new(-500, 950);
+    let lifted = PhysicalPosition::new(-500, 780);
+    let mut fit = super::ContentFit {
+        home: Some(home),
+        placed: Some(lifted),
+        size: Some(PhysicalSize::new(400, 300)),
+        ..Default::default()
+    };
+    let (owner, resized) = fit.resize_anchor(
+        lifted,
+        tauri::LogicalSize::new(400., 300.),
+        tauri::LogicalSize::new(460., 104.),
+        1.0,
+        true,
+    );
+    assert_eq!(owner, home);
+    assert_eq!(resized, PhysicalPosition::new(-560, 950));
+    fit.expect_move(resized, resized);
+    assert!(
+        !fit.owner_moved(resized, false),
+        "the panel move must not persist as a drag"
+    );
+    assert_eq!(fit.owner_position(resized), resized);
+    let (height, shown) = super::content_geometry(resized, 104., 300, 400, 1., 0, 1080);
+    assert_eq!((height, shown), (300, PhysicalPosition::new(-560, 780)));
+    fit.expect_move(resized, shown);
+    assert_eq!(fit.owner_position(shown), resized);
+}

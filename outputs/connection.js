@@ -7,6 +7,12 @@ const RelayConnection = {
       || "";
   },
 
+  legacySource(client) {
+    if (client !== "obs" || window.top !== window) return "";
+    const path = window.location.pathname;
+    return ["/medias", "/audios", "/stickers", "/notifications", "/youtube"].includes(path) ? "&legacy=1" : "";
+  },
+
   reconnect(connect, probeUrl, enabled = () => true) {
     let timer, pendingPort, probingPort;
     let delay = 1000;

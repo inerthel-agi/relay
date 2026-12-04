@@ -225,21 +225,21 @@ pub(super) async fn ai_image_check(
 ) -> bool {
     use crate::ai::image_guard::{self, Candidate, Outcome};
     let message_id = message.id.to_string();
-    let trusted = core
-        .moderation_verdict(&message_id)
-        .is_some_and(|verdict| verdict.trusted);
-    if staff || trusted {
-        return false;
-    }
+    let trusted = staff
+        || core
+            .moderation_verdict(&message_id)
+            .is_some_and(|verdict| verdict.trusted);
     let (kind, url, proxy_url, bytes) = candidate;
     let config = {
-        let config = core.config.read().await;
-        if !image_guard::active(&config.ai) {
+        let saved = core.config.read().await;
+        if !image_guard::active(&saved.ai) || (trusted && !saved.screen.check_trusted_images) {
             return false;
         }
-        let mut config = config.clone();
-        // A public library GIF cannot show the poster's personal data; it is
-        // still checked for harmful content.
+        let mut config = saved.clone();
+        if trusted && !image_guard::for_trusted_author(&mut config) {
+            return false;
+        }
+        // A public library GIF never uses the personal-data relay.
         if is_gif_library_url(url) {
             config.ai.personal_data_relay = false;
         }
@@ -247,7 +247,7 @@ pub(super) async fn ai_image_check(
     };
     let language = core.interface_preferences.read().await.language.clone();
     let member = message.author.id.to_string();
-    let outcome = image_guard::check(
+    let checked = image_guard::check(
         &config,
         Candidate {
             kind,
@@ -258,8 +258,16 @@ pub(super) async fn ai_image_check(
             member: &member,
         },
         &language,
+        trusted,
     )
     .await;
+    let outcome = checked.outcome;
+    if config.screen.trace_accepted_images
+        && let Some(decision) = outcome.accepted_trace()
+    {
+        core.record_accepted_image_check(decision, checked.scores)
+            .await;
+    }
     match &outcome {
         Outcome::Skip | Outcome::Hold(image_guard::HOLD_NOT_SENT) => {}
         Outcome::Hold(image_guard::HOLD_UNCHECKED) => {
@@ -278,7 +286,11 @@ pub(super) async fn ai_image_check(
             false
         }
         Outcome::Hold(reason) => {
-            core.hold_message_for_review(&message_id, reason);
+            if trusted {
+                core.hold_trusted_image(message, reason);
+            } else {
+                core.hold_message_for_review(&message_id, reason);
+            }
             false
         }
         Outcome::Block(reason) => {

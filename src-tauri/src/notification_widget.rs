@@ -25,6 +25,217 @@ pub struct NotificationWidgetState {
     pub locked: bool,
 }
 
+/// Transient content sizes must never become the owner's saved window size or position.
+#[derive(Default)]
+pub(crate) struct ContentFit {
+    size: Option<PhysicalSize<u32>>,
+    home: Option<PhysicalPosition<i32>>,
+    placed: Option<PhysicalPosition<i32>>,
+    size_events: Vec<PhysicalSize<u32>>,
+    move_events: Vec<PhysicalPosition<i32>>,
+    manual_pending: bool,
+}
+
+impl ContentFit {
+    fn owner_position(&self, current: PhysicalPosition<i32>) -> PhysicalPosition<i32> {
+        if self.placed == Some(current) || self.move_events.contains(&current) {
+            self.home.unwrap_or(current)
+        } else {
+            current
+        }
+    }
+
+    fn resize_anchor(
+        &self,
+        current: PhysicalPosition<i32>,
+        before: LogicalSize<f64>,
+        after: LogicalSize<f64>,
+        scale: f64,
+        keep_right: bool,
+    ) -> (PhysicalPosition<i32>, PhysicalPosition<i32>) {
+        let home = if keep_right {
+            self.owner_position(current)
+        } else {
+            current
+        };
+        let destination = next_position_for_size_change(
+            home,
+            before.width,
+            before.height,
+            after.width,
+            after.height,
+            scale,
+            keep_right,
+        );
+        (home, destination)
+    }
+
+    fn expect_move(&mut self, home: PhysicalPosition<i32>, destination: PhysicalPosition<i32>) {
+        self.home = Some(home);
+        self.placed = Some(destination);
+        self.move_events.push(destination);
+    }
+
+    fn owner_moved(&mut self, current: PhysicalPosition<i32>, dodged: bool) -> bool {
+        if let Some(index) = self
+            .move_events
+            .iter()
+            .rposition(|expected| *expected == current)
+        {
+            self.move_events.drain(..=index);
+            return false;
+        }
+        if self.placed == Some(current) || dodged {
+            return false;
+        }
+        self.home = None;
+        self.placed = None;
+        self.move_events.clear();
+        true
+    }
+
+    fn owner_resize(&mut self, size: PhysicalSize<u32>) -> Option<bool> {
+        if let Some(index) = self
+            .size_events
+            .iter()
+            .rposition(|expected| *expected == size)
+        {
+            self.size_events.drain(..=index);
+            return None;
+        }
+        if self.size == Some(size) {
+            return None;
+        }
+        self.size_events.clear();
+        let height_changed = self.size.is_none_or(|old| old.height != size.height);
+        self.size = (!height_changed).then_some(size);
+        self.manual_pending = true;
+        Some(height_changed)
+    }
+}
+
+fn fit_state(core: &AppCore) -> std::sync::MutexGuard<'_, ContentFit> {
+    core.notification_fit
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn widget_caller(label: &str, url: &tauri::Url, port: u16, secret: &str) -> bool {
+    label == WINDOW_LABEL
+        && url.scheme() == "http"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str() == Some(crate::widget::youtube_embed_host())
+        && url.port_or_known_default() == Some(port)
+        && url.path() == "/notifications"
+        && url
+            .query_pairs()
+            .any(|(key, value)| key == "target" && value == "widget")
+        && !url
+            .query_pairs()
+            .any(|(key, value)| key == "preview" && value == "1")
+        && url.query_pairs().any(|(key, value)| {
+            key == "secret" && crate::server::secret_matches(Some(value.as_ref()), secret)
+        })
+}
+
+fn content_geometry(
+    home: PhysicalPosition<i32>,
+    base: f64,
+    requested: u32,
+    maximum: u32,
+    scale: f64,
+    top: i32,
+    available: u32,
+) -> (u32, PhysicalPosition<i32>) {
+    let desired = if requested > 0 && maximum > 0 {
+        base.max(f64::from(requested)).min(f64::from(maximum))
+    } else {
+        base
+    };
+    let height = ((desired * scale).round() as u32).min(available).max(1);
+    let mut position = home;
+    if requested > 0 && height as f64 > base * scale {
+        let bottom = top.saturating_add(available as i32);
+        position.y = home
+            .y
+            .min(bottom.saturating_sub(height as i32))
+            .max(top.min(home.y));
+    }
+    (height, position)
+}
+
+#[tauri::command]
+pub async fn fit_notification_widget(
+    window: WebviewWindow,
+    core: tauri::State<'_, Arc<AppCore>>,
+    height: u32,
+) -> Result<bool, String> {
+    async fn fit(window: &WebviewWindow, core: &Arc<AppCore>, height: u32) -> Result<bool> {
+        let (port, base, maximum) = {
+            let config = core.config.read().await;
+            (
+                config.port,
+                config.notification_widget_height,
+                u32::from(config.screen.notification_widget_max_height),
+            )
+        };
+        if !widget_caller(
+            window.label(),
+            &window.url()?,
+            port,
+            &load_or_create_relay_secret()?,
+        ) {
+            anyhow::bail!("Unexpected widget window.");
+        }
+        if maximum == 0 || height == 0 {
+            let fit = fit_state(core);
+            if fit.size.is_none() && fit.home.is_none() {
+                return Ok(true);
+            }
+        }
+        let current = window.inner_size()?;
+        let position = window.outer_position()?;
+        let monitor = window.current_monitor()?.context("no widget monitor")?;
+        let scale = window.scale_factor()?;
+        let (size, destination) = {
+            let mut fit = fit_state(core);
+            let home = fit.owner_position(position);
+            if fit.manual_pending {
+                return Ok(false);
+            }
+            let (h, destination) = content_geometry(
+                home,
+                base,
+                height,
+                maximum,
+                scale,
+                monitor.work_area().position.y,
+                monitor.work_area().size.height,
+            );
+            let next = PhysicalSize::new(current.width, h);
+            if next != current {
+                fit.size = Some(next);
+                fit.size_events.push(next);
+            }
+            if destination != position {
+                fit.expect_move(home, destination);
+            }
+            (next, destination)
+        };
+        if position != destination {
+            crate::widget::place(window, destination)?;
+        }
+        if size != current {
+            window.set_size(size)?;
+        }
+        Ok(true)
+    }
+    fit(&window, &core, height)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 fn configured_size(config: &crate::config::AppConfig) -> (f64, f64) {
     (
         config.notification_widget_width,
@@ -130,17 +341,20 @@ pub fn apply_configured_size(
     preserve_right_edge: bool,
 ) -> Result<()> {
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        if preserve_right_edge {
+            core.notification_widget_resize_generation
+                .fetch_add(1, Ordering::Relaxed);
+            fit_state(core).manual_pending = false;
+        }
         crate::widget::apply_monitor_constraints(&window)?;
         let scale = window.scale_factor().unwrap_or(1.0);
         if let (Ok(current_size), Ok(current_pos)) = (window.inner_size(), window.outer_position())
         {
             let current = current_size.to_logical::<f64>(scale);
-            let position = next_position_for_size_change(
+            let (home, position) = fit_state(core).resize_anchor(
                 current_pos,
-                current.width,
-                current.height,
-                width,
-                height,
+                current,
+                LogicalSize::new(width, height),
                 scale,
                 preserve_right_edge,
             );
@@ -148,12 +362,13 @@ pub fn apply_configured_size(
             // resized window would be completely invisible.
             let position = ensure_partially_visible(app, position, width, height)?;
             if position != current_pos {
-                crate::widget::place(&window, position)?;
-                // Panel resizes that move x (right-anchor) must persist; content-
-                // mode keeps top-left and relies on Moved / lock flush.
                 if preserve_right_edge {
-                    persist_position(core.clone(), position);
+                    fit_state(core).expect_move(position, position);
                 }
+                crate::widget::place(&window, position)?;
+            }
+            if preserve_right_edge && position != home {
+                persist_position(core.clone(), position);
             }
         }
         window.set_size(LogicalSize::new(width, height))?;
@@ -316,6 +531,7 @@ async fn ensure_window(app: &AppHandle, core: Arc<AppCore>) -> Result<WebviewWin
         return Ok(window);
     }
 
+    *fit_state(&core) = ContentFit::default();
     let config = core.config.read().await.clone();
     let (configured_width, configured_height) = configured_size(&config);
     let url = widget_url(&core).await?;
@@ -366,7 +582,12 @@ fn watch_geometry(window: &WebviewWindow, core: Arc<AppCore>) {
                 .map(|config| !config.notification_widget_locked)
                 .unwrap_or(true);
             crate::widget::follow_move(&window, *position, unlocked);
-            persist_position(core.clone(), *position);
+            if fit_state(&core).owner_moved(
+                *position,
+                core.notification_widget_dodged.load(Ordering::Relaxed),
+            ) {
+                persist_position(core.clone(), *position);
+            }
         }
         tauri::WindowEvent::Resized(size) => {
             crate::widget::remember_size(&window);
@@ -418,6 +639,7 @@ async fn flush_live_position(window: &WebviewWindow, core: &Arc<AppCore>) -> Res
     if begin_position_save(core).is_none() {
         return Ok(());
     }
+    let position = fit_state(core).owner_position(position);
     core.update_config(|config| write_position(config, position))
         .await?;
     Ok(())
@@ -454,11 +676,14 @@ async fn show_with_saved_placement(
 }
 
 fn persist_size(core: Arc<AppCore>, window: &WebviewWindow, size: PhysicalSize<u32>) {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let Some(write_height) = fit_state(&core).owner_resize(size) else {
+        return;
+    };
     let generation = core
         .notification_widget_resize_generation
         .fetch_add(1, Ordering::Relaxed)
         + 1;
-    let scale = window.scale_factor().unwrap_or(1.0);
     let logical = size.to_logical::<f64>(scale);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
@@ -472,9 +697,18 @@ fn persist_size(core: Arc<AppCore>, window: &WebviewWindow, size: PhysicalSize<u
         let _ = core
             .update_config(|config| {
                 config.notification_widget_width = logical.width;
-                config.notification_widget_height = logical.height;
+                if write_height {
+                    config.notification_widget_height = logical.height;
+                }
             })
             .await;
+        if core
+            .notification_widget_resize_generation
+            .load(Ordering::Relaxed)
+            == generation
+        {
+            fit_state(&core).manual_pending = false;
+        }
     });
 }
 

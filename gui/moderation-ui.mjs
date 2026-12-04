@@ -346,7 +346,7 @@ export function readOwnPresets(readStorage) {
 
 export function initializeModerationUi({
   $, $$, t, formatTranslation, invoke, setSaveState, readStorage, getBootstrap, getLocale,
-  applyConfig, saveModeration, onQueueChanged, onActionFailed,
+  applyConfig, saveModeration, onQueueChanged, onActionFailed, onImageTrace,
 }) {
   const saveState = $("#moderation-save-state");
   const presetButtons = $$("[data-moderation-preset]");
@@ -781,6 +781,7 @@ export function initializeModerationUi({
       console.error("Moderation overview unavailable", error);
       return;
     }
+    onImageTrace?.(overview.imageCheckTrace || []);
     renderSummary();
     renderLog();
     renderPresetState();

@@ -9,7 +9,7 @@ function stickerSocketUrl(
   client = "obs",
   protocol = window.location.protocol === "https:" ? "wss:" : "ws:",
 ) {
-  return `${protocol}//${host}/ws?role=sticker&source=sticker&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}&deadlines=1`;
+  return `${protocol}//${host}/ws?role=sticker&source=sticker&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}&deadlines=1${RelayConnection.legacySource(client)}`;
 }
 
 let config = { stickerDurationMs: 8000 };

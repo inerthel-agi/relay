@@ -201,9 +201,29 @@ impl LiveComfortSettings {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScreenSettings {
+    pub up_next_enabled: bool,
+    pub poll_enabled: bool,
+    pub notification_widget_max_height: u16,
+    pub obs_card_max_height: u16,
+    pub check_trusted_images: bool,
+    pub trace_accepted_images: bool,
+    pub legacy_warnings_enabled: bool,
+}
+
+impl ScreenSettings {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppConfig {
+    #[serde(skip_serializing_if = "ScreenSettings::is_default")]
+    pub screen: ScreenSettings,
     pub live_comfort: LiveComfortSettings,
     pub music_max_pending_per_user: u8,
     pub music_reject_duplicate_pending: bool,
@@ -323,6 +343,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            screen: ScreenSettings::default(),
             live_comfort: LiveComfortSettings::default(),
             music_max_pending_per_user: 3,
             music_reject_duplicate_pending: true,
@@ -421,6 +442,32 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
         self.live_comfort.validate()?;
+        let widget_height = f64::from(self.screen.notification_widget_max_height);
+        if (widget_height > 0.0
+            && !(MIN_WIDGET_HEIGHT..=MAX_WIDGET_DIMENSION).contains(&widget_height))
+            || f64::from(self.screen.obs_card_max_height) > MAX_WIDGET_DIMENSION
+        {
+            bail!("screenHeightInvalid");
+        }
+        if self.screen.poll_enabled {
+            if self
+                .custom_commands
+                .iter()
+                .any(|command| command.name == "poll")
+            {
+                bail!("pollNameConflict");
+            }
+            // Ten built-ins, plus the poll and optionally reactions, share Discord's 25 slots.
+            if self
+                .custom_commands
+                .iter()
+                .filter(|command| command.enabled)
+                .count()
+                > 14 - usize::from(self.reactions.enabled)
+            {
+                bail!("pollCommandLimit");
+            }
+        }
         if self.music_max_pending_per_user > 10 {
             bail!("Music requests per member must be between 0 and 10.");
         }

@@ -7,6 +7,7 @@ import { initializeCustomCommands } from "./custom-commands.mjs";
 import { initializeOverview, readStorage } from "./overview.mjs";
 import { initializeSettingsSearch } from "./settings-search.mjs";
 import { initializeAutosave, initializeStartWithWindows } from "./autosave.mjs";
+import { initializeScreenSettings } from "./screen-settings.mjs";
 import { initializeLiveComfort } from "./live-comfort.mjs";
 import { initializePanic } from "./panic.mjs";
 import { initializeDiscordCheck } from "./discord-check.mjs";
@@ -507,6 +508,7 @@ function applyLanguage() {
   customCommandsUi?.applyLanguage();
   panicUi?.applyLanguage();
   liveComfortUi?.render();
+  screenUi?.render();
   updateLiveShortcutDisplay(bootstrap?.config?.liveComfort);
   discordCheck?.render();
   obsSetup?.applyLanguage();
@@ -1421,6 +1423,7 @@ function applyConfig(config) {
   updateSkipShortcutDisplay(config.skipShortcut);
   updatePanicShortcutDisplay(config.panicShortcut);
   liveComfortUi?.apply(config.liveComfort);
+  screenUi?.apply(config);
   updateLiveShortcutDisplay(config.liveComfort);
   drafts.forEach(restoreFormDraft);
   mediaVolumeValueElement.value = `${mediaVolumeElement.value}%`;
@@ -1985,10 +1988,13 @@ function handleServerMessage(event) {
     if (message.payload) rememberMedia(message.payload);
   } else if (message.type === "audioPlayback") {
     if (message.payload?.media?.kind === "audio") updateAudioPlayback(message.payload);
+  } else if (message.type === "poll") {
+    screenUi.setPoll(message.payload);
   } else if (message.type === "outputsPaused") {
     bootstrap.outputsPaused = message.payload;
     if (message.payload) bootstrap.softPause = { paused: false, waiting: 0 };
     liveComfortUi.render();
+    screenUi.render();
     panicUi?.setPaused(message.payload);
   } else if (message.type === "clear") {
     if (panicUi?.isPaused()) return;
@@ -2301,6 +2307,7 @@ async function refreshRuntimeStatus() {
     bootstrap.softPause = status.softPause;
     bootstrap.outputsPaused = status.outputsPaused;
     bootstrap.unavailableShortcuts = status.unavailableShortcuts;
+    screenUi.render();
     liveComfortUi.render();
     panicUi?.setPaused(status.outputsPaused);
     renderQueue(status.queue || []);
@@ -2744,9 +2751,13 @@ commandsForm.addEventListener("submit", async (event) => {
 });
 
 // Page modules: each owns its DOM and receives the shared panel helpers it needs.
+const screenUi = initializeScreenSettings({
+  $, $$, t, invoke, getLocale: () => locale, getBootstrap: () => bootstrap,
+  setSaveState, queueConfigSave, onConfigChanged: updateOverview,
+});
 const liveComfortUi = initializeLiveComfort({
   $, $$, t, formatTranslation, invoke, setSaveState, queueConfigSave, getBootstrap: () => bootstrap,
-  onStatusChanged: updateOverview,
+  onStatusChanged: () => { screenUi.render(); updateOverview(); },
 });
 for (const action of ["approve", "reject", "pause"]) {
   const button = $('#' + action + '-shortcut-capture');
@@ -2774,6 +2785,7 @@ const moderationUi = initializeModerationUi({
   applyConfig,
   saveModeration: () => saveConfig(moderationSaveStateElement, moderationForm),
   onQueueChanged: () => renderModeration(),
+  onImageTrace: entries => screenUi.setTrace(entries),
   onActionFailed: reportQueueError,
 });
 const streamStyleUi = initializeStreamStyle({

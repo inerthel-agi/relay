@@ -1,5 +1,6 @@
 (function notificationOverlayApp() {
 const cardElement = document.querySelector("#notification");
+const cardLimit = document.querySelector("#notification-limit");
 const avatarElement = document.querySelector("#notification-avatar");
 const authorElement = document.querySelector("#notification-author");
 const guildTagElement = document.querySelector("#notification-guild-tag");
@@ -69,10 +70,99 @@ function notificationSocketUrl(
   client = outputClient,
   protocol = window.location.protocol === "https:" ? "wss:" : "ws:",
 ) {
-  return `${protocol}//${host}/ws?role=notification&source=notification&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}`;
+  return `${protocol}//${host}/ws?role=notification&source=notification&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}${RelayConnection.legacySource(client)}`;
 }
 
 document.documentElement.classList.toggle("notification-widget", target === "widget");
+
+const upNextElement = document.querySelector("#up-next");
+const pollElement = document.querySelector("#screen-poll");
+let upNext;
+let poll;
+let screenLabels = {};
+let screenPaused = false;
+let pollTimer;
+let widgetSizing = false;
+let resizeUnavailable = false;
+let desiredWidgetHeight = 0;
+let sentWidgetMeasure;
+let widgetRequestPending = false;
+let widgetRetry;
+
+function renderUpNext() {
+  const count = Number(upNext?.count) || 0;
+  upNextElement.hidden = target !== "obs" || isPreview || screenPaused || !config.upNextEnabled || count < 1;
+  const avatars = document.querySelector("#up-next-avatars");
+  avatars.replaceChildren();
+  if (!upNextElement.hidden) {
+    document.querySelector("#up-next-count").textContent = (screenLabels.screenUpNextCount || "{count}").replace("{count}", String(count));
+    if (config.showAuthor) for (const url of (upNext.avatars || []).slice(0, 3)) {
+      const avatar = document.createElement("img");
+      avatar.alt = "";
+      avatar.src = url;
+      avatars.append(avatar);
+    }
+  }
+  syncScreenStack();
+}
+
+function syncScreenStack() {
+  document.documentElement.classList.toggle("screen-extras", !upNextElement.hidden || !pollElement.hidden);
+}
+
+function tickPoll() {
+  window.clearTimeout(pollTimer);
+  if (!poll || pollElement.hidden) return;
+  const remaining = poll.endsAt - Date.now();
+  if (remaining <= -10000) {
+    poll = null;
+    renderPoll();
+    return;
+  }
+  const clock = document.querySelector("#poll-clock");
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
+  const formatted = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  clock.textContent = poll.finished ? "" : screenLabels.screenPollTimeLeft + " · " + formatted;
+  pollTimer = window.setTimeout(tickPoll, Math.min(1000, remaining + 10000));
+}
+
+function renderPoll() {
+  window.clearTimeout(pollTimer);
+  pollElement.hidden = target !== "obs" || isPreview || screenPaused || !config.pollEnabled || !poll || !screenLabels.screenPollVotes
+    || poll.endsAt + 10000 <= Date.now();
+  syncScreenStack();
+  if (pollElement.hidden) return;
+  document.querySelector("#poll-question").textContent = poll.question;
+  const answers = document.querySelector("#poll-answers");
+  answers.replaceChildren();
+  const best = Math.max(0, ...poll.answers.map(answer => answer.votes));
+  const winners = [];
+  for (const answer of poll.answers) {
+    const row = document.createElement("li");
+    const label = document.createElement("span");
+    const count = document.createElement("span");
+    const bar = document.createElement("progress");
+    label.textContent = answer.text;
+    count.textContent = String(answer.votes);
+    bar.max = Math.max(1, poll.totalVotes);
+    bar.value = answer.votes;
+    bar.setAttribute("aria-hidden", "true");
+    if (poll.finished && best && best === answer.votes) {
+      row.className = "poll-winner";
+      winners.push(answer.text);
+    }
+    row.append(label, count, bar);
+    answers.append(row);
+  }
+  document.querySelector("#poll-total").textContent = screenLabels.screenPollVotes + " · " + poll.totalVotes;
+  const result = document.querySelector("#poll-result");
+  result.hidden = !poll.finished;
+  if (poll.finished) {
+    const outcome = winners.length > 1 ? screenLabels.pollTie : screenLabels.pollWinner;
+    result.textContent = winners.length ? outcome + " · " + winners.join(", ") : screenLabels.pollNoVotes;
+  }
+  tickPoll();
+}
 
 function isEnabled(notification) {
   return target === "widget"
@@ -100,6 +190,8 @@ function applyOutputGeometry() {
     const marginY = target === "widget" ? Math.min(4, placement.marginY || 0) : placement.marginY || 0;
     stage.style.padding = anchor === "legacy" ? "" : marginY + "px " + (placement.marginX || 0) + "px";
     cardElement.style.alignSelf = anchor === "legacy" ? "" : "auto";
+    document.documentElement.style.setProperty("--screen-direction", anchor.startsWith("bottom") ? "column-reverse" : "column");
+    document.documentElement.style.setProperty("--screen-align", anchor.endsWith("Left") ? "flex-start" : anchor.endsWith("Right") || anchor === "legacy" ? "flex-end" : "center");
   }
   const geometry = target === "widget"
     ? config.notificationWidgetGeometry
@@ -207,6 +299,7 @@ function setCardContent(notification) {
 
 function showCard() {
 
+  cardLimit.hidden = false;
   cardElement.classList.add("is-visible");
   cardElement.setAttribute("aria-hidden", "false");
   fitWidgetCard();
@@ -217,6 +310,16 @@ function showCard() {
  * card's edges. Runs again when a setting changes the card on screen. */
 function fitWidgetCard() {
   if (target !== "widget" || !cardElement.classList.contains("is-visible")) return;
+  if (widgetSizing && !resizeUnavailable) {
+    cardElement.classList.add("measure-height");
+    const stage = document.querySelector(".notification-stage");
+    const style = stage ? window.getComputedStyle(stage) : {};
+    const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    const natural = Math.ceil(cardElement.getBoundingClientRect().height + padding);
+    cardElement.classList.remove("measure-height");
+    requestWidgetHeight(Math.min(config.notificationWidgetMaxHeight, natural));
+    return;
+  }
   // Down to half the normal size (content scale 100%): at 400% a 90 px
   // window needs the content below half of its scaled size.
   const floor = 0.5 / Math.max(1, contentScale());
@@ -226,6 +329,30 @@ function fitWidgetCard() {
     fit = Math.max(floor, Math.round((fit - 0.05) * 100) / 100);
     cardElement.style.setProperty("--notification-fit", String(fit));
   }
+}
+
+function requestWidgetHeight(height) {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (target !== "widget" || isPreview || !invoke) return;
+  desiredWidgetHeight = height;
+  const key = [height, window.innerWidth, window.innerHeight, config.notificationWidgetMaxHeight, config.notificationWidgetBaseHeight].join("/");
+  if (widgetRequestPending || sentWidgetMeasure === key) return;
+  sentWidgetMeasure = key;
+  widgetRequestPending = true;
+  window.clearTimeout(widgetRetry);
+  invoke("fit_notification_widget", { height }).then(accepted => {
+    widgetRequestPending = false;
+    if (accepted === false) {
+      // The user dragged a resize handle. Refit after their saved base size settles.
+      widgetRetry = window.setTimeout(() => { sentWidgetMeasure = undefined; requestWidgetHeight(desiredWidgetHeight); }, 450);
+    } else requestWidgetHeight(desiredWidgetHeight);
+  }).catch(() => {
+    widgetRequestPending = false;
+    sentWidgetMeasure = undefined;
+    resizeUnavailable = true;
+    document.documentElement.classList.remove("widget-auto-grow");
+    fitWidgetCard();
+  });
 }
 
 function normalizeInterfaceLanguage(value) {
@@ -263,8 +390,10 @@ function playNotificationPing() {
 }
 
 function hideCard() {
+  cardLimit.hidden = true;
   cardElement.classList.remove("is-visible");
   cardElement.setAttribute("aria-hidden", "true");
+  if (widgetSizing) requestWidgetHeight(0);
 }
 
 /** Ends the current card's timer; a newer generation ignores stale callbacks. */
@@ -494,6 +623,17 @@ function handleMessage(event) {
     if (reloadAfterRelayRestart(message.payload?.relaySession)) return;
     config = { ...config, ...message.payload };
     applyOutputGeometry();
+    resizeUnavailable = false;
+    widgetSizing = target === "widget" && !isPreview && Boolean(window.__TAURI__?.core?.invoke) && config.notificationWidgetMaxHeight > 0;
+    document.documentElement.classList.toggle("widget-auto-grow", widgetSizing);
+    const capped = target === "obs" && config.obsCardMaxHeight > 0;
+    document.documentElement.classList.toggle("obs-card-limit", capped);
+    document.documentElement.style.setProperty("--obs-card-max-height", capped ? config.obsCardMaxHeight + "px" : "none");
+    if ((!currentNotification && widgetSizing) || (!widgetSizing && sentWidgetMeasure !== undefined)) requestWidgetHeight(0);
+    if (!config.pollEnabled) poll = null;
+    if (!config.upNextEnabled) upNext = null;
+    renderPoll();
+    renderUpNext();
 
     reconnect.setPort(Number(message.payload?.port));
     queue.length = Math.min(queue.length, queueLimit());
@@ -502,6 +642,20 @@ function handleMessage(event) {
     }
     if (isPreview) showPreview();
     else if (currentNotification) setCardIdentity(currentNotification);
+  } else if (message.type === "upNext") {
+    upNext = screenPaused || !config.upNextEnabled ? null : message.payload;
+    renderUpNext();
+  } else if (message.type === "poll") {
+    const next = message.payload;
+    poll = !screenPaused && config.pollEnabled && Array.isArray(next?.answers) && next.answers.length >= 2 && next.answers.length <= 4
+      && Number.isFinite(next.endsAt) && next.answers.every(answer => typeof answer?.text === "string" && Number.isInteger(answer.votes) && answer.votes >= 0)
+      ? next : null;
+    renderPoll();
+  } else if (message.type === "outputsPaused") {
+    screenPaused = Boolean(message.payload);
+    if (screenPaused) { upNext = null; poll = null; }
+    renderUpNext();
+    renderPoll();
   } else if (message.type === "notification") {
     if (isPreview) return;
     if (message.payload) enqueue(message.payload);
@@ -523,6 +677,10 @@ function handleMessage(event) {
   } else if (message.type === "clear") {
     if (isPreview) return;
     clearNotifications();
+    upNext = null;
+    poll = null;
+    renderUpNext();
+    renderPoll();
   } else if (message.type === "appearance") {
     applyAppearance(message.payload);
   }
@@ -530,6 +688,9 @@ function handleMessage(event) {
 
 function applyAppearance(preferences = {}) {
   interfaceLanguage = normalizeInterfaceLanguage(preferences.language || interfaceLanguage);
+  if (preferences.screenLabels) screenLabels = preferences.screenLabels;
+  renderUpNext();
+  renderPoll();
   document.documentElement.lang = interfaceLanguage;
   document.documentElement.dataset.theme = preferences.theme || "dark";
   const rgb = Array.isArray(preferences.accentRgb) ? preferences.accentRgb : [88, 185, 137];
@@ -558,11 +719,17 @@ function mediaCardRects() {
 }
 
 function keepClearOfMedia() {
-  // A card on its way out keeps its place until it is gone.
-  if (!currentNotification) return;
+  // The text card stays on its anchor; active companion cards dodge as one stack.
+  const extras = !upNextElement.hidden || !pollElement.hidden;
+  const stack = document.querySelector(".notification-stack");
+  const element = extras && stack ? stack : config.obsCardMaxHeight > 0 ? cardLimit : cardElement;
   cardElement.style.translate = "";
-  const offset = RelayLayout.dodge(cardElement.getBoundingClientRect(), mediaCardRects(), window.innerHeight);
-  if (offset) cardElement.style.translate = `0 ${offset}px`;
+  cardLimit.style.translate = "";
+  if (stack) stack.style.translate = "";
+  if (!extras && !currentNotification) return;
+  const offset = RelayLayout.dodge(element.getBoundingClientRect(), mediaCardRects(), window.innerHeight);
+  if (offset) element.style.translate = "0 " + offset + "px";
+
 }
 
 // In OBS the text card shares the Relay Visual source with the media layers,
@@ -581,6 +748,11 @@ function connect() {
   });
   socket.addEventListener("message", handleMessage);
   socket.addEventListener("close", () => {
+    upNext = null;
+    poll = null;
+    screenPaused = false;
+    renderUpNext();
+    renderPoll();
     // Stop the current notification but keep the queue for after the reconnect.
     if (currentNotification) {
       resetPlayback();
@@ -621,9 +793,12 @@ if (target === "widget") {
 
 // Widget windows are not web pages: no browser menu on right click.
 window.addEventListener("contextmenu", (event) => event.preventDefault());
+cardElement.addEventListener?.("load", fitWidgetCard, true);
 window.addEventListener("resize", fitWidgetCard);
 window.addEventListener("beforeunload", () => {
   reconnect.unload();
+  window.clearTimeout(widgetRetry);
+  window.clearTimeout(pollTimer);
 
   socket?.close();
 });

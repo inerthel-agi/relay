@@ -37,6 +37,8 @@ permissions = [
   "allow-get-runtime-status",
   "allow-dismiss-session-alert",
   "allow-save-live-comfort",
+  "allow-start-live-poll",
+  "allow-save-screen-settings",
   "allow-set-live-shortcut",
   "allow-set-soft-pause",
   "allow-open-log-folder",

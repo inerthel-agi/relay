@@ -2879,3 +2879,46 @@ async fn a_known_gif_waiting_for_ingest_keeps_its_soft_pause_arrival_order() {
         matches!(events.try_recv(),Ok(crate::model::RelayEvent::Notification(text)) if text.text=="later")
     );
 }
+
+#[tokio::test]
+async fn opted_in_staff_and_trusted_media_with_an_unfinished_image_check_need_manual_approval() {
+    for staff in [false, true] {
+        let mut cfg = ai_config(Some(crate::ai::AiProvider::OpenAi));
+        cfg.ai.image_guard = true;
+        cfg.ai.image_guard_categories = vec![
+            crate::ai::ImageGuardCategory::Sexual,
+            crate::ai::ImageGuardCategory::Violence,
+        ];
+        cfg.screen.check_trusted_images = true;
+        let mut msg = relay_message(1_000_000_000_000_001_344, "");
+        msg.attachments = vec![attachment(344, "fixture.png", "image/png")];
+        if !staff {
+            cfg.moderation.trusted_user_ids = vec![msg.author.id.to_string()];
+        }
+        let (_dir, core) = relay_core(cfg.clone()).await;
+        let mut events = core.relay_tx.subscribe();
+        route_relay_message(&core, &Http::new(""), &msg, &cfg, &[], staff).await;
+        assert!(events.try_recv().is_err());
+        let verdict = core.moderation_verdict(&msg.id.to_string()).unwrap();
+        assert!(verdict.trusted);
+        assert_eq!(
+            verdict.media_hold,
+            Some(crate::ai::image_guard::HOLD_UNCHECKED)
+        );
+        let queued = core.pending_media.read().await.front().cloned().unwrap();
+        assert_eq!(
+            queued.hold_reason.as_deref(),
+            Some(crate::ai::image_guard::HOLD_UNCHECKED)
+        );
+        assert!(core.approve_media(queued.id).await);
+        assert!(matches!(
+            events.try_recv(),
+            Ok(crate::model::RelayEvent::Media(_))
+        ));
+        let innocent = relay_message(1_000_000_000_000_001_345, "ordinary");
+        assert_eq!(
+            relay_outputs(&core, &innocent).await,
+            vec![Output::Notification("ordinary".into())]
+        );
+    }
+}

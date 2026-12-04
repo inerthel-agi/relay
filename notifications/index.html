@@ -9,6 +9,8 @@
   </head>
   <body>
     <main class="notification-stage" aria-live="polite">
+      <div class="notification-stack">
+      <div id="notification-limit" hidden>
       <article id="notification" class="notification-card" aria-hidden="true">
         <div class="notification-card__avatar-shell">
           <img id="notification-avatar" class="notification-card__avatar" src="/overlay-assets/relay-radar.png" alt="">
@@ -26,6 +28,18 @@
         </div>
         <span class="notification-card__signal" aria-hidden="true"></span>
       </article>
+      </div>
+      <aside id="up-next" class="up-next" hidden>
+        <span id="up-next-avatars" aria-hidden="true"></span>
+        <span id="up-next-count"></span>
+      </aside>
+      <section id="screen-poll" class="screen-poll" hidden aria-labelledby="poll-question">
+        <h2 id="poll-question"></h2>
+        <ol id="poll-answers"></ol>
+        <footer><span id="poll-total"></span><span id="poll-clock"></span></footer>
+        <strong id="poll-result" hidden></strong>
+      </section>
+      </div>
     </main>
     <div id="notification-move-layer" class="notification-move-layer" data-tauri-drag-region>
       <span id="notification-move-label" class="notification-move-badge">Move notification</span>

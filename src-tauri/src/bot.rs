@@ -420,7 +420,9 @@ impl EventHandler for Handler {
     async fn interaction_create(&self, context: Context, interaction: Interaction) {
         let command = match interaction {
             Interaction::Component(component) => {
-                if component.data.custom_id.starts_with(MUSIC_COMPONENT_PREFIX) {
+                if component.data.custom_id.starts_with(poll::VOTE_PREFIX) {
+                    poll::handle_vote(&self.core, &context.http, &component).await;
+                } else if component.data.custom_id.starts_with(MUSIC_COMPONENT_PREFIX) {
                     handle_music_component(&self.core, &context.http, &component).await;
                 } else {
                     custom_commands::handle_custom_component(&self.core, &context, &component)
@@ -444,6 +446,17 @@ impl EventHandler for Handler {
             return;
         }
         if command.data.name != "relay" {
+            return;
+        }
+
+        if command
+            .data
+            .options
+            .first()
+            .is_some_and(|option| option.name == "poll")
+            && self.core.poll.handles_name()
+        {
+            poll::handle_command(&self.core, &context.http, &command).await;
             return;
         }
 
@@ -511,9 +524,11 @@ impl EventHandler for Handler {
 mod deferred_embeds;
 mod featured;
 mod former_channel;
+pub(crate) mod locales;
 mod media_limits;
 mod moderation_gate;
 mod music_handlers;
+pub(crate) mod poll;
 pub(crate) use media_limits::MemberMediaLimits;
 use media_limits::admit_visual_post;
 mod reaction_access;

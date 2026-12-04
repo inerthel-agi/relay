@@ -423,6 +423,12 @@
                   <span class="card-copy" data-i18n="liveFeaturedCopy"></span>
                   <span class="card-foot"><span class="card-state" data-card-state="featured" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
                 </button>
+                <button class="shell-card" type="button" data-go-to-page="poll">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-chat"></use></svg></span>
+                  <strong data-i18n="pollTitle"></strong>
+                  <span class="card-copy" data-i18n="pollCopy"></span>
+                  <span class="card-foot"><span class="card-state" data-card-state="poll" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
                 <button class="shell-card" type="button" data-go-to-page="media">
                   <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-media"></use></svg></span>
                   <strong data-i18n="navMedia">Media</strong>
@@ -617,6 +623,22 @@
               <button type="button" class="button button--quiet" data-go-to-page="shortcuts" data-go-to-target="keyboard-settings" data-i18n="controlsGroup"></button>
               <p id="live-comfort-state" class="save-state" role="status"></p>
             </section>
+            <section class="panel-section panel-section--wide" id="live-poll" data-setting-route="poll" data-screen-section>
+              <h3 data-i18n="pollTitle"></h3>
+              <label class="setting-row"><span><strong data-i18n="pollEnable"></strong><small data-i18n="pollCopy"></small></span><input id="screen-poll-enabled" type="checkbox" data-screen="pollEnabled"></label>
+              <p id="screen-poll-save" class="save-state" role="status"></p>
+              <form id="live-poll-form" class="form-grid" hidden>
+                <label class="field field--wide"><span data-i18n="pollQuestion"></span><input name="question" type="text" maxlength="256" required></label>
+                <label class="field"><span><span data-i18n="pollAnswer"></span> 1</span><input name="answer" type="text" maxlength="80" required></label>
+                <label class="field"><span><span data-i18n="pollAnswer"></span> 2</span><input name="answer" type="text" maxlength="80" required></label>
+                <label class="field"><span><span data-i18n="pollAnswer"></span> 3</span><input name="answer" type="text" maxlength="80"></label>
+                <label class="field"><span><span data-i18n="pollAnswer"></span> 4</span><input name="answer" type="text" maxlength="80"></label>
+                <label class="field"><span data-i18n="pollDuration"></span><input name="duration" type="number" step="1" min="1" max="86400" value="60" required></label>
+                <button type="submit" class="button button--primary" data-i18n="pollStart"></button>
+              </form>
+              <p id="screen-poll-current" role="status" hidden></p>
+              <p id="screen-poll-result" class="save-state" role="status"></p>
+            </section>
             <section class="panel-section panel-section--wide live-review">
               <div class="moderation-header">
                 <div>
@@ -639,6 +661,7 @@
               <p data-i18n="discordCopy">Everything Relay needs from Discord is on this page.</p>
             </div>
 
+            <p id="screen-legacy-channel" class="section-copy" role="status" data-i18n="screenLegacyChannel" hidden></p>
             <details class="panel-section panel-section--wide panel-disclosure" id="disclosure-discord-connection" open>
                 <summary class="section-heading">
                   <div>
@@ -1238,6 +1261,18 @@
               <p data-i18n="overlayCopy">The canvas stays transparent until media enters the queue.</p>
             </div>
 
+            <p id="screen-legacy-obs" class="section-copy" role="status" data-i18n="screenLegacyObs" hidden></p>
+            <details class="panel-section panel-section--wide panel-disclosure" id="screen-output-settings" data-setting-route="onScreen">
+              <summary class="section-heading"><h3 data-i18n="screenOutputSettings"></h3></summary>
+              <form class="settings-list" id="screen-settings-form" data-screen-section>
+                <label class="setting-row"><strong data-i18n="screenUpNext"></strong><input id="screen-up-next" type="checkbox" data-screen="upNextEnabled"></label>
+                <p class="section-copy" data-i18n="screenHeightHelp"></p>
+                <label class="setting-row"><strong data-i18n="screenWidgetHeight"></strong><input id="screen-widget-height" type="number" min="0" max="16384" step="1" required data-screen="notificationWidgetMaxHeight"></label>
+                <label class="setting-row"><strong data-i18n="screenObsHeight"></strong><input id="screen-obs-height" type="number" min="0" max="16384" step="1" required data-screen="obsCardMaxHeight"></label>
+                <label class="setting-row"><strong data-i18n="screenLegacyWarnings"></strong><input id="screen-legacy-warnings" type="checkbox" data-screen="legacyWarningsEnabled"></label>
+                <p id="screen-output-save" class="save-state" role="status"></p>
+              </form>
+            </details>
             <details class="preview-section geometry-disclosure" id="disclosure-overlay-preview" data-advanced>
               <summary class="preview-toolbar">
                 <span data-i18n="livePreview">Live preview</span>
@@ -2300,7 +2335,8 @@
                         <span class="switch__track" aria-hidden="true"></span>
                       </span>
                     </label>
-                      <div data-setting-route="images" id="moderation-ai-image-guard-options" class="ai-image-guard">
+                      <p id="screen-media-words-off" class="section-copy" data-i18n="screenMediaWordsOff" hidden></p>
+                      <div data-setting-route="images" id="moderation-ai-image-guard-options" class="ai-image-guard" data-screen-section>
                       <fieldset class="privacy-categories ai-guard-categories">
                         <legend data-i18n="aiImageGuardCategories">What to block</legend>
                         <label><input type="checkbox" name="ai-guard-category" value="sexual"><span data-i18n="aiGuardSexual">Sexual content</span><em class="ai-badge" data-i18n="aiBadgeFree">Free</em></label>
@@ -2311,7 +2347,15 @@
                         <label><input type="checkbox" name="ai-guard-category" value="spam"><span data-i18n="aiGuardSpam">Spam and scams</span><em class="ai-badge ai-badge--paid" data-i18n="aiBadgePaid">Paid</em></label>
                       </fieldset>
                       <small class="ai-step__hint" data-i18n="aiImageGuardCost">Free: OpenAI's moderation filter, with your OpenAI key, whatever the provider. Paid: one request to your provider per image.</small>
-                      <small class="ai-step__hint" data-i18n="aiImageGuardHold">Held, never shown: images with personal data (never sent), and any image the AI cannot check (no key, limit reached, provider down). Moderators and trusted members are not checked.</small>
+                      <small class="ai-step__hint" data-i18n="aiImageGuardHold"></small>
+                      <label class="setting-row"><strong data-i18n="screenTrustedImages"></strong><input id="screen-trusted-images" type="checkbox" form="screen-settings-form" data-screen="checkTrustedImages"></label>
+                      <label class="setting-row"><strong data-i18n="screenTraceAccepted"></strong><input id="screen-trace-accepted" type="checkbox" form="screen-settings-form" data-screen="traceAcceptedImages"></label>
+                      <p id="screen-image-save" class="save-state" role="status"></p>
+                      <div id="screen-trace" hidden>
+                        <p class="section-copy" data-i18n="screenTraceHistory"></p>
+                        <p id="screen-trace-empty" class="section-copy" data-i18n="moderationLogEmpty"></p>
+                        <ol id="screen-trace-list" class="moderation-log"></ol>
+                      </div>
                       <label class="setting-row setting-row--switch">
                       <span>
                         <strong data-i18n="aiImageGuardDelete">Delete the Discord message too</strong>

@@ -41,6 +41,11 @@ use crate::{
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OverlayConfig {
+    up_next_enabled: bool,
+    poll_enabled: bool,
+    notification_widget_max_height: u32,
+    notification_widget_base_height: f64,
+    obs_card_max_height: u32,
     reaction_geometry: OutputGeometry,
     port: u16,
     display_duration_ms: u64,
@@ -77,6 +82,11 @@ static RELAY_SESSION: std::sync::LazyLock<String> =
 impl From<&AppConfig> for OverlayConfig {
     fn from(config: &AppConfig) -> Self {
         Self {
+            up_next_enabled: config.screen.up_next_enabled,
+            poll_enabled: config.screen.poll_enabled,
+            notification_widget_max_height: u32::from(config.screen.notification_widget_max_height),
+            notification_widget_base_height: config.notification_widget_height,
+            obs_card_max_height: u32::from(config.screen.obs_card_max_height),
             reaction_geometry: config.reactions.geometry,
             port: config.port,
             display_duration_ms: config.display_duration_ms,
@@ -215,6 +225,9 @@ enum StageLane {
 
 #[derive(Debug, Deserialize)]
 struct AccessQuery {
+    preview: Option<String>,
+    target: Option<String>,
+    legacy: Option<String>,
     deadlines: Option<u8>,
     role: Option<String>,
     secret: Option<String>,
@@ -243,6 +256,7 @@ enum OutputClient {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct OutputConnection {
+    legacy: bool,
     source: OutputSource,
     client: OutputClient,
 }
@@ -401,6 +415,7 @@ pub async fn start_server(core: Arc<AppCore>) -> Result<()> {
         *status_core.server_status.write().await = ServerStatus {
             connected: true,
             overlay_clients: 0,
+            legacy_obs_clients: 0,
             outputs: OutputStatuses::default(),
             error: None,
         };
@@ -553,13 +568,17 @@ async fn handle_socket(
         Some(OutputConnection {
             source: OutputSource::Visual,
             client: OutputClient::Obs,
+            ..
         }) => Some(OutputSource::Visual),
         Some(OutputConnection {
             source: OutputSource::Audio,
             client: OutputClient::Obs,
+            ..
         }) => Some(OutputSource::Audio),
         _ => None,
     };
+    let screen = output
+        .is_some_and(|o| o.source == OutputSource::Notification && o.client == OutputClient::Obs);
     let receives_music = output_receives_music(output);
     let receives_media_clock = tracked_clock_source.is_some();
     let receives_stage_clock = output_receives_stage_clock(output);
@@ -574,6 +593,12 @@ async fn handle_socket(
     }
     let (mut sender, mut receiver) = socket.split();
     let config = state.core.config.read().await.clone();
+    let mut up_next = if screen && config.screen.up_next_enabled {
+        Some(state.core.stage_scheduler.watch_up_next().await)
+    } else {
+        None
+    };
+    let mut screen_labels = screen && (config.screen.poll_enabled || config.screen.up_next_enabled);
     let config_payload = if is_output {
         json!(OverlayConfig::from(&config))
     } else {
@@ -592,12 +617,9 @@ async fn handle_socket(
         return;
     }
     let appearance = state.core.interface_preferences.read().await.clone();
-    if send_json(
-        &mut sender,
-        &json!({ "type": "appearance", "payload": appearance }),
-    )
-    .await
-    .is_err()
+    if send_json(&mut sender, &output_appearance(&appearance, screen_labels))
+        .await
+        .is_err()
     {
         if let Some(output) = output {
             update_output_connection(&state, output, -1).await;
@@ -666,6 +688,25 @@ async fn handle_socket(
         }
         return;
     }
+    // Existing pages hydrate reaction playback and the current pin before any optional cards.
+    let receives_poll = output.is_none() || screen;
+    let mut poll_rx = state.core.poll.subscribe();
+    let mut sent_active_poll = false;
+    let mut screen_poll_enabled = config.screen.poll_enabled;
+    if receives_poll && config.screen.poll_enabled {
+        let poll = poll_rx.borrow_and_update().clone();
+        sent_active_poll = poll.is_some();
+        if send_json(&mut sender, &RelayEvent::Poll(poll))
+            .await
+            .is_err()
+        {
+            if let Some(output) = output {
+                update_output_connection(&state, output, -1).await;
+            }
+            return;
+        }
+    }
+
     let notification_client_id = if output_is_notification(output) {
         Some(state.core.register_notification_output().await)
     } else {
@@ -720,9 +761,26 @@ async fn handle_socket(
                             break;
                         }
                     }
+                    Ok(RelayEvent::Appearance(preferences)) if screen_labels => {
+                        if send_json(&mut sender, &output_appearance(&preferences, true)).await.is_err() { break; }
+                    }
                     Ok(RelayEvent::Config(config)) if is_output => {
+                        if screen && config.screen.up_next_enabled {
+                            if let Some(rx) = &mut up_next { rx.mark_changed(); }
+                            else { up_next = Some(state.core.stage_scheduler.watch_up_next().await); }
+                        } else { up_next = None; }
                         let payload = json!({ "type": "config", "payload": OverlayConfig::from(config.as_ref()) });
                         if send_json(&mut sender, &payload).await.is_err() { break; }
+                        let want_labels = screen && (config.screen.poll_enabled || config.screen.up_next_enabled);
+                        if want_labels && !screen_labels {
+                            let preferences = state.core.interface_preferences.read().await.clone();
+                            if send_json(&mut sender, &output_appearance(&preferences, true)).await.is_err() { break; }
+                        }
+                        screen_labels = want_labels;
+                        if screen && config.screen.poll_enabled && !screen_poll_enabled && poll_rx.borrow().is_some() {
+                            poll_rx.mark_changed();
+                        }
+                        screen_poll_enabled = config.screen.poll_enabled;
                     }
                     Ok(RelayEvent::MediaExpired(ticket)) => {
                         let owns = claimed_ticket == Some(ticket) && reported_stage_lane == Some(StageLane::Media);
@@ -754,6 +812,29 @@ async fn handle_socket(
                     // alive instead of interrupting the media it displays.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            changed = poll_rx.changed(), if receives_poll => {
+                if changed.is_err() { break; }
+                let enabled = (!screen || screen_poll_enabled) && state.core.config.read().await.screen.poll_enabled;
+                let poll = if enabled { poll_rx.borrow_and_update().clone() } else { None };
+                if enabled || sent_active_poll {
+                    sent_active_poll = poll.is_some();
+                    if send_json(&mut sender, &RelayEvent::Poll(poll)).await.is_err() { break; }
+                }
+            }
+            next = next_up_next(&mut up_next) => {
+                let Some(next) = next else { break };
+                let visible = {
+                    let config = state.core.config.read().await;
+                    config.screen.up_next_enabled.then(|| {
+                        if state.core.outputs_paused() { Default::default() } else { next.for_output(config.show_author) }
+                    })
+                };
+                if let Some(next) = visible
+                    && send_json(&mut sender, &json!({ "type": "upNext", "payload": next })).await.is_err()
+                {
+                    break;
                 }
             }
             changed = media_clock_rx.changed(), if receives_media_clock => {
@@ -1006,6 +1087,41 @@ fn delivered_media_ticket(
     }
 }
 
+async fn next_up_next(
+    rx: &mut Option<tokio::sync::watch::Receiver<crate::stage_scheduler::UpNext>>,
+) -> Option<crate::stage_scheduler::UpNext> {
+    let Some(rx) = rx else {
+        return std::future::pending().await;
+    };
+    rx.changed().await.ok()?;
+    Some(rx.borrow_and_update().clone())
+}
+
+fn output_appearance(
+    preferences: &crate::model::InterfacePreferences,
+    screen: bool,
+) -> serde_json::Value {
+    let mut payload = json!(preferences);
+    if screen {
+        let mut labels = serde_json::Map::new();
+        for key in [
+            "screenUpNextCount",
+            "screenPollVotes",
+            "screenPollTimeLeft",
+            "pollWinner",
+            "pollTie",
+            "pollNoVotes",
+        ] {
+            labels.insert(
+                key.to_owned(),
+                json!(crate::poll::label(&preferences.language, key)),
+            );
+        }
+        payload["screenLabels"] = labels.into();
+    }
+    json!({"type":"appearance","payload":payload})
+}
+
 fn output_connection(role: &str, query: &AccessQuery) -> Option<OutputConnection> {
     let source = match (role, query.source.as_deref()) {
         ("reaction", None | Some("reaction")) => OutputSource::Reaction,
@@ -1034,7 +1150,13 @@ fn output_connection(role: &str, query: &AccessQuery) -> Option<OutputConnection
     {
         return None;
     }
-    Some(OutputConnection { source, client })
+    Some(OutputConnection {
+        source,
+        client,
+        legacy: query.legacy.as_deref() == Some("1")
+            && client == OutputClient::Obs
+            && source != OutputSource::Reaction,
+    })
 }
 
 fn output_receives_music(output: Option<OutputConnection>) -> bool {
@@ -1048,6 +1170,7 @@ fn output_receives_music(output: Option<OutputConnection>) -> bool {
                 | OutputSource::All
                 | OutputSource::Notification,
             client: OutputClient::Obs | OutputClient::Widget,
+            ..
         })
     )
 }
@@ -1073,6 +1196,7 @@ fn output_is_notification(output: Option<OutputConnection>) -> bool {
         Some(OutputConnection {
             source: OutputSource::Notification,
             client: OutputClient::Obs | OutputClient::Widget,
+            ..
         })
     )
 }
@@ -1087,6 +1211,7 @@ fn output_receives_stage_clock(output: Option<OutputConnection>) -> bool {
                 | OutputSource::Notification
                 | OutputSource::Sticker,
             client: OutputClient::Obs | OutputClient::Widget,
+            ..
         })
     )
 }
@@ -1104,6 +1229,9 @@ async fn update_output_connection(
         return;
     }
     let mut status = state.core.server_status.write().await;
+    if connection.legacy {
+        adjust_count(&mut status.legacy_obs_clients, delta);
+    }
     if matches!(connection.client, OutputClient::Obs) {
         adjust_count(&mut status.overlay_clients, delta);
     }
@@ -1441,7 +1569,7 @@ fn adjust_count(count: &mut usize, delta: isize) {
     }
 }
 
-fn secret_matches(candidate: Option<&str>, expected: &str) -> bool {
+pub(crate) fn secret_matches(candidate: Option<&str>, expected: &str) -> bool {
     candidate.is_some_and(|candidate| {
         candidate.len() == expected.len()
             && bool::from(candidate.as_bytes().ct_eq(expected.as_bytes()))

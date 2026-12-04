@@ -3,30 +3,8 @@ use crate::config::LiveComfortSettings;
 use crate::model::NotificationEvent;
 use serenity::all::{CommandType, InteractionContext, ResolvedTarget};
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Labels {
-    live_show_on_stream: String,
-    live_featured_accepted: String,
-    live_featured_denied: String,
-    live_featured_refused: String,
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "bundled locale data is validated in interface and command tests"
-)]
-static LABELS: std::sync::LazyLock<std::collections::BTreeMap<String, Labels>> =
-    std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!(concat!(
-            env!("OUT_DIR"),
-            "/featured-locales.json"
-        )))
-        .expect("bundled featured-message locales")
-    });
-
 pub(super) fn name() -> &'static str {
-    &LABELS["en-US"].live_show_on_stream
+    super::locales::label("en-US", "liveShowOnStream")
 }
 
 enum Outcome {
@@ -41,8 +19,9 @@ pub(super) fn commands(config: &AppConfig) -> Vec<CreateCommand> {
         let mut command = CreateCommand::new(name())
             .kind(CommandType::Message)
             .contexts(vec![InteractionContext::Guild]);
-        for (locale, labels) in LABELS.iter() {
-            command = command.name_localized(locale.as_str(), &labels.live_show_on_stream);
+        for locale in super::locales::tags() {
+            command =
+                command.name_localized(locale, super::locales::label(locale, "liveShowOnStream"));
         }
         if config.live_comfort.featured_role_ids.is_empty() {
             command = command.default_member_permissions(Permissions::MANAGE_MESSAGES);
@@ -77,17 +56,13 @@ pub(super) async fn handle(core: &Arc<AppCore>, ctx: &Context, command: &Command
         return;
     }
     let outcome = select(core, ctx, command).await.unwrap_or(Outcome::Refused);
-    let lang = command.locale.split('-').next();
-    let labels = LABELS
-        .iter()
-        .find(|(code, _)| code.split('-').next() == lang)
-        .map_or(&LABELS["en-US"], |(_, labels)| labels);
+    let key = match outcome {
+        Outcome::Accepted => "liveFeaturedAccepted",
+        Outcome::Denied => "liveFeaturedDenied",
+        Outcome::Refused => "liveFeaturedRefused",
+    };
     let response = EditInteractionResponse::new()
-        .content(match outcome {
-            Outcome::Accepted => &labels.live_featured_accepted,
-            Outcome::Denied => &labels.live_featured_denied,
-            Outcome::Refused => &labels.live_featured_refused,
-        })
+        .content(super::locales::label(&command.locale, key))
         .allowed_mentions(CreateAllowedMentions::new());
     let failed = command.edit_response(&ctx.http, response).await.is_err();
     report_action_result(core, failed, "featuredMessage", "liveFeatureReplyFailed").await;

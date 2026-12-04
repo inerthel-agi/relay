@@ -139,6 +139,9 @@ pub(super) fn relay_command(config: &AppConfig) -> CreateCommand {
             .add_sub_option(choice),
         );
     }
+    if config.screen.poll_enabled {
+        command = command.add_option(super::poll::option());
+    }
     for custom in config
         .custom_commands
         .iter()

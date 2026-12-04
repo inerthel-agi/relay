@@ -363,6 +363,7 @@ pub struct OutputStatuses {
 pub struct ServerStatus {
     pub connected: bool,
     pub overlay_clients: usize,
+    pub legacy_obs_clients: usize,
     pub outputs: OutputStatuses,
     pub error: Option<String>,
 }
@@ -422,6 +423,7 @@ pub enum RelayEvent {
     MusicHistory(MusicHistoryEntry),
     Reaction(Option<crate::reactions::ReactionPlayback>),
     MessagePin(MessagePinEvent),
+    Poll(Option<crate::poll::Snapshot>),
     Media(MediaEvent),
     MediaExpired(u64),
     AudioPlayback(AudioPlaybackState),

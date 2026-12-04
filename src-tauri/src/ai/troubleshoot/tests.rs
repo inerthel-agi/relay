@@ -41,6 +41,7 @@ fn the_report_holds_states_counts_and_codes_but_nothing_private() {
     let server = ServerStatus {
         connected: true,
         overlay_clients: 1,
+        legacy_obs_clients: 0,
         error: Some("bind failed on http://127.0.0.1:4590/overlay?secret=hunter2".into()),
         outputs: crate::model::OutputStatuses {
             visual: OutputConnectionStatus {

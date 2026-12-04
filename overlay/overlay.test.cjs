@@ -2218,3 +2218,15 @@ test("a timed image uses Relay's deadline and a late expiry cannot skip its succ
   expire(43);
   assert.equal(vm.runInContext("currentMedia", page.context), undefined);
 });
+
+test("only top-level legacy OBS pages identify themselves as legacy clients", () => {
+  const page = createHarness("?secret=private", "visual");
+  const check = (client = "obs") => vm.runInContext("RelayConnection.legacySource(" + JSON.stringify(client) + ")", page.context);
+  const win = page.context.window; win.top = win;
+  for (const pathname of ["/medias", "/audios", "/stickers", "/notifications", "/youtube"]) {
+    win.location.pathname = pathname; assert.equal(check(), "&legacy=1");
+    assert.equal(check("preview"), ""); assert.equal(check("widget"), ""); assert.equal(check("probe"), "");
+  }
+  for (const path of ["/obs/visual", "/obs/audio", "/reactions"]) { win.location.pathname = path; assert.equal(check(), ""); }
+  win.location.pathname = "/notifications"; win.top = {}; assert.equal(check(), "");
+});

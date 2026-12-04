@@ -216,7 +216,7 @@ function outputSocketUrl(
   client = outputClient,
   protocol = window.location.protocol === "https:" ? "wss:" : "ws:",
 ) {
-  return `${protocol}//${host}/ws?role=overlay&source=${encodeURIComponent(relayMode)}&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}&deadlines=1`;
+  return `${protocol}//${host}/ws?role=overlay&source=${encodeURIComponent(relayMode)}&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}&deadlines=1${RelayConnection.legacySource(client)}`;
 }
 
 function reportAudioPlayback(status, media = currentMedia) {

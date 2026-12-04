@@ -9,6 +9,7 @@ fn creates_and_round_trips_default_config() {
     assert_eq!(config, AppConfig::default());
 
     let updated = AppConfig {
+        screen: ScreenSettings::default(),
         live_comfort: LiveComfortSettings::default(),
         music_max_pending_per_user: 3,
         music_reject_duplicate_pending: true,
@@ -1380,4 +1381,51 @@ fn old_settings_keep_their_contents_and_live_comfort_starts_inactive() {
     let mut saved = serde_json::to_value(store.load().unwrap()).unwrap();
     saved.as_object_mut().unwrap().remove("liveComfort");
     assert_eq!(saved, previous);
+}
+
+#[test]
+fn old_configs_preserve_saved_settings_and_do_not_enable_screen_features() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let store = ConfigStore::new(path.clone());
+    let previous = AppConfig {
+        watched_channel_id: MEDIA_CHANNEL.into(),
+        notification_widget_height: 180.0,
+        skip_shortcut: "control+shift+KeyS".into(),
+        ..Default::default()
+    };
+    store.save(&previous).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(json.get("screen").is_none());
+    let loaded = store.load().unwrap();
+    assert_eq!(loaded.screen, ScreenSettings::default());
+    assert_eq!(loaded, previous);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn a_new_poll_never_shadows_or_drops_a_custom_command() {
+    let mut cfg = AppConfig::default();
+    cfg.custom_commands.push(CustomCommandDefinition {
+        name: "poll".into(),
+        enabled: false,
+        ..Default::default()
+    });
+    assert!(cfg.validate().is_ok());
+    cfg.screen.poll_enabled = true;
+    assert_eq!(cfg.validate().unwrap_err().to_string(), "pollNameConflict");
+    assert_eq!(cfg.custom_commands[0].name, "poll");
+
+    cfg.custom_commands = (0..15)
+        .map(|i| CustomCommandDefinition {
+            name: format!("cmd{i}"),
+            ..Default::default()
+        })
+        .collect();
+    assert_eq!(cfg.validate().unwrap_err().to_string(), "pollCommandLimit");
+    cfg.custom_commands.pop();
+    assert!(cfg.validate().is_ok());
+    cfg.reactions.enabled = true;
+    assert_eq!(cfg.validate().unwrap_err().to_string(), "pollCommandLimit");
 }

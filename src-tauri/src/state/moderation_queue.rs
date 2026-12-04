@@ -89,6 +89,23 @@ impl AppCore {
         }
     }
 
+    pub(crate) fn hold_trusted_image(
+        &self,
+        message: &serenity::all::Message,
+        reason: &'static str,
+    ) {
+        let id = message.id.to_string();
+        let mut runtime = self.moderation_runtime();
+        let mut verdict = runtime.verdict(&id).unwrap_or_else(|| MessageVerdict {
+            author_id: message.author.id.to_string(),
+            channel_id: message.channel_id.to_string(),
+            trusted: true,
+            ..Default::default()
+        });
+        verdict.media_hold = Some(reason);
+        runtime.remember_verdict(&id, verdict, now_ms());
+    }
+
     pub(super) async fn enqueue_pending(&self, entry: PendingEntry<'_>) {
         let verdict = self.moderation_verdict(&entry.media.message_id);
         let author_id = verdict.as_ref().map(|verdict| verdict.author_id.clone());

@@ -257,7 +257,17 @@ pub(super) async fn notifications_page(
     if query.secret.is_some() && !secret_matches(query.secret.as_deref(), &state.relay_secret) {
         return (StatusCode::UNAUTHORIZED, "Invalid relay secret.").into_response();
     }
-    short_page(&state, NOTIFICATIONS_HTML)
+    let mut response = short_page(&state, NOTIFICATIONS_HTML);
+    if query.preview.as_deref() != Some("1")
+        && query.target.as_deref() == Some("widget")
+        && secret_matches(query.secret.as_deref(), &state.relay_secret)
+    {
+        // Only the native widget needs Tauri's IPC protocol. A normal OBS frame keeps the standard output CSP.
+        response.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://cdn.discordapp.com https://media.discordapp.net https://*.discordapp.net https://*.klipy.com https://media.tenor.com https://i.ytimg.com data:; media-src 'self' https://cdn.discordapp.com https://media.discordapp.net https://*.discordapp.net https://*.klipy.com https://media.tenor.com; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'",
+        ));
+    }
+    response
 }
 
 pub(super) async fn notifications_css() -> impl IntoResponse {

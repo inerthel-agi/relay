@@ -1058,6 +1058,9 @@ fn free_local_port() -> u16 {
 
 fn access_query(source: Option<&str>, client: Option<&str>) -> AccessQuery {
     AccessQuery {
+        preview: None,
+        target: None,
+        legacy: None,
         deadlines: None,
         role: None,
         secret: None,
@@ -1429,5 +1432,152 @@ async fn relay_expires_current_and_legacy_pages_without_a_browser_timer() {
     assert_eq!(
         next_test_event(&mut current, "mediaExpired").await["payload"],
         ticket.0
+    );
+}
+
+#[tokio::test]
+async fn standalone_legacy_sources_count_until_the_last_socket_closes() {
+    let (_dir, core, port, secret) = start_test_server().await;
+    let connect = |role: &str, source: &str, client: &str, legacy: u8| {
+        let url = format!(
+            "ws://127.0.0.1:{port}/ws?role={role}&source={source}&client={client}&legacy={legacy}&secret={secret}"
+        );
+        async move {
+            let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+            next_test_event(&mut socket, "config").await;
+            socket
+        }
+    };
+    let mut first = connect("notification", "notification", "obs", 1).await;
+    let mut second = connect("overlay", "visual", "obs", 1).await;
+    let _frame = connect("overlay", "visual", "obs", 0).await;
+    let _widget = connect("notification", "notification", "widget", 1).await;
+    let _probe = connect("sticker", "sticker", "probe", 1).await;
+    assert_eq!(core.server_status.read().await.legacy_obs_clients, 2);
+    first.close(None).await.unwrap();
+    second.close(None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while core.server_status.read().await.legacy_obs_clients > 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn obs_hydrates_up_next_and_drops_cached_avatars_when_author_display_turns_off() {
+    let (_dir, core, port, secret) = start_test_server().await;
+    core.update_config(|cfg| {
+        cfg.screen.up_next_enabled = true;
+        cfg.show_author = true;
+    })
+    .await
+    .unwrap();
+    core.stage_scheduler.set_soft_paused(true).await.unwrap();
+    let mut media = test_media(MediaKind::Image, "17");
+    media.author.display_avatar_url = "https://cdn.discordapp.com/avatars/fixture".into();
+    let slot = core
+        .stage_scheduler
+        .reserve(1, "17", 200, crate::stage_scheduler::StageLane::Media)
+        .await;
+    core.stage_scheduler
+        .ready(slot, RelayEvent::Media(media))
+        .await;
+    let url = format!(
+        "ws://127.0.0.1:{port}/ws?role=notification&source=notification&client=obs&secret={secret}"
+    );
+    let (mut obs, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let first = next_test_event(&mut obs, "upNext").await;
+    assert_eq!(first["payload"]["count"], 1);
+    assert_eq!(first["payload"]["avatars"].as_array().unwrap().len(), 1);
+    core.update_config(|cfg| cfg.show_author = false)
+        .await
+        .unwrap();
+    let hidden = next_test_event(&mut obs, "upNext").await;
+    assert_eq!(hidden["payload"]["count"], 1);
+    assert_eq!(hidden["payload"]["avatars"], json!([]));
+    core.stage_scheduler.clear().await;
+    assert_eq!(
+        next_test_event(&mut obs, "upNext").await["payload"]["count"],
+        0
+    );
+}
+
+#[tokio::test]
+async fn only_authenticated_widget_html_allows_the_native_ipc_transport() {
+    let (_dir, _core, port, secret) = start_test_server().await;
+    tokio::task::spawn_blocking(move || {
+        let csp = |path: &str| {
+            http_response_with_host(port, path, "localhost")
+                .lines()
+                .find(|line| {
+                    line.to_ascii_lowercase()
+                        .starts_with("content-security-policy:")
+                })
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let widget = csp(&format!("/notifications?target=widget&secret={secret}"));
+        assert!(widget.contains("ipc: http://ipc.localhost"));
+        assert!(widget.contains("frame-ancestors 'none'"));
+        assert!(!csp("/notifications?target=widget").contains("ipc.localhost"));
+        assert!(
+            !csp(&format!(
+                "/notifications?target=widget&preview=1&secret={secret}"
+            ))
+            .contains("ipc.localhost")
+        );
+        assert!(!csp("/notifications").contains("ipc.localhost"));
+        assert!(!csp("/obs/visual").contains("ipc.localhost"));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn disabled_screen_features_add_no_legacy_hydration_frames_and_live_enable_delivers_labels() {
+    let (_dir, core, port, secret) = start_test_server().await;
+    let url = format!(
+        "ws://127.0.0.1:{port}/ws?role=notification&source=notification&client=obs&secret={secret}"
+    );
+    let (mut client, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    for kind in [
+        "config",
+        "appearance",
+        "stageClock",
+        "reaction",
+        "messagePin",
+    ] {
+        let frame = tokio::time::timeout(Duration::from_secs(2), client.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let event: serde_json::Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        assert_eq!(event["type"], kind);
+        if kind == "appearance" {
+            assert!(event["payload"].get("screenLabels").is_none());
+        }
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), client.next())
+            .await
+            .is_err()
+    );
+    core.update_config(|cfg| cfg.screen.up_next_enabled = true)
+        .await
+        .unwrap();
+    next_test_event(&mut client, "config").await;
+    let appearance = next_test_event(&mut client, "appearance").await;
+    assert!(
+        appearance["payload"]["screenLabels"]["screenUpNextCount"]
+            .as_str()
+            .unwrap()
+            .contains("{count}")
+    );
+    assert_eq!(
+        next_test_event(&mut client, "upNext").await["payload"]["count"],
+        0
     );
 }

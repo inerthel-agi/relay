@@ -9,7 +9,7 @@ use std::{
 };
 
 use serde::Serialize;
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::model::{NotificationEvent, RelayEvent};
 
@@ -106,12 +106,32 @@ pub struct QueueItem {
     pub ready: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct UpNext {
+    pub count: usize,
+    pub avatars: Vec<String>,
+}
+
+impl UpNext {
+    pub(crate) fn for_output(&self, show_author: bool) -> Self {
+        Self {
+            count: self.count,
+            avatars: if show_author {
+                self.avatars.clone()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct StageScheduler {
     inner: Arc<Inner>,
 }
 
 struct Inner {
+    up_next: watch::Sender<UpNext>,
     relay_tx: broadcast::Sender<RelayEvent>,
     next_id: AtomicU64,
     next_insertion: AtomicU64,
@@ -156,6 +176,67 @@ impl SchedulerState {
                 .copied()
         {
             self.finish(active.ticket);
+        }
+    }
+
+    fn up_next(&self) -> UpNext {
+        let mut unchecked = HashMap::new();
+        for (ticket, entry) in &self.entries {
+            if entry.event.is_none() && !self.is_active(*ticket) {
+                let part = unchecked
+                    .entry(message_group(entry.original_key))
+                    .or_insert(entry.original_key.part);
+                *part = (*part).min(entry.original_key.part);
+            }
+        }
+        let mut waiting: Vec<_> = self
+            .ordered
+            .iter()
+            .filter_map(|(key, ticket)| {
+                let entry = self.entries.get(ticket)?;
+                if unchecked
+                    .get(&message_group(entry.original_key))
+                    .is_some_and(|part| *part < entry.original_key.part)
+                {
+                    return None;
+                }
+                let author = match entry.event.as_ref()? {
+                    RelayEvent::Media(media) => &media.author,
+                    RelayEvent::Sticker(sticker) => &sticker.author,
+                    _ => return None,
+                };
+                Some((
+                    entry.soft_order.is_none(),
+                    entry.soft_order,
+                    key,
+                    &author.display_avatar_url,
+                ))
+            })
+            .collect();
+        // Held arrivals have priority over newer requests when a soft pause resumes.
+        waiting.sort_unstable_by_key(|(normal, held, key, _)| (*normal, *held, *key));
+        let mut avatars: Vec<String> = Vec::new();
+        for (_, _, _, url) in &waiting {
+            if !avatars.contains(*url)
+                && reqwest::Url::parse(url).is_ok_and(|url| {
+                    url.scheme() == "https"
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && matches!(
+                            url.host_str(),
+                            Some("cdn.discordapp.com" | "media.discordapp.net")
+                        )
+                })
+            {
+                avatars.push((*url).clone());
+                if avatars.len() == 3 {
+                    break;
+                }
+            }
+        }
+        UpNext {
+            count: waiting.len(),
+            avatars,
         }
     }
 
@@ -292,6 +373,33 @@ impl StageScheduler {
             .await
             .pin_messages(pinned, queue_limit);
     }
+    pub(crate) async fn watch_up_next(&self) -> watch::Receiver<UpNext> {
+        let state = self.inner.state.lock().await;
+        let mut rx = self.inner.up_next.subscribe();
+        self.update_up_next(&state);
+        rx.mark_changed();
+        rx
+    }
+
+    fn update_up_next(&self, state: &SchedulerState) {
+        if self.inner.up_next.receiver_count() == 0 {
+            return;
+        }
+        let next = if self.is_paused() {
+            UpNext::default()
+        } else {
+            state.up_next()
+        };
+        self.inner.up_next.send_if_modified(|old| {
+            if *old == next {
+                false
+            } else {
+                *old = next;
+                true
+            }
+        });
+    }
+
     pub(crate) async fn pump(&self) {
         self.try_dispatch().await;
     }
@@ -312,6 +420,7 @@ impl StageScheduler {
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
+                up_next: watch::Sender::new(UpNext::default()),
                 relay_tx,
                 next_id: AtomicU64::new(1),
                 next_insertion: AtomicU64::new(1),
@@ -418,6 +527,7 @@ impl StageScheduler {
         state.soft_paused = false;
         state.deferred.clear();
         state.starting_deferred = None;
+        self.update_up_next(&state);
     }
 
     pub(crate) async fn send_test(
@@ -479,6 +589,7 @@ impl StageScheduler {
                     }
                 }
             }
+            self.update_up_next(&state);
             paused
         };
         if !paused {
@@ -929,6 +1040,7 @@ impl StageScheduler {
         state.active.clear();
         state.pending_displays.clear();
         state.deferred.clear();
+        self.update_up_next(&state);
         state.starting_deferred = None;
         if self.is_paused() {
             state.soft_paused = false;
@@ -959,6 +1071,7 @@ impl StageScheduler {
             loop {
                 let mut state = self.inner.state.lock().await;
                 if self.is_paused() || state.soft_paused || state.starting_deferred.is_some() {
+                    self.update_up_next(&state);
                     return;
                 }
                 if let Some((&order, _)) = state.deferred.first_key_value()
@@ -969,6 +1082,7 @@ impl StageScheduler {
                     let (_, (kind, start)) =
                         state.deferred.pop_first().expect("checked deferred start");
                     state.starting_deferred = Some((kind, order));
+                    self.update_up_next(&state);
                     let scheduler = self.clone();
                     // A stage caller may already hold the reaction or pin lock needed by this start.
                     tokio::spawn(async move {
@@ -984,6 +1098,7 @@ impl StageScheduler {
                 }
 
                 let Some((key, ticket)) = state.next_ready() else {
+                    self.update_up_next(&state);
                     return;
                 };
                 let entry = state.entries.get_mut(&ticket).expect("ready stage ticket");

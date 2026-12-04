@@ -6,6 +6,8 @@ export const pageMetadata = {
   softPause: { parent: "live", page: "live", title: "livePause", target: "soft-pause-settings" },
   reviewOverlay: { parent: "live", page: "live", title: "liveReviewOverlay", target: "review-overlay-settings" },
   memberMedia: { parent: "live", page: "live", title: "liveMediaLimits", target: "member-media-settings" },
+  poll: { parent: "features", title: "pollTitle", page: "live", target: "live-poll" },
+  onScreen: { parent: "overlay", title: "screenOutputSettings", page: "overlay", target: "screen-output-settings" },
   featured: { parent: "features", title: "liveFeatured", page: "live", target: "featured-settings" },
   media: { parent: "features", title: "navMedia" },
   history: { parent: "media", title: "navHistory", page: "media", target: "media-history" },
@@ -77,6 +79,7 @@ export function cardStates(bootstrap, appearance, version) {
     || config.customCommands?.some((cmd) => cmd.enabled);
   return {
     messages: enabled(creds.configured && (config.formerMessageChannelId || mediaChannel)),
+    poll: config.screen?.pollEnabled ? enabled(creds.configured && config.watchedChannelId && (!config.formerMessageChannelId || config.formerMessageChannelId === config.watchedChannelId)) : "stateOff",
     featured: config.liveComfort?.featuredMessageEnabled ? enabled(creds.configured && config.watchedChannelId) : "stateOff",
     media: enabled(creds.configured && mediaChannel),
     music: enabled(creds.configured && creds.youtubeConfigured && (config.musicChannelId || config.extraMusicChannelIds?.length)),

@@ -366,7 +366,11 @@ pub(crate) async fn change_soft_pause(
 ) -> Result<crate::stage_scheduler::SoftPauseState, &'static str> {
     let mut runtime = core.reactions.lock().await;
     core.stage_scheduler.change_soft_pause(requested).await?;
-    if core.stage_scheduler.soft_state().await.paused && !runtime.pending.is_empty() {
+    let paused = core.stage_scheduler.soft_state().await.paused;
+    if paused {
+        core.poll.invalidate_pending();
+    }
+    if paused && !runtime.pending.is_empty() {
         // These sounds already have a place. Move them ahead of new reactions without charging twice.
         let settings = core.config.read().await.reactions.clone();
         for request in std::mem::take(&mut runtime.pending) {

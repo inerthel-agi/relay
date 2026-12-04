@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notification-content-size",
+  "description": "The local notification widget can request its bounded content height.",
+  "windows": ["notification-widget"],
+  "remote": { "urls": ["http://localhost:*/notifications"] },
+  "permissions": ["allow-fit-notification-widget"]
+}

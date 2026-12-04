@@ -22,7 +22,11 @@ pub async fn run(core: Arc<AppCore>) {
             crate::ai::advice::advise_held_texts(&core).await;
         }
     };
-    tokio::join!(queue, poll_live(LIVE_CHECK_PERIOD, || check_live(&core)));
+    tokio::join!(
+        queue,
+        poll_live(LIVE_CHECK_PERIOD, || check_live(&core)),
+        core.expire_image_check_trace()
+    );
 }
 
 async fn poll_live<F: Future<Output = ()>>(period: Duration, mut check: impl FnMut() -> F) {

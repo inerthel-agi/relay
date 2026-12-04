@@ -26,6 +26,7 @@ mod music_i18n;
 mod notification_widget;
 mod obs;
 mod panic;
+mod poll;
 mod privacy;
 mod reaction_protection;
 mod reaction_trim;
@@ -243,7 +244,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             review_overlay::get_review_overlay,
+            poll::start_live_poll,
             commands::live_comfort::save_live_comfort,
+            commands::screen::save_screen_settings,
             commands::live_comfort::set_live_shortcut,
             commands::live_comfort::set_soft_pause,
             channel_cleanup::clean_channel_now,
@@ -330,6 +333,7 @@ pub fn run() {
             regenerate_secret,
             toggle_widget,
             set_widget_locked,
+            notification_widget::fit_notification_widget,
             set_notification_widget_visible,
             set_notification_widget_locked,
             set_notification_sound_enabled,
@@ -359,6 +363,11 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event
                 && let Some(core) = app.try_state::<Arc<AppCore>>()
             {
+                if let Some(saved) = core.poll.shutdown() {
+                    let _ = tauri::async_runtime::block_on(async {
+                        tokio::time::timeout(std::time::Duration::from_secs(2), saved).await
+                    });
+                }
                 core.moderation_log
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

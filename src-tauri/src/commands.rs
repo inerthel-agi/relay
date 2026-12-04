@@ -4,6 +4,7 @@ pub mod message_pin;
 pub mod moderation;
 pub mod music_queue;
 pub mod reactions;
+pub mod screen;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};

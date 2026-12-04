@@ -908,3 +908,63 @@ async fn local_sample_uses_the_server_clock_without_creating_a_discord_measureme
         matches!(tokio::time::timeout(Duration::from_secs(2),rx.recv()).await.unwrap().unwrap(),RelayEvent::MediaExpired(ticket) if ticket==id)
     );
 }
+
+#[tokio::test]
+async fn up_next_projects_only_ready_waiting_media_in_resume_order_without_user_text() {
+    let (tx, mut output) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    let mut feed = stage.watch_up_next().await;
+    assert_eq!(*feed.borrow_and_update(), UpNext::default());
+    stage.set_soft_paused(true).await.unwrap();
+    let unready = stage.reserve(1, "1", 200, StageLane::Media).await;
+    let mut tickets = Vec::new();
+    for (timestamp, avatar) in [(70, "a"), (50, "b"), (30, "a"), (10, "c"), (5, "d")] {
+        let id = timestamp.to_string();
+        let ticket = stage.reserve(timestamp, &id, 200, StageLane::Media).await;
+        let RelayEvent::Media(mut item) = media(timestamp, &id) else {
+            unreachable!()
+        };
+        item.author.display_avatar_url = format!("https://cdn.discordapp.com/avatars/{avatar}");
+        stage.ready(ticket, RelayEvent::Media(item)).await;
+        tickets.push(ticket);
+    }
+    let snapshot = feed.borrow_and_update().clone();
+    assert_eq!(snapshot.count, 5);
+    assert_eq!(
+        snapshot.avatars,
+        [
+            "https://cdn.discordapp.com/avatars/a",
+            "https://cdn.discordapp.com/avatars/b",
+            "https://cdn.discordapp.com/avatars/c"
+        ]
+    );
+    assert!(snapshot.for_output(false).avatars.is_empty());
+    assert_eq!(snapshot.for_output(false).count, 5);
+    assert!(stage.remove_queued(tickets[1].0).await);
+    assert_eq!(feed.borrow_and_update().count, 4);
+    stage.cancel(unready).await;
+    stage.set_soft_paused(false).await.unwrap();
+    assert!(matches!(output.try_recv(), Ok(RelayEvent::Media(_))));
+    assert_eq!(feed.borrow_and_update().count, 3);
+    let reconnected = stage.watch_up_next().await;
+    assert_eq!(reconnected.borrow().count, 3);
+    stage.set_paused(true);
+    stage.drop_soft_for_panic().await;
+    assert_eq!(*feed.borrow(), UpNext::default());
+    stage.clear().await;
+    assert_eq!(*feed.borrow(), UpNext::default());
+}
+
+#[tokio::test]
+async fn up_next_does_not_announce_a_part_behind_its_own_unchecked_text() {
+    let (tx, _) = broadcast::channel(8);
+    let stage = StageScheduler::new(tx);
+    stage.set_soft_paused(true).await.unwrap();
+    let mut rx = stage.watch_up_next().await;
+    let text = stage.reserve(1, "71", 0, StageLane::Notification).await;
+    let picture = stage.reserve(1, "71", 200, StageLane::Media).await;
+    stage.ready(picture, media(1, "71")).await;
+    assert_eq!(rx.borrow_and_update().count, 0);
+    stage.ready(text, notification(1, "71")).await;
+    assert_eq!(rx.borrow_and_update().count, 1);
+}

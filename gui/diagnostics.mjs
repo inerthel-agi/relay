@@ -34,6 +34,8 @@ export function translatedError(error, t) {
 }
 
 const runtimeMessages = new Set([
+  "pollInvalid", "pollBusy", "pollBlocked", "pollUnavailable", "pollPermission", "pollClosed",
+  "pollNameConflict", "pollCommandLimit", "screenHeightInvalid",
   "liveFeatureReplyFailed", "liveReactionFailed", "liveReviewUnavailable", "livePanicActive",
   "liveShortcutUnavailable", "shortcutInvalid", "errDiscordSync", "livePaused", "liveInvalidRole",
   "discordReconnecting", "previousUncleanExit", "imageCheckUnavailable", "cleanupReadFailed",
@@ -41,6 +43,7 @@ const runtimeMessages = new Set([
 ]);
 
 const alertAreas = {
+  pollResponse: "pollTitle", pollVote: "pollTitle", pollResult: "pollTitle",
   reviewOverlay: "liveReviewOverlay", mediaLimitReaction: "liveMediaLimits", featuredMessage: "liveFeatured",
   discord: "navDiscord", channelAccess: "navDiscord", discordResponse: "navDiscordCommands",
   commandSchema: "navDiscordCommands", customAck: "customCommands", customEdit: "customCommands",

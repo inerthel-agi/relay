@@ -39,6 +39,7 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
   const youtubePlayers = [];
   let youtubeHostReplacementCount = 0;
   const elements = {
+    "#notification-limit": {hidden:true,style:{},getBoundingClientRect:()=>({top:16,height:60,left:1500,right:1880})},
     "#notification": {
       classList: classList(),
       attributes: new Map(),
@@ -99,6 +100,10 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
     "#notification-move-label": { textContent: "" },
     ".notification-stage": { style: {} },
   };
+  for (const id of ["up-next","up-next-count","up-next-avatars","screen-poll","poll-question","poll-answers","poll-total","poll-clock","poll-result"]) {
+    elements["#" + id] = { hidden: true, textContent: "", children: [],
+      replaceChildren() { this.children = []; }, append(...nodes) { this.children.push(...nodes); } };
+  }
   const youtubeHostParent = {
     replaceChild(next) {
       youtubeHostReplacementCount += 1;
@@ -284,6 +289,8 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
         onerror: null,
         setAttribute(name, value) { this.attributes.set(name, value); },
         addEventListener() {},
+        children: [],
+        append(...nodes) { this.children.push(...nodes); },
         replaceWith() {},
         replaceChildren() {},
         innerHTML: "",
@@ -1266,4 +1273,116 @@ test("a featured message replaces the current card and unpin restores normal siz
   send("messagePin", { pinned: false });
   assert.equal(card.classList.contains("is-featured"), false);
   assert.match(fs.readFileSync(__dirname + "/notifications.css", "utf8"), /\.notification-card\.is-featured \.notification-card__message\s*\{[^}]*font-size/);
+});
+
+const screenLabels = { screenUpNextCount: "À suivre · {count}", screenPollVotes: "Votes", screenPollTimeLeft: "Restant",
+  pollWinner: "Gagnant", pollTie: "Égalité", pollNoVotes: "Aucun vote" };
+
+test("up-next is an opt-in OBS-only count and stops displaying avatar requests when names are hidden", () => {
+  const page = createHarness("obs","fr");
+  const send = (type,payload) => page.socket.emit("message",JSON.stringify({type,payload}));
+  const next = {count:2, avatars:["https://cdn.discordapp.com/avatars/one","https://cdn.discordapp.com/avatars/two"]};
+  send("appearance",{language:"fr",screenLabels});
+  send("upNext",next);
+  assert.equal(page.elements["#up-next"].hidden,true);
+  send("config",{upNextEnabled:true,showAuthor:true});
+  send("upNext",next);
+  assert.equal(page.elements["#up-next-count"].textContent,"À suivre · 2");
+  assert.deepEqual(page.elements["#up-next-avatars"].children.map(node => node.src),next.avatars);
+  send("config",{showAuthor:false});
+  assert.equal(page.elements["#up-next-avatars"].children.length,0);
+  send("upNext",{count:0,avatars:[]});
+  assert.equal(page.elements["#up-next"].hidden,true);
+  const widget=createHarness("widget","fr");
+  for (const [type,payload] of [["appearance",{screenLabels}],["config",{upNextEnabled:true}],["upNext",next]]) {
+    widget.socket.emit("message",JSON.stringify({type,payload}));
+  }
+  assert.equal(widget.elements["#up-next"].hidden,true);
+});
+
+test("OBS poll shows text and aggregate counts, handles ties and zero votes, and expires ten seconds after closing", () => {
+  const page=createHarness("obs","fr"); let now=100000;
+  page.context.Date=class extends Date {static now(){return now;}};
+  const send=(type,payload)=>page.socket.emit("message",JSON.stringify({type,payload}));
+  const endsAt=now+65000;
+  const poll={question:"Choose <boss>",answers:[{text:"A",votes:2},{text:"B",votes:1}],totalVotes:3,endsAt,finished:false};
+  send("appearance",{screenLabels,language:"fr"});
+  send("poll",poll); assert.equal(page.elements["#screen-poll"].hidden,true);
+  send("config",{pollEnabled:true});send("poll",poll);
+  assert.equal(page.elements["#screen-poll"].hidden,false);
+  assert.equal(page.elements["#poll-question"].textContent,"Choose <boss>");
+  assert.equal(page.elements["#poll-total"].textContent,"Votes · 3");
+  assert.equal(page.elements["#poll-clock"].textContent,"Restant · 1:05");
+  const bar=page.elements["#poll-answers"].children[0].children[2];
+  assert.equal(bar.value,2);assert.equal(bar.max,3);
+  now=endsAt;send("poll",{...poll,finished:true});
+  assert.equal(page.elements["#poll-result"].textContent,"Gagnant · A");
+  const tie={...poll,finished:true,answers:[{text:"A",votes:2},{text:"B",votes:2}],totalVotes:4};
+  send("poll",tie); assert.equal(page.elements["#poll-result"].textContent,"Égalité · A, B");
+  send("poll",{...tie,answers:[{text:"A",votes:0},{text:"B",votes:0}],totalVotes:0});
+  assert.equal(page.elements["#poll-result"].textContent,"Aucun vote");
+  now=endsAt+9999; assert.ok(page.runTimerByDelay(1000));assert.equal(page.elements["#screen-poll"].hidden,false);
+  now++; assert.ok(page.runTimerByDelay(1));assert.equal(page.elements["#screen-poll"].hidden,true);
+  now=100000;send("poll",poll);send("outputsPaused",true);send("poll",poll);assert.equal(page.elements["#screen-poll"].hidden,true);
+  send("outputsPaused",false);send("poll",poll);send("clear",null);
+  assert.equal(page.elements["#screen-poll"].hidden,true);
+  send("poll",poll);send("config",{pollEnabled:false});assert.equal(page.elements["#screen-poll"].hidden,true);
+});
+
+test("widget requests bounded natural content height, restores on hide and never resizes an OBS or preview window", async () => {
+  for (const [target,preview] of [["widget",false],["obs",false],["widget",true]]) {
+    const page=createHarness(target,"en",preview), calls=[];
+    page.context.window.getComputedStyle=()=>({paddingTop:"4px",paddingBottom:"4px"});
+    page.context.window.__TAURI__={core:{invoke:async (name,args)=>{calls.push([name,args.height]);return true;}}};
+    page.elements["#notification"].getBoundingClientRect=()=>({height:470});
+    const send=(type,payload)=>page.socket.emit("message",JSON.stringify({type,payload}));
+    send("config",{notificationsObsEnabled:true,notificationWidgetMaxHeight:300,obsCardMaxHeight:180});
+    send("messagePin",{pinned:true,message:visualNotification("tall")});
+    await Promise.resolve();
+    assert.equal(page.context.document.documentElement.classList.contains("obs-card-limit"),target==="obs");
+    if (target==="widget" && !preview) {
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(calls,[["fit_notification_widget",0],["fit_notification_widget",300]]);
+      page.emitWindow("resize");await Promise.resolve();
+      assert.equal(calls.length,2);
+      send("messagePin",{pinned:false});
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(calls.at(-1),["fit_notification_widget",0]);
+    } else assert.deepEqual(calls,[]);
+  }
+});
+
+test("zero screen heights keep previous card and widget behavior and growth is restricted to the native notification capability", () => {
+  const widget=createHarness("widget");
+  let calls=0; widget.context.window.__TAURI__={core:{invoke(){calls++;return Promise.resolve(true);}}};
+  widget.socket.emit("message",JSON.stringify({type:"config",payload:{obsCardMaxHeight:0,notificationWidgetMaxHeight:0}}));
+  widget.socket.emit("message",JSON.stringify({type:"messagePin",payload:{pinned:true,message:visualNotification("original")}}));
+  assert.equal(calls,0);
+  assert.equal(widget.context.document.documentElement.classList.contains("widget-auto-grow"),false);
+  const capability=JSON.parse(fs.readFileSync(__dirname+"/../src-tauri/capabilities/notification-fit.json","utf8"));
+  assert.deepEqual(capability.windows,["notification-widget"]);
+  assert.deepEqual(capability.permissions,["allow-fit-notification-widget"]);
+  assert.deepEqual(capability.remote.urls,["http://localhost:*/notifications"]);
+});
+
+test("small OBS caps clip outside the scaled padding and borders; default cards keep their own layout", () => {
+  const page=createHarness("obs");
+  const send=(type,payload)=>page.socket.emit("message",JSON.stringify({type,payload}));
+  for (const [height,scale] of [[10,100],[50,400],[1,400]]) {
+    send("config",{notificationsObsEnabled:true,obsCardMaxHeight:height,notificationObsGeometry:{contentScale:scale}});
+    send("messagePin",{pinned:true,featuredUntilMs:Date.now()+10000,message:visualNotification("tall")});
+    assert.equal(page.cssProperties["--obs-card-max-height"],height+"px");
+    assert.equal(page.elements["#notification-limit"].hidden,false);
+    assert.ok(page.context.document.documentElement.classList.contains("obs-card-limit"));
+  }
+  send("clear",null);
+  assert.equal(page.elements["#notification-limit"].hidden,true);
+  send("config",{obsCardMaxHeight:0});
+  assert.equal(page.context.document.documentElement.classList.contains("obs-card-limit"),false);
+  const html=fs.readFileSync(__dirname+"/index.html","utf8");
+  const css=fs.readFileSync(__dirname+"/notifications.css","utf8");
+  assert.match(html,/<div id="notification-limit" hidden>\s*<article id="notification"/);
+  assert.match(css,/#notification-limit\s*\{ display: contents; \}/);
+  const clip=css.match(/\.obs-card-limit #notification-limit\s*\{([^}]+)\}/)[1];
+  for (const rule of ["max-height: min(100vh, var(--obs-card-max-height))","overflow: hidden","min-height: 0","padding: 0","border: 0"]) assert.ok(clip.includes(rule),rule);
 });

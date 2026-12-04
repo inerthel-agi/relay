@@ -188,7 +188,9 @@ async fn nothing_is_checked_when_off_and_a_missing_image_is_held() {
     };
     let off = AppConfig::default();
     assert_eq!(
-        check(&off, candidate(MediaKind::Image), "en").await,
+        check(&off, candidate(MediaKind::Image), "en", false)
+            .await
+            .outcome,
         Outcome::Skip
     );
     let on = AppConfig {
@@ -199,12 +201,16 @@ async fn nothing_is_checked_when_off_and_a_missing_image_is_held() {
         ..AppConfig::default()
     };
     assert_eq!(
-        check(&on, candidate(MediaKind::Audio), "en").await,
+        check(&on, candidate(MediaKind::Audio), "en", false)
+            .await
+            .outcome,
         Outcome::Skip
     );
     // Not a Discord CDN link: nothing is downloaded, so it cannot be shown unchecked.
     assert_eq!(
-        check(&on, candidate(MediaKind::Image), "en").await,
+        check(&on, candidate(MediaKind::Image), "en", false)
+            .await
+            .outcome,
         Outcome::Hold(HOLD_UNCHECKED)
     );
     // A Lottie sticker is not an image the providers read.
@@ -213,7 +219,10 @@ async fn nothing_is_checked_when_off_and_a_missing_image_is_held() {
         bytes: Some(lottie),
         ..candidate(MediaKind::Image)
     };
-    assert_eq!(check(&on, sticker, "en").await, Outcome::Skip);
+    assert_eq!(
+        check(&on, sticker, "en", false).await.outcome,
+        Outcome::Skip
+    );
 }
 
 #[test]
@@ -473,4 +482,96 @@ fn no_image_check_runs_with_the_assistant_off() {
     settings.image_guard = false;
     settings.personal_data_relay = false;
     assert!(!active(&settings));
+}
+
+#[test]
+fn trusted_policy_is_optional_sexual_only_and_keeps_animation_opt_in() {
+    let mut cfg = AppConfig {
+        ai: AiSettings {
+            provider: Some(super::super::AiProvider::Anthropic),
+            image_guard: true,
+            personal_data_relay: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(!for_trusted_author(&mut cfg.clone()));
+    cfg.screen.check_trusted_images = true;
+    let mut off = cfg.clone();
+    off.ai.image_guard_categories = vec![ImageGuardCategory::Violence];
+    assert!(!for_trusted_author(&mut off));
+    assert!(for_trusted_author(&mut cfg));
+    assert_eq!(cfg.ai.image_guard_categories, [ImageGuardCategory::Sexual]);
+    assert!(!cfg.ai.personal_data_relay);
+    assert_eq!(wanted(&cfg.ai, true, false, true), (false, false));
+    cfg.ai.image_guard_animated = true;
+    assert_eq!(wanted(&cfg.ai, true, false, true), (true, false));
+    let image = AiImage {
+        mime: "image/png",
+        data: vec![0],
+    };
+    let request = paid_request(image, "fr", true);
+    assert_eq!(
+        request.schema["properties"]["categories"]["items"]["enum"],
+        serde_json::json!(["sexual"])
+    );
+}
+#[test]
+fn accepted_frames_use_observed_maxima_and_qualitative_advice_has_no_numeric_score() {
+    let first = ImageScores {
+        sexual: Some(0.1),
+        violence: Some(0.7),
+        self_harm: None,
+    };
+    let second = ImageScores {
+        sexual: Some(0.21),
+        violence: None,
+        self_harm: Some(0.0),
+    };
+    let result = aggregate(vec![(None, first), (None, second)], false);
+    assert_eq!(result.outcome, Outcome::Clear);
+    assert_eq!(
+        result.scores,
+        ImageScores {
+            sexual: Some(0.21),
+            violence: Some(0.7),
+            self_harm: Some(0.0)
+        }
+    );
+    let release = aggregate(vec![(None, ImageScores::default())], true);
+    assert_eq!(release.outcome, Outcome::Release);
+    assert_eq!(
+        serde_json::to_value(release.scores).unwrap(),
+        serde_json::json!({})
+    );
+}
+
+#[test]
+fn the_acceptance_trace_excludes_skipped_held_and_blocked_images() {
+    assert_eq!(Outcome::Clear.accepted_trace(), Some("clear"));
+    assert_eq!(Outcome::Release.accepted_trace(), Some("release"));
+    for result in [
+        Outcome::Skip,
+        Outcome::Hold(HOLD_DOUBT),
+        Outcome::Hold(HOLD_NOT_SENT),
+        Outcome::Block("blocked"),
+    ] {
+        assert_eq!(result.accepted_trace(), None);
+    }
+    let settings = AiSettings {
+        image_guard_categories: vec![ImageGuardCategory::Sexual],
+        ..Default::default()
+    };
+    let seen = ImageScores {
+        sexual: Some(0.0),
+        violence: Some(0.6),
+        self_harm: Some(0.2),
+    };
+    assert_eq!(
+        seen.enabled_only(&settings),
+        ImageScores {
+            sexual: Some(0.0),
+            ..Default::default()
+        }
+    );
 }
