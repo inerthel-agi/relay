@@ -35,6 +35,11 @@ struct Fake {
     countdown_attested: AtomicBool,
     paint_delay_ms: AtomicU64,
     dismissals: Mutex<Vec<u64>>,
+    ended: Mutex<Vec<Target>>,
+    may_end: AtomicBool,
+    slow_check: AtomicBool,
+    /// Native hard hide landing this long before the executor's deadline.
+    hide_early: Mutex<Option<(Duration, Instant)>>,
 }
 impl Fake {
     fn new() -> Self {
@@ -59,6 +64,10 @@ impl Fake {
             countdown_attested: AtomicBool::new(true),
             paint_delay_ms: AtomicU64::new(0),
             dismissals: Mutex::new(vec![]),
+            ended: Mutex::new(vec![]),
+            may_end: AtomicBool::new(true),
+            slow_check: AtomicBool::new(false),
+            hide_early: Mutex::new(None),
         }
     }
 }
@@ -165,12 +174,27 @@ impl Device for Fake {
             && (0..6000).contains(&(self.cursor_x.load(Ordering::SeqCst) + x))
             && (0..6000).contains(&(self.cursor_y.load(Ordering::SeqCst) + y))
     }
+    fn end_process(&self, target: &Target, active: &dyn Fn() -> bool) -> bool {
+        let preflight = self.preflight.lock().unwrap().take();
+        if let Some(preflight) = preflight {
+            preflight();
+        }
+        // Like the native side: identity and the gate are checked after the slow preflight.
+        if self.foreground().as_ref() != Some(target)
+            || !active()
+            || !self.may_end.load(Ordering::SeqCst)
+        {
+            return false;
+        }
+        self.ended.lock().unwrap().push(target.clone());
+        true
+    }
     fn present<'a>(
         &'a self,
         _: u64,
         _: &'a Target,
         _: visual::Kind,
-        _: u8,
+        seconds: u8,
         _: &'a str,
         reveal: Reveal,
     ) -> BoxFuture<'a, Result<Instant, &'static str>> {
@@ -179,6 +203,9 @@ impl Device for Fake {
                 return Err("trollUnavailable");
             }
             let start = reveal.begin()?;
+            if let Some((early, end)) = self.hide_early.lock().unwrap().as_mut() {
+                *end = start + Duration::from_secs(seconds.into()) - *early;
+            }
             self.visual_open.store(true, Ordering::SeqCst);
             let delay = self.paint_delay_ms.load(Ordering::SeqCst);
             if delay == 0 {
@@ -199,7 +226,19 @@ impl Device for Fake {
         self.countdown_attested.load(Ordering::Acquire)
     }
     fn still_showing(&self, _: u64, _: &Target) -> bool {
-        self.visual_open.load(Ordering::SeqCst)
+        if self.slow_check.load(Ordering::SeqCst) {
+            // A Windows check still running when the hard timer hides the effect.
+            let until = std::time::Instant::now() + Duration::from_secs(3);
+            while self.visual_open.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let hidden_early = self
+            .hide_early
+            .lock()
+            .unwrap()
+            .is_some_and(|(_, end)| Instant::now() >= end);
+        self.visual_open.load(Ordering::SeqCst) && !hidden_early
     }
     fn dismiss(&self, id: u64) {
         self.visual_open.store(false, Ordering::SeqCst);
@@ -248,6 +287,9 @@ fn open_gate(cancel: &watch::Receiver<bool>) -> DispatchGate<'_> {
 fn logged(r: &Runner<Fake>) -> Vec<Input> {
     r.device.events.lock().unwrap().clone()
 }
+fn ended(r: &Runner<Fake>) -> Vec<Target> {
+    r.device.ended.lock().unwrap().clone()
+}
 
 #[test]
 fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
@@ -258,7 +300,7 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
             Tap {
                 key: "Space".into(),
             },
-            0,
+            100,
         ),
         (
             Dance {
@@ -274,8 +316,8 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
             },
             2000,
         ),
-        (Look { dy: -200 }, 0),
-        (UTurn { dx: 850 }, 0),
+        (Look { dy: -200 }, 400),
+        (UTurn { dx: 850 }, 400),
         (
             Spin {
                 dx: -800,
@@ -296,26 +338,36 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
         assert!(p.duration <= MAX_ACTION);
         assert!(p.cues.iter().all(|c| u128::from(c.ms) <= ms));
         match action {
-            Spin { dx, .. } => assert_eq!(
-                p.cues
+            Spin { dx, .. } | UTurn { dx } | Look { dy: dx } => {
+                let steps: Vec<_> = p
+                    .cues
                     .iter()
                     .flat_map(|c| &c.events)
-                    .map(|e| if let Input::Move(x, 0) = *e {
-                        x
-                    } else {
-                        panic!("not a horizontal move")
+                    .map(|e| match (*e, &action) {
+                        (Input::Move(0, y), Look { .. }) => y,
+                        (Input::Move(x, 0), Spin { .. } | UTurn { .. }) => x,
+                        _ => panic!("a move on the wrong axis"),
                     })
-                    .sum::<i32>(),
-                dx
-            ),
+                    .collect();
+                // Look and U-turn reach the distance once, a spin every 500 ms, frame by frame.
+                let turns = if matches!(action, Spin { .. }) { 4 } else { 1 };
+                assert_eq!(steps.iter().sum::<i32>(), dx * turns);
+                assert!(steps.len() > 20, "spread over frames");
+                assert!(steps.iter().all(|x| x.signum() == dx.signum()));
+                assert!(
+                    steps
+                        .iter()
+                        .all(|x| x.unsigned_abs() <= (dx.unsigned_abs() * 16).div_ceil(400))
+                );
+            }
             Shake { .. } => {
                 let moves: Vec<_> = p.cues.iter().flat_map(|c| &c.events).collect();
                 assert!(moves.len() > 20, "a real shake");
-                assert!(
-                    moves
-                        .iter()
-                        .all(|e| matches!(e, Input::Move(-90..=90, -90..=90)))
-                );
+                // One axis per jolt, between half and full strength.
+                assert!(moves.iter().all(|e| matches!(
+                    e,
+                    Input::Move(-90..=-45 | 45..=90, 0) | Input::Move(0, -90..=-45 | 45..=90)
+                )));
                 let net = moves.iter().fold((0, 0), |(x, y), e| match e {
                     Input::Move(dx, dy) => (x + dx, y + dy),
                     _ => (x, y),
@@ -334,15 +386,7 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
                 } else {
                     Input::Up(Key::Control)
                 }])),
-            CloseGame => assert_eq!(
-                p.cues[0].events,
-                [
-                    Input::Down(Key::Alt),
-                    Input::Down(Key::F4),
-                    Input::Up(Key::F4),
-                    Input::Up(Key::Alt)
-                ]
-            ),
+            CloseGame => assert!(p.cues.is_empty(), "ended as a process, never by keys"),
             _ => {}
         }
     }
@@ -351,7 +395,7 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
     ] {
         assert!(Plan::for_action(&Tap { key: bad.into() }).is_err());
     }
-    for sec in [0, 6, 255] {
+    for sec in [0, 31, 255] {
         assert!(
             Plan::for_action(&Hold {
                 key: "A".into(),
@@ -360,9 +404,69 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
             .is_err()
         );
     }
-    for distance in [0, 2001, -2001] {
+    for distance in [0, 12_501, -12_501] {
         assert!(Plan::for_action(&Look { dy: distance }).is_err());
+        assert!(Plan::for_action(&UTurn { dx: distance }).is_err());
     }
+    // A full half turn in GTA V is about 7200 counts: it must fit, in steps the encoder takes.
+    let big = Plan::for_action(&UTurn { dx: 12_500 }).unwrap();
+    assert!(
+        big.cues
+            .iter()
+            .flat_map(|c| &c.events)
+            .all(|e| matches!(e, Input::Move(1..=500, 0)))
+    );
+    // Effects last up to 30 seconds; the black screen at least five.
+    let black = Plan::for_action(&BlackScreen { seconds: 30 }).unwrap();
+    assert_eq!(black.duration, Duration::from_secs(30));
+    assert_eq!(black.visual, Some(visual::Kind::Black));
+    assert!(black.cues.is_empty());
+    assert_eq!(
+        Plan::for_action(&FakeAlert { seconds: 30 })
+            .unwrap()
+            .duration,
+        Duration::from_secs(30)
+    );
+    assert!(Plan::for_action(&FakeAlert { seconds: 31 }).is_err());
+    for sec in [4, 31] {
+        assert!(Plan::for_action(&BlackScreen { seconds: sec }).is_err());
+    }
+}
+
+#[tokio::test]
+async fn camera_moves_run_while_the_owner_holds_a_modifier_but_a_wheel_waits() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    r.device
+        .physically_down
+        .lock()
+        .unwrap()
+        .extend([Key::Shift, Key::Control, Key::Alt]);
+    for action in [
+        Action::Look { dy: -200 },
+        Action::UTurn { dx: 850 },
+        // An odd length once put the last undo on the end, past the dispatch budget.
+        Action::Shake {
+            seconds: 1,
+            strength: 90,
+        },
+        Action::Shake {
+            seconds: 3,
+            strength: 90,
+        },
+    ] {
+        assert_eq!(
+            r.run(&game(), &action, rx.clone(), "en").await,
+            Ok(()),
+            "{action:?}"
+        );
+    }
+    assert!(logged(&r).iter().all(|e| matches!(e, Input::Move(..))));
+    assert!(
+        r.run(&game(), &Action::Wheel { seconds: 1 }, rx, "en")
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -403,7 +507,12 @@ async fn accepted_taps_and_partial_send_errors_balance_only_relay_owned_keys() {
     r.run(&game(), &Action::Tap { key: "7".into() }, rx.clone(), "en")
         .await
         .unwrap();
+    // A tap is released like a hold: one refused key-up is retried before the tap ends.
     r.device.acceptance.lock().unwrap().extend([1, 0, 1]);
+    r.run(&game(), &Action::Tap { key: "7".into() }, rx.clone(), "en")
+        .await
+        .unwrap();
+    r.device.acceptance.lock().unwrap().push_back(0);
     assert!(
         r.run(&game(), &Action::Tap { key: "7".into() }, rx, "en")
             .await
@@ -418,31 +527,23 @@ async fn accepted_taps_and_partial_send_errors_balance_only_relay_owned_keys() {
 }
 
 #[tokio::test]
-async fn partial_close_chords_release_the_successful_prefix_in_reverse() {
+async fn a_refused_end_task_reports_unavailable_and_burns_the_one_use_permit() {
+    let r = runner();
     let (_tx, rx) = watch::channel(false);
-    for count in 0..4 {
-        let r = runner();
-        r.state().close_permit = Some(r.close_proof(&game(), &rx));
-        r.device.acceptance.lock().unwrap().push_back(count);
-        assert!(
-            r.run(&game(), &Action::CloseGame, rx.clone(), "en")
-                .await
-                .is_err()
-        );
-        assert!(r.device.synthetic.lock().unwrap().is_empty());
-        assert!(r.state().close_permit.is_none());
-        if count == 2 {
-            assert_eq!(
-                logged(&r),
-                [
-                    Input::Down(Key::Alt),
-                    Input::Down(Key::F4),
-                    Input::Up(Key::F4),
-                    Input::Up(Key::Alt)
-                ]
-            );
-        }
-    }
+    r.state().close_permit = Some(r.close_proof(&game(), &rx));
+    r.device.may_end.store(false, Ordering::SeqCst);
+    assert_eq!(
+        r.run(&game(), &Action::CloseGame, rx.clone(), "en").await,
+        Err("trollUnavailable")
+    );
+    assert!(r.state().close_permit.is_none());
+    r.device.may_end.store(true, Ordering::SeqCst);
+    assert_eq!(
+        r.run(&game(), &Action::CloseGame, rx, "en").await,
+        Err("trollCancelled")
+    );
+    assert!(ended(&r).is_empty());
+    assert!(logged(&r).is_empty());
 }
 
 #[tokio::test]
@@ -494,6 +595,31 @@ async fn focus_loss_pid_reuse_panic_exit_and_dropped_task_release_held_keys() {
         r.stop();
         assert_eq!(logged(&r).len(), 2);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_native_hide_one_tick_before_the_deadline_still_completes_the_effect() {
+    let r = runner();
+    // Longer than one check interval, so a check always lands between the hide and the deadline.
+    *r.device.hide_early.lock().unwrap() = Some((Duration::from_millis(40), Instant::now()));
+    let (_tx, rx) = watch::channel(false);
+    assert_eq!(
+        r.run(&game(), &Action::FakeAlert { seconds: 1 }, rx, "en")
+            .await,
+        Ok(())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_running_when_the_effect_ends_still_completes_it() {
+    let r = runner();
+    r.device.slow_check.store(true, Ordering::SeqCst);
+    let (_tx, rx) = watch::channel(false);
+    assert_eq!(
+        r.run(&game(), &Action::FakeAlert { seconds: 1 }, rx, "en")
+            .await,
+        Ok(())
+    );
 }
 
 #[tokio::test]
@@ -566,25 +692,25 @@ async fn no_close_without_five_seconds_of_confirmed_visual_on_the_same_game_and_
             .await
             .is_err()
     );
+    assert!(ended(&r).is_empty());
+    // Keys the owner holds while playing no longer matter: the close presses none.
+    r.device
+        .physically_down
+        .lock()
+        .unwrap()
+        .extend([Key::Alt, Key::Character(b'W')]);
     let start = Instant::now();
     r.run(&game(), &Action::CloseCountdown, rx.clone(), "en")
         .await
         .unwrap();
     assert!(start.elapsed() >= Duration::from_secs(5));
-    assert!(logged(&r).is_empty());
+    assert!(ended(&r).is_empty());
     r.run(&game(), &Action::CloseGame, rx.clone(), "en")
         .await
         .unwrap();
     assert!(r.run(&game(), &Action::CloseGame, rx, "en").await.is_err());
-    assert_eq!(
-        logged(&r),
-        [
-            Input::Down(Key::Alt),
-            Input::Down(Key::F4),
-            Input::Up(Key::F4),
-            Input::Up(Key::Alt)
-        ]
-    );
+    assert_eq!(ended(&r), [game()]);
+    assert!(logged(&r).is_empty());
 }
 
 #[tokio::test]
@@ -606,6 +732,23 @@ async fn loss_of_the_visual_fails_the_countdown_and_panic_releases_visual_only_a
         assert!(!r.device.visual_open.load(Ordering::SeqCst));
         assert!(job.await.unwrap().is_err());
     }
+}
+
+#[tokio::test]
+async fn alt_tab_keeps_a_screen_effect_running_but_never_the_close_countdown() {
+    let r = runner();
+    let (_tx, job) = start(&r, Action::Ink { seconds: 1 });
+    until(|| r.device.visual_open.load(Ordering::SeqCst)).await;
+    *r.device.target.lock().unwrap() = None;
+    assert_eq!(job.await.unwrap(), Ok(()), "ends on time while away");
+    assert!(!r.device.visual_open.load(Ordering::SeqCst));
+    *r.device.target.lock().unwrap() = Some(game());
+    let (_tx, job) = start(&r, Action::CloseCountdown);
+    until(|| r.device.visual_open.load(Ordering::SeqCst)).await;
+    *r.device.target.lock().unwrap() = None;
+    assert_eq!(job.await.unwrap(), Err("trollForeground"));
+    assert!(r.state().close_permit.is_none());
+    assert!(logged(&r).is_empty());
 }
 
 #[tokio::test]
@@ -661,11 +804,6 @@ async fn modifier_binding_never_combines_with_an_owners_already_held_ordinary_ke
         )
         .await
         .is_err()
-    );
-    assert!(
-        r.run(&game(), &Action::CloseCountdown, rx, "en")
-            .await
-            .is_err()
     );
     assert!(logged(&r).is_empty());
 }
@@ -789,39 +927,22 @@ async fn a_delayed_countdown_paint_cannot_extend_the_cap_or_authorize_a_close() 
 }
 
 #[tokio::test]
-async fn every_accepted_close_prefix_is_folded_before_post_send_focus_loss_releases_it() {
-    let chord = [
-        Input::Down(Key::Alt),
-        Input::Down(Key::F4),
-        Input::Up(Key::F4),
-        Input::Up(Key::Alt),
-    ];
-    for accepted in 0..=chord.len() {
-        let r = runner();
-        let (_tx, rx) = watch::channel(false);
-        r.state().close_permit = Some(r.close_proof(&game(), &rx));
-        r.device.acceptance.lock().unwrap().push_back(accepted);
+async fn a_new_process_behind_the_same_window_at_the_last_moment_is_never_ended() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    r.state().close_permit = Some(r.close_proof(&game(), &rx));
+    let device = Arc::clone(&r.device);
+    *r.device.preflight.lock().unwrap() = Some(Box::new(move || {
         let mut other = game();
         other.started += 1;
-        *r.device.after_send.lock().unwrap() = Some(Some(other));
-        assert_eq!(
-            r.run(&game(), &Action::CloseGame, rx, "en").await,
-            Err("trollForeground")
-        );
-        let mut expected = chord[..accepted].to_vec();
-        if accepted == 2 {
-            expected.push(Input::Up(Key::F4));
-        }
-        if (1..=3).contains(&accepted) {
-            expected.push(Input::Up(Key::Alt));
-        }
-        assert_eq!(logged(&r), expected, "accepted prefix {accepted}");
-        assert!(r.device.synthetic.lock().unwrap().is_empty());
-        assert!(r.state().keys.is_empty());
-        assert!(r.state().close_permit.is_none());
-        r.stop();
-        assert_eq!(logged(&r), expected);
-    }
+        *device.target.lock().unwrap() = Some(other);
+    }));
+    assert_eq!(
+        r.run(&game(), &Action::CloseGame, rx, "en").await,
+        Err("trollForeground")
+    );
+    assert!(ended(&r).is_empty());
+    assert!(r.state().close_permit.is_none());
 }
 
 #[tokio::test]

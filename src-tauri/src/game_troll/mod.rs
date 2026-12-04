@@ -26,6 +26,9 @@ pub(crate) use policy::Choice;
 use policy::{Catalogue, Ledger};
 use settings::Settings;
 
+/// Longest wait for an effect's reply: its own limit (30 seconds at most) plus cleanup.
+const REPLY_DEADLINE: Duration = Duration::from_secs(35);
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
     Hold { key: String, seconds: u8 },
@@ -39,6 +42,7 @@ pub(crate) enum Action {
     Ink { seconds: u8 },
     EmojiRain { seconds: u8 },
     FakeAlert { seconds: u8 },
+    BlackScreen { seconds: u8 },
     CloseCountdown,
     CloseGame,
 }
@@ -50,6 +54,7 @@ impl Action {
             Self::Ink { .. }
                 | Self::EmojiRain { .. }
                 | Self::FakeAlert { .. }
+                | Self::BlackScreen { .. }
                 | Self::CloseCountdown
         )
     }
@@ -120,6 +125,23 @@ pub(crate) struct Runtime {
     clock: Instant,
 }
 
+fn any_full_screen(cfg: &AppConfig) -> bool {
+    cfg.game_troll.enabled && cfg.game_troll.any_full_screen_game
+}
+
+/// The listed game in front or, when the owner allows it, a full-screen window as a general game.
+fn game_in_front<'a>(
+    settings: &'a Settings,
+    target: &Target,
+    full_screen: bool,
+) -> Option<&'a settings::Game> {
+    settings
+        .games
+        .iter()
+        .find(|g| platform::matches_game(target, &g.executable))
+        .or_else(|| (settings.any_full_screen_game && full_screen).then(settings::general_game))
+}
+
 pub(crate) fn command_effects(
     settings: &Settings,
     input_available: bool,
@@ -138,6 +160,7 @@ pub(crate) fn command_effects(
                 && settings
                     .games
                     .iter()
+                    .chain(settings.any_full_screen_game.then(settings::general_game))
                     .any(|g| policy::usable(e, g, input_available).is_ok())
         })
         .collect()
@@ -181,6 +204,7 @@ fn register_exit_release(platform: Arc<dyn Platform>) -> bool {
 
 impl Runtime {
     pub fn new(cfg: &AppConfig) -> Self {
+        platform::set_any_full_screen(any_full_screen(cfg));
         Self {
             admission: AtomicU64::new(0),
             native_name: AtomicBool::new(owns_name(cfg)),
@@ -245,6 +269,29 @@ impl Runtime {
         let input = self.platform.get().is_some_and(|p| p.input_available());
         Self::status_locked(&self.lock(), input)
     }
+    /// `/relay troll` suggestions as (name, choice id): the effects that work in the allowed game
+    /// in front, or in any allowed game when none is, then roulette, whose empty name means the
+    /// default label. Only a hint: a request is checked again when it runs.
+    pub fn suggestions(&self) -> Vec<(String, &'static str)> {
+        let native = self.platform.get();
+        let input = native.is_some_and(|p| p.input_available());
+        // Ask Windows before taking the session lock.
+        let front = native.and_then(|p| p.foreground());
+        let full_screen = native
+            .zip(front.as_ref())
+            .is_some_and(|(p, t)| p.full_screen(t));
+        let s = self.lock();
+        let game = front.and_then(|t| game_in_front(&s.settings, &t, full_screen));
+        let mut offered: Vec<_> = command_effects(&s.settings, input)
+            .into_iter()
+            .filter(|e| game.is_none_or(|g| policy::usable(e, g, input).is_ok()))
+            .map(|e| (e.name.clone(), e.kind.id()))
+            .collect();
+        if s.settings.roulette_enabled && !offered.is_empty() {
+            offered.push((s.settings.roulette_name.clone(), "roulette"));
+        }
+        offered
+    }
 
     fn cancel_locked(s: &mut Session) {
         s.armed = false;
@@ -308,18 +355,31 @@ impl Runtime {
             platform.stop();
         }
     }
-    pub fn settings_changed(&self, cfg: &AppConfig) {
+    /// Applies saved settings, which ends any running effect and disarms. With "stay armed" an
+    /// armed session is armed again under the new settings, unless Panic is on.
+    pub fn settings_changed(&self, cfg: &AppConfig, panic: impl FnOnce() -> bool) {
         self.native_name.store(owns_name(cfg), Ordering::Release);
-        {
+        platform::set_any_full_screen(any_full_screen(cfg));
+        let rearm = {
             let mut s = self.lock();
             if s.settings == cfg.game_troll {
                 return;
             }
             self.invalidate_admission();
+            let rearm = s.armed && cfg.game_troll.stay_armed;
             s.settings.clone_from(&cfg.game_troll);
             Self::cancel_locked(&mut s);
-        }
+            rearm
+        };
         self.stop_platform();
+        if rearm {
+            let _ = self.arm(true, panic);
+        }
+    }
+    /// Arms at startup when the owner chose to stay armed.
+    pub fn arm_at_start(&self, panic: impl FnOnce() -> bool) -> Option<Result<Status, Error>> {
+        let stay = self.lock().settings.stay_armed;
+        stay.then(|| self.arm(true, panic))
     }
     fn arm(&self, armed: bool, panic: impl FnOnce() -> bool) -> Result<Status, Error> {
         if !armed {
@@ -453,13 +513,12 @@ impl Lease<'_> {
         }
         let mut cancelled = self.rx.clone();
         let run = async { platform.run(target, effect, self.rx.clone(), lang).await };
-        let reply_deadline = if effect.is_input() { 6 } else { 10 };
         tokio::select! {
             biased;
             _=cancelled.wait_for(|&stop|stop)=>Err("trollCancelled".into()),
             result=run=>result.map_err(Error::from),
-            // The platform enforces the five-second effect limit; this bounds its cleanup reply.
-            _=tokio::time::sleep(Duration::from_secs(reply_deadline))=>Err("trollCancelled".into()),
+            // The platform enforces each effect's limit; this bounds its cleanup reply.
+            _=tokio::time::sleep(REPLY_DEADLINE)=>Err("trollCancelled".into()),
         }
     }
 }
@@ -606,6 +665,24 @@ pub(crate) async fn trigger(
     result
 }
 
+/// Emoji images for the rain: none in Normal style, else the owner's picks or every server emoji.
+async fn rain_urls(core: &Arc<AppCore>, settings: &Settings) -> Vec<String> {
+    if settings.rain_style == settings::RainStyle::Normal {
+        return Vec::new();
+    }
+    let codes = if settings.rain_emojis.is_empty() {
+        crate::bot::server_emojis(core).await.unwrap_or_default()
+    } else {
+        settings.rain_emojis.clone()
+    };
+    // shortcut: a server with more than 50 emojis rains its first 50 by name; pick at random if owners mind.
+    codes
+        .iter()
+        .filter_map(|code| settings::emoji_url(code))
+        .take(50)
+        .collect()
+}
+
 async fn run<F: Future<Output = Option<bool>>>(
     core: &Arc<AppCore>,
     actor: &Actor,
@@ -619,11 +696,7 @@ async fn run<F: Future<Output = Option<bool>>>(
     let lease = runtime.reserve(actor, choice, core.outputs_paused(), received)?;
     let platform = runtime.platform.get().ok_or("trollUnavailable")?;
     let target = platform.foreground().ok_or("trollForeground")?;
-    let game = lease
-        .settings
-        .games
-        .iter()
-        .find(|g| platform::matches_game(&target, &g.executable))
+    let game = game_in_front(&lease.settings, &target, platform.full_screen(&target))
         .ok_or("trollForeground")?;
     let input = platform.input_available();
     let catalogue = Catalogue {
@@ -677,6 +750,9 @@ async fn run<F: Future<Output = Option<bool>>>(
     }
     if !same_notice_policy(&cfg, &*core.config.read().await) {
         return Err("trollFiltered".into());
+    }
+    if matches!(plan.action, Action::EmojiRain { .. }) {
+        platform::visual::set_rain_emojis(rain_urls(core, &lease.settings).await);
     }
     let charged_at = runtime.now();
     lease

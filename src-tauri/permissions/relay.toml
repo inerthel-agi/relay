@@ -124,6 +124,7 @@ permissions = [
   "allow-pick-game-troll-game",
   "allow-describe-game-troll-games",
   "allow-save-game-troll-settings",
+  "allow-get-game-troll-emojis",
   "allow-get-game-troll-status",
   "allow-set-game-troll-armed",
 ]

@@ -11,13 +11,14 @@ use serenity::{
         ActionRowComponent, ButtonStyle, Channel, ChannelId, ChannelType, Colour, Command,
         CommandDataOptionValue, CommandInteraction, CommandOptionType, ComponentInteraction,
         ComponentInteractionDataKind, Context, CreateActionRow, CreateAllowedMentions,
-        CreateButton, CreateChannel, CreateCommand, CreateCommandOption, CreateEmbed,
-        CreateInputText, CreateInteractionResponse, CreateInteractionResponseMessage,
-        CreateMessage, CreateModal, CreateSelectMenu, CreateSelectMenuKind, CreateSelectMenuOption,
-        EditInteractionResponse, EditMessage, EventHandler, GatewayIntents, GetMessages, GuildId,
-        InputTextStyle, Interaction, Message, MessageId, MessageType, MessageUpdateEvent,
-        ModalInteraction, OnlineStatus, PermissionOverwrite, PermissionOverwriteType, Permissions,
-        Ready, StickerFormatType, User, UserId,
+        CreateAutocompleteResponse, CreateButton, CreateChannel, CreateCommand,
+        CreateCommandOption, CreateEmbed, CreateInputText, CreateInteractionResponse,
+        CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateSelectMenu,
+        CreateSelectMenuKind, CreateSelectMenuOption, EditInteractionResponse, EditMessage,
+        EventHandler, GatewayIntents, GetMessages, GuildId, InputTextStyle, Interaction, Message,
+        MessageId, MessageType, MessageUpdateEvent, ModalInteraction, OnlineStatus,
+        PermissionOverwrite, PermissionOverwriteType, Permissions, Ready, StickerFormatType, User,
+        UserId,
     },
     async_trait,
     cache::Cache,
@@ -427,6 +428,19 @@ impl EventHandler for Handler {
                 return;
             }
             Interaction::Command(command) => command,
+            Interaction::Autocomplete(request) => {
+                if request.data.name == "relay"
+                    && request
+                        .data
+                        .options
+                        .first()
+                        .is_some_and(|o| o.name == "troll")
+                    && self.core.game_troll.handles_name()
+                {
+                    game_troll::handle_autocomplete(&self.core, &context.http, &request).await;
+                }
+                return;
+            }
             _ => return,
         };
         if command.data.kind == serenity::all::CommandType::Message
@@ -545,7 +559,9 @@ pub(crate) use moderation_gate::report_action_result;
 use moderation_gate::*;
 use music_handlers::*;
 pub(crate) use music_handlers::{refresh_music_card, refresh_pending_music_cards};
-pub(crate) use reaction_access::{ReactionAccessOptions, get_reaction_access_options};
+pub(crate) use reaction_access::{
+    ReactionAccessOptions, get_reaction_access_options, server_emojis,
+};
 use relay_channel::*;
 pub use relay_commands::sync_relay_command_schema;
 use relay_commands::*;

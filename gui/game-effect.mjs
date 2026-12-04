@@ -3,8 +3,9 @@ import { loadLanguage } from "./translations.mjs";
 const data = window.__RELAY_GAME_EFFECT__;
 const invoke = window.__TAURI__?.core?.invoke;
 const surface = document.getElementById("effect");
-if (invoke && ["ink", "rain", "lost", "countdown"].includes(data?.kind)
-    && Number.isInteger(data.seconds) && data.seconds >= 1 && data.seconds <= 5) {
+const discordEmoji = /^https:\/\/cdn\.discordapp\.com\/emojis\/\d{17,20}\.webp\?size=128&animated=(true|false)$/;
+if (invoke && ["ink", "rain", "lost", "countdown", "black"].includes(data?.kind)
+    && Number.isInteger(data.seconds) && data.seconds >= 1 && data.seconds <= 30) {
   const language = String(data.language || "en").split("-")[0];
   const words = await loadLanguage(language);
   document.documentElement.lang = language;
@@ -15,9 +16,20 @@ if (invoke && ["ink", "rain", "lost", "countdown"].includes(data?.kind)
     surface.append(label);
     if (data.kind === "lost") label.textContent = words["trollConnectionLost"];
   } else if (data.kind === "rain") {
-    for (const emoji of ["🍀", "🌧️", "🍊", "🌻", "🍀", "🌧️", "🍊", "🌻"]) {
-      const drop = document.createElement("span");
-      drop.textContent = emoji;
+    // Drops start in waves until the last second, so the screen stays full for the whole effect.
+    // Discord emojis come as image addresses from Relay; anything else falls back to the standard set.
+    const images = Array.isArray(data.emojis) ? data.emojis.filter(url => discordEmoji.test(url)).slice(0, 50) : [];
+    const emojis = ["🍀", "🌧️", "🍊", "🌻"];
+    // 14 drops a second keeps a long rain as dense as a short one.
+    for (let i = 0; i < 14 * data.seconds; i++) {
+      const drop = document.createElement(images.length ? "img" : "span");
+      const fall = 1.4 + Math.random() * 1.2;
+      if (images.length) { drop.src = images[Math.floor(Math.random() * images.length)]; drop.alt = ""; }
+      else drop.textContent = emojis[i % emojis.length];
+      drop.style.setProperty("--x", `${(Math.random() * 96).toFixed(1)}%`);
+      drop.style.setProperty("--size", `${Math.round(40 + Math.random() * 60)}px`);
+      drop.style.setProperty("--fall", `${fall.toFixed(2)}s`);
+      drop.style.setProperty("--delay", `${(Math.random() * Math.max(0, data.seconds - fall)).toFixed(2)}s`);
       surface.append(drop);
     }
   }

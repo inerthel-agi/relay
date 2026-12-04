@@ -13,6 +13,33 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+### English
+
+#### Changed
+
+- **Relay Visual** now repeats Game Troll screen effects (ink, emoji rain, black screen, fake alert and the close countdown) for viewers, because an OBS game capture does not show Relay's window over the game. The copy ends with the effect or on Panic. Keep Relay Visual above the game in the OBS scene.
+- **Stay armed** (Game Troll page, off by default) arms Game Troll when Relay starts and keeps it armed when you save its settings. Panic still disarms it until you arm it again or restart Relay, and turning Game Troll off disarms it.
+- **`/relay troll` follows the game you play.** Discord now suggests only the effects that work in the allowed game in front, using its saved keys and mouse distances, plus screen effects (ink, emoji rain, black screen, fake alert), shake, mouse wheel and roulette. With no allowed game in front, it suggests every effect one of your games can run. Typing filters the list, and sending a suggested name typed in full also works.
+- **Any full-screen game** (Game Troll page, off by default) also trolls a full-screen game that is not in your list, such as Minecraft, with standard keys (W A S D, Space, Escape, 1 to 3) and starting mouse distances. This includes custom launchers and clients built on Chromium or Java, or without a product name, as long as they cover the whole screen. Roulette never closes such a game, and browsers, Discord, OBS and Windows itself stay excluded by name.
+- **Jump** now keeps jumping for its set duration (twice a second) instead of jumping once. Raise its duration on the Game Troll page to jump longer.
+- **Game Troll durations** now go up to 30 seconds for every effect (the black screen still lasts at least 5).
+- The **emoji rain** can use **Discord** emojis: pick up to 20 from your server, or paste `<:name:id>` codes from any server. With none picked, all your server's emojis rain, on screen and on Relay Visual.
+- The **Game Troll page saves itself** a moment after each change; the Save and Cancel buttons are gone. A change made elsewhere in the meantime reloads the saved values.
+- The **live poll** now also shows in your own notification window, not only on Relay Visual. A message card takes its place while it shows, then the poll comes back.
+- Alt-tabbing out of the game no longer stops a running screen effect. It keeps its full duration on OBS and stays behind your other window until you return. The close countdown still stops if the game leaves the foreground.
+
+#### Fixed
+
+- A screen effect that ran its full time could be reported as "Game Troll unavailable" when Windows hid it a few milliseconds before Relay's own end time, or when its last check ran as it closed.
+- A shake set to 1, 3 or 5 seconds always failed at its last jolt. It now completes.
+- A Game Troll effect longer than 6 seconds (10 for a screen effect) was cut short and reported as cancelled. It now runs for its full duration.
+- Look, U-turn, spin and shake now run while you hold Shift, Ctrl or Alt (sprinting or crouching), because they only move the mouse. Key effects and the mouse wheel still wait until those keys are released.
+- **Mouse effects turn as far as set.** Look, U-turn and spin now move the camera smoothly over a fraction of a second instead of in one jump that games could cut short, and the distances go up to 12,500. The turn distance is a U-turn (half a turn); spin repeats it every half second. A game that holds the cursor inside its own window, as GTA V does, no longer stops a turn, look or shake when the cursor reaches the window edge: Windows keeps the cursor there while the camera keeps turning. In a test, GTA V needed about 7,200 for a U-turn, which is now its standard value. Relay does not change distances you already saved: raise them on the Game Troll page.
+
+#### Security
+
+- Roulette now closes the game like Task Manager's **End task** instead of sending Alt+F4, so a game's quit confirmation can no longer keep it open. It still needs the full five-second countdown, which Panic cancels. Unsaved progress is lost. Keys held while playing no longer cancel the countdown.
+
 ## [1.6.0] - 2026-12-04
 
 ### English

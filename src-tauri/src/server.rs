@@ -581,6 +581,11 @@ async fn handle_socket(
     };
     let screen = output
         .is_some_and(|o| o.source == OutputSource::Notification && o.client == OutputClient::Obs);
+    // The owner's notification widget shows the live poll too, not the Up next chip.
+    let poll_page = screen
+        || output.is_some_and(|o| {
+            o.source == OutputSource::Notification && o.client == OutputClient::Widget
+        });
     let receives_music = output_receives_music(output);
     let receives_media_clock = tracked_clock_source.is_some();
     let receives_stage_clock = output_receives_stage_clock(output);
@@ -600,7 +605,8 @@ async fn handle_socket(
     } else {
         None
     };
-    let mut screen_labels = screen && (config.screen.poll_enabled || config.screen.up_next_enabled);
+    let mut screen_labels =
+        (screen && config.screen.up_next_enabled) || (poll_page && config.screen.poll_enabled);
     let config_payload = if is_output {
         json!(OverlayConfig::from(&config))
     } else {
@@ -691,7 +697,7 @@ async fn handle_socket(
         return;
     }
     // Existing pages hydrate reaction playback and the current pin before any optional cards.
-    let receives_poll = output.is_none() || screen;
+    let receives_poll = output.is_none() || poll_page;
     let mut poll_rx = state.core.poll.subscribe();
     let mut sent_active_poll = false;
     let mut screen_poll_enabled = config.screen.poll_enabled;
@@ -773,13 +779,13 @@ async fn handle_socket(
                         } else { up_next = None; }
                         let payload = json!({ "type": "config", "payload": OverlayConfig::from(config.as_ref()) });
                         if send_json(&mut sender, &payload).await.is_err() { break; }
-                        let want_labels = screen && (config.screen.poll_enabled || config.screen.up_next_enabled);
+                        let want_labels = (screen && config.screen.up_next_enabled) || (poll_page && config.screen.poll_enabled);
                         if want_labels && !screen_labels {
                             let preferences = state.core.interface_preferences.read().await.clone();
                             if send_json(&mut sender, &output_appearance(&preferences, true)).await.is_err() { break; }
                         }
                         screen_labels = want_labels;
-                        if screen && config.screen.poll_enabled && !screen_poll_enabled && poll_rx.borrow().is_some() {
+                        if poll_page && config.screen.poll_enabled && !screen_poll_enabled && poll_rx.borrow().is_some() {
                             poll_rx.mark_changed();
                         }
                         screen_poll_enabled = config.screen.poll_enabled;
@@ -818,7 +824,7 @@ async fn handle_socket(
             }
             changed = poll_rx.changed(), if receives_poll => {
                 if changed.is_err() { break; }
-                let enabled = (!screen || screen_poll_enabled) && state.core.config.read().await.screen.poll_enabled;
+                let enabled = (!poll_page || screen_poll_enabled) && state.core.config.read().await.screen.poll_enabled;
                 let poll = if enabled { poll_rx.borrow_and_update().clone() } else { None };
                 if enabled || sent_active_poll {
                     sent_active_poll = poll.is_some();

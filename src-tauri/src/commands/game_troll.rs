@@ -40,6 +40,14 @@ pub async fn describe_game_troll_games(executables: Vec<String>) -> Result<Vec<G
         .map_err(|_| "trollInvalidGame".to_owned())
 }
 
+/// Custom emojis of Relay's servers, for picking the emoji rain.
+#[tauri::command]
+pub async fn get_game_troll_emojis(core: State<'_, Arc<AppCore>>) -> Result<Vec<String>, String> {
+    crate::bot::server_emojis(&core)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 fn resolve_new_games(
     mut settings: Settings,
     saved: &[Game],

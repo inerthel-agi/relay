@@ -129,6 +129,7 @@ fn main() {
             "pick_game_troll_game",
             "describe_game_troll_games",
             "save_game_troll_settings",
+            "get_game_troll_emojis",
             "set_live_shortcut",
             "set_soft_pause",
             "get_review_overlay",

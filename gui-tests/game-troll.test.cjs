@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { confirmedGame, gameKeys, gameTrollSettings, initializeGameTroll, trollCatalog, trollReady } = require("../gui/game-troll.mjs");
+const { confirmedGame, emojiCodes, emojiImage, gameKeys, gameTrollSettings, initializeGameTroll, trollCatalog, trollReady } = require("../gui/game-troll.mjs");
 const { pageMetadata, cardStates } = require("../gui/navigation-layout.mjs");
 const { translations } = require("./all-translations.cjs");
 
@@ -19,7 +19,7 @@ test("old profiles activate no game or action and each executable keeps its own 
   assert.deepEqual([clean.globalCooldownSeconds, clean.memberCooldownSeconds, clean.rouletteGlobalCooldownSeconds,
     clean.rouletteMemberCooldownSeconds, clean.rouletteClosePercent], [10, 30, 60, 120, 1]);
   assert.deepEqual(Object.keys(trollCatalog), ["forward", "back", "strafeLeft", "strafeRight", "jump", "dance", "surprisePause",
-    "weaponSwap", "dropItem", "exitVehicle", "shake", "look", "uTurn", "spin", "wheel", "ink", "emojiRain", "fakeAlert"]);
+    "weaponSwap", "dropItem", "exitVehicle", "shake", "look", "uTurn", "spin", "wheel", "ink", "emojiRain", "fakeAlert", "blackScreen"]);
   for (const forbidden of ["Alt", "Alt+F4", "Alt+Tab", "Win", "F4", "MouseLeft", "Control+X"]) assert.ok(!gameKeys.includes(forbidden));
   assert.equal(trollReady(readyProfile("ink"), false), true);
   assert.equal(trollReady(readyProfile("fakeAlert"), false), true);
@@ -36,6 +36,12 @@ test("old profiles activate no game or action and each executable keeps its own 
   }
   assert.equal(trollReady(readyProfile("shake"), true), true);
   assert.equal(trollReady(readyProfile("shake"), false), false);
+  // Any full-screen game brings its standard keys, so a jump needs no listed key.
+  const general = readyProfile("jump");
+  assert.equal(trollReady(general, true), false);
+  general.anyFullScreenGame = true;
+  assert.equal(trollReady(general, true), true);
+  assert.equal(trollReady(general, false), false);
 });
 
 test("the anti-cheat and account-risk confirmation precedes opening the game picker", async () => {
@@ -90,9 +96,17 @@ function simulatedPanel(t, boot, invoke) {
       append(...items) { this.children.push(...items); },
       replaceChildren(...items) { this.children = items; },
       querySelectorAll(selector) { return selector === "input" ? this.children.flatMap(n => n.children || []).filter(n => n.type === "checkbox") : []; },
-      focus() {}, reportValidity() { return true; },
+      focus() {}, reportValidity() { return true; }, querySelector() { return null; },
     };
   }
+  // Autosave timers run only when a test flushes them.
+  const timers = new Map();
+  let nextTimer = 0;
+  const clock = {
+    setTimeout(fn) { timers.set(++nextTimer, fn); return nextTimer; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const flush = () => { const due = [...timers.values()]; timers.clear(); due.forEach(fn => fn()); };
   function $(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }
   const enabled = $("#troll-enabled"); enabled.type = "checkbox"; enabled.dataset.trollField = "enabled";
   const previous = global.document;
@@ -102,16 +116,18 @@ function simulatedPanel(t, boot, invoke) {
     else global.document = previous;
   });
   const ui = initializeGameTroll({ $, $$: () => [enabled], t: key => key, getBootstrap: () => boot, visible: () => true,
-    invoke, setSaveState(el, state) { el.dataset.state = state; }, onConfigChanged() {} });
-  return { $, enabled, ui };
+    invoke, setSaveState(el, state) { el.dataset.state = state; }, onConfigChanged() {},
+    queueConfigSave: job => job(), clock });
+  return { $, enabled, ui, timers, flush };
 }
 
 test("local arming, stopping and Panic use volatile state and keep unsaved owner edits", async t => {
   const calls = [];
   const boot = { config: { gameTroll: readyProfile("ink") }, bot: { connected: false } };
   let armed = false, delayedArm = null;
-  const { $, enabled, ui } = simulatedPanel(t, boot, async (name, args) => {
+  const { $, enabled, ui, timers, flush } = simulatedPanel(t, boot, async (name, args) => {
     calls.push([name, args]);
+    if (name === "save_game_troll_settings") return { gameTroll: args.settings };
     if (name === "set_game_troll_armed") {
       armed = args.armed;
       if (armed && delayedArm) return delayedArm;
@@ -134,9 +150,17 @@ test("local arming, stopping and Panic use volatile state and keep unsaved owner
   assert.equal(ui.dirty(), true);
   assert.equal($("#troll-arm").disabled, true);
   ui.apply({ ...boot.config.gameTroll, rouletteName: "Owned" });
-  assert.equal($("#troll-save").disabled, true);
-  $("#troll-revert").listeners.click();
+  assert.equal(ui.dirty(), false, "a change made elsewhere replaces the pending edit");
+  assert.equal(timers.size, 0);
+  enabled.checked = false; enabled.listeners.change();
+  assert.equal(calls.some(([name]) => name === "save_game_troll_settings"), false, "the save waits for a pause");
+  flush();
+  await new Promise(setImmediate);
+  const [, saved] = calls.find(([name]) => name === "save_game_troll_settings");
+  assert.equal(saved.settings.enabled, false);
   assert.equal(ui.dirty(), false);
+  enabled.checked = true; enabled.listeners.change(); flush();
+  await new Promise(setImmediate);
   let resolveArm;
   delayedArm = new Promise(resolve => { resolveArm = resolve; });
   $("#troll-arm").listeners.click();
@@ -145,6 +169,40 @@ test("local arming, stopping and Panic use volatile state and keep unsaved owner
   await new Promise(setImmediate);
   assert.equal($("#troll-live-state").textContent, "trollDisarmed");
   assert.ok(!Object.hasOwn(boot.config.gameTroll, "armed"));
+});
+
+test("the emoji rain takes Discord emojis picked from the server or pasted from any server", async t => {
+  const pog = "<:pog:123456789012345678>", dance = "<a:dance_2:12345678901234567>";
+  assert.equal(emojiImage(pog), "https://cdn.discordapp.com/emojis/123456789012345678.webp?size=128&animated=false");
+  assert.equal(emojiImage(dance), "https://cdn.discordapp.com/emojis/12345678901234567.webp?size=128&animated=true");
+  for (const bad of ["🍀", "<:x:123456789012345678>", "<:pog:123>", "<:po-g:123456789012345678>"]) assert.equal(emojiImage(bad), null);
+  assert.deepEqual(emojiCodes(`hi ${pog} ${pog} ${dance} <:bad:1>`), [pog, dance]);
+  assert.equal(emojiCodes(Array.from({ length: 25 }, (_, n) => `<:e${n}:1234567890123456${String(n).padStart(2, "0")}>`).join("")).length, 20);
+
+  const profile = readyProfile("emojiRain");
+  profile.rainStyle = "discord";
+  const boot = { config: { gameTroll: profile } }, calls = [];
+  const { $, ui, flush } = simulatedPanel(t, boot, async (name, args) => {
+    calls.push([name, args]);
+    if (name === "get_game_troll_emojis") return [pog, "not an emoji"];
+    if (name === "save_game_troll_settings") return { gameTroll: args.settings };
+    return { armed: false, busy: false, inputAvailable: true };
+  });
+  ui.apply(profile);
+  assert.equal($("#troll-rain").hidden, false);
+  assert.equal($("#troll-rain-discord").hidden, false);
+  $("#troll-rain-load").listeners.click();
+  await new Promise(setImmediate);
+  const [button] = $("#troll-rain-server").children;
+  assert.equal($("#troll-rain-server").children.length, 1, "only valid emoji codes are offered");
+  assert.equal(button.children[0].src, emojiImage(pog));
+  button.listeners.click();
+  assert.equal(button.ariaPressed, "true");
+  $("#troll-rain-emojis").value = `${pog} ${dance}`; $("#troll-rain-emojis").listeners.input();
+  flush();
+  await new Promise(setImmediate);
+  const [, saved] = calls.find(([name]) => name === "save_game_troll_settings");
+  assert.deepEqual(saved.settings.rainEmojis, [pog, dance]);
 });
 
 test("physical actions and roulette reflect the backend capability without dispatching input", async t => {
@@ -183,7 +241,7 @@ test("physical actions and roulette reflect the backend capability without dispa
   const tuned = () => $("#troll-effect-tuning-list").children;
   assert.deepEqual(tuned().map(node => node.dataset.trollEffect), ["jump"], "one names-and-timings row per enabled effect");
   assert.equal($("#troll-effect-tuning").hidden, false);
-  assert.equal(tuned()[0].children[2].className, "troll-tuning__fixed", "an instant effect has no duration");
+  assert.notEqual(tuned()[0].children[2].className, "troll-tuning__fixed", "a jump repeats for a set time");
   assert.ok(rows().every(node => node.children.length === 1), "the catalogue itself is one line per effect");
   for (const kind of ["forward", "shake"]) assert.equal(toggle(kind).disabled, false, kind);
   assert.equal($("#troll-roulette-input-notice").hidden, true);

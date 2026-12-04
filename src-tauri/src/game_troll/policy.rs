@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use super::{
     Action, Error,
-    settings::{Effect, Game, Kind, Settings, allowed_key},
+    settings::{Effect, Game, Kind, MAX_CAMERA, Settings, allowed_key},
 };
 use rand::{Rng, seq::IndexedRandom};
 
@@ -147,7 +147,9 @@ impl Ledger {
                 if until > now {
                     return Err(Error::Cooldown(until));
                 }
+                // Only a game the owner listed may be closed, never a full-screen window in general.
                 if input
+                    && !game.executable.is_empty()
                     && rng.random::<f64>()
                         < close_chance(settings.roulette_close_percent, self.spins.len())
                 {
@@ -225,7 +227,7 @@ pub(super) fn usable(effect: &Effect, game: &Game, input: bool) -> Result<(), Er
     if !effect.kind.is_visual() && !input {
         return Err("trollInputUnavailable".into());
     }
-    if !(1..=5).contains(&effect.duration_seconds) {
+    if !effect.kind.seconds().contains(&effect.duration_seconds) {
         return Err("trollUnavailable".into());
     }
     let configured = match effect.kind {
@@ -233,9 +235,9 @@ pub(super) fn usable(effect: &Effect, game: &Game, input: bool) -> Result<(), Er
         Kind::WeaponSwap => {
             !game.weapon_digits.is_empty() && game.weapon_digits.iter().all(|n| *n <= 9)
         }
-        Kind::Look => game.look_distance != 0 && (-2000..=2000).contains(&game.look_distance),
+        Kind::Look => game.look_distance != 0 && game.look_distance.abs() <= MAX_CAMERA,
         Kind::UTurn | Kind::Spin => {
-            game.turn_distance != 0 && (-2000..=2000).contains(&game.turn_distance)
+            game.turn_distance != 0 && game.turn_distance.abs() <= MAX_CAMERA
         }
         _ => true,
     };
@@ -260,10 +262,9 @@ fn action_for(effect: &Effect, game: &Game, rng: &mut impl Rng) -> Result<Action
             key: key()?,
             seconds,
         },
-        Kind::Jump | Kind::SurprisePause | Kind::DropItem | Kind::ExitVehicle => {
-            Action::Tap { key: key()? }
-        }
-        Kind::Dance => Action::Dance {
+        Kind::SurprisePause | Kind::DropItem | Kind::ExitVehicle => Action::Tap { key: key()? },
+        // Jumping keeps going for the effect's duration: the key is pressed twice a second.
+        Kind::Jump | Kind::Dance => Action::Dance {
             key: key()?,
             seconds,
         },
@@ -295,14 +296,15 @@ fn action_for(effect: &Effect, game: &Game, rng: &mut impl Rng) -> Result<Action
         Kind::Ink => Action::Ink { seconds },
         Kind::EmojiRain => Action::EmojiRain { seconds },
         Kind::FakeAlert => Action::FakeAlert { seconds },
+        Kind::BlackScreen => Action::BlackScreen { seconds },
     })
 }
 
 /// Shake jolts follow the owner's turn distance, which is tuned to their in-game sensitivity:
-/// an eighth of it, within 20..=250 mouse counts, or 60 when the game has no turn distance.
+/// a quarter of it, within 20..=400 mouse counts, or 100 when the game has no turn distance.
 pub(crate) fn shake_strength(turn_distance: i32) -> i32 {
     if turn_distance == 0 {
-        return 60;
+        return 100;
     }
-    (turn_distance.unsigned_abs() / 8).clamp(20, 250) as i32
+    (turn_distance.unsigned_abs() / 4).clamp(20, 400) as i32
 }

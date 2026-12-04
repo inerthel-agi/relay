@@ -1270,7 +1270,7 @@ mod input_schema_tests {
     use serde_json::Value;
 
     #[tokio::test]
-    async fn a_temporarily_restricted_registration_restores_the_configured_choices_once() {
+    async fn a_temporarily_restricted_registration_restores_the_troll_option_once() {
         let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
         let server = Router::new().fallback(move |Json(body): Json<Value>| {
             let seen = seen.clone();
@@ -1341,10 +1341,8 @@ mod input_schema_tests {
             .iter()
             .find(|o| o["name"] == "troll")
             .unwrap();
-        let choices = troll["options"][0]["choices"].as_array().unwrap();
-        assert_eq!(choices.len(), 1);
-        assert_eq!(choices[0]["value"], "jump");
-        assert_eq!(choices[0]["name"], "New jump");
+        // Effect names now come from autocomplete, not from the registered schema.
+        assert_eq!(troll["options"][0]["autocomplete"], true);
         assert!(!*core.deferred_troll_schema.borrow());
         restore_input_choices_if_ready(&core, &http, || panic!("schema already complete"))
             .await

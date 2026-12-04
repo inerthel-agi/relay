@@ -5,7 +5,7 @@ import { parseDiscordIdList } from "./privacy-filters.mjs";
 export const trollCatalog = {
   forward: { label: "trollForward", seconds: 1, control: "key", timed: true }, back: { label: "trollBack", seconds: 1, control: "key", timed: true },
   strafeLeft: { label: "trollStrafeLeft", seconds: 1, control: "key", timed: true }, strafeRight: { label: "trollStrafeRight", seconds: 1, control: "key", timed: true },
-  jump: { label: "trollJump", seconds: 1, control: "key" }, dance: { label: "trollDance", seconds: 2, control: "key", timed: true },
+  jump: { label: "trollJump", seconds: 3, control: "key", timed: true }, dance: { label: "trollDance", seconds: 2, control: "key", timed: true },
   surprisePause: { label: "trollSurprisePause", seconds: 1, control: "key" }, weaponSwap: { label: "trollWeaponSwap", seconds: 1, control: "digits" },
   dropItem: { label: "trollDropItem", seconds: 1, control: "key" },
   exitVehicle: { label: "trollExitVehicle", seconds: 1, control: "key" }, shake: { label: "trollShake", seconds: 2, control: "mouse", timed: true },
@@ -13,6 +13,7 @@ export const trollCatalog = {
   spin: { label: "trollSpin", seconds: 2, control: "turnDistance", timed: true }, wheel: { label: "trollWheel", seconds: 2, control: "mouse", timed: true },
   ink: { label: "trollInk", seconds: 5, control: "visual", timed: true }, emojiRain: { label: "trollEmoji", seconds: 5, control: "visual", timed: true },
   fakeAlert: { label: "trollFakeAlert", seconds: 3, control: "visual", timed: true },
+  blackScreen: { label: "trollBlackScreen", seconds: 10, control: "visual", timed: true, min: 5 },
 };
 
 export const gameKeys = [
@@ -25,12 +26,12 @@ const keyCaptions = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowR
 // Only defaults the game ships with; a game without a jump or weapon keys simply leaves them out.
 const walk = { forward: "W", back: "S", strafeLeft: "A", strafeRight: "D", surprisePause: "Escape" };
 const walkJump = { ...walk, jump: "Space" };
-// Starting mouse distances for a mouse-aimed camera. The right value depends on the owner's sensitivity;
-// 900 x 400 stays inside a centred 1920 x 1080 window without Windows pointer acceleration.
+// Starting mouse distances for a mouse-aimed camera; the right value depends on the owner's sensitivity.
+// The turn distance is a U-turn. GTA V turned about 30 degrees per 1200 counts in a live test.
 const camera = { turnDistance: 900, lookDistance: 400 };
-const known = (name, bindings, weaponDigits) => ({ name, bindings, ...camera, ...(weaponDigits && { weaponDigits }) });
+const known = (name, bindings, weaponDigits, distances = camera) => ({ name, bindings, ...distances, ...(weaponDigits && { weaponDigits }) });
 const noCamera = (name, bindings) => ({ name, bindings });
-const gtaV = known("Grand Theft Auto V", { ...walkJump, exitVehicle: "F" }, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const gtaV = known("Grand Theft Auto V", { ...walkJump, exitVehicle: "F" }, [1, 2, 3, 4, 5, 6, 7, 8, 9], { turnDistance: 7200, lookDistance: 2400 });
 const mw3 = known("Call of Duty: Modern Warfare III", walkJump);
 const tlou1 = known("The Last of Us Part I", walkJump), tlou2 = known("The Last of Us Part II", walkJump);
 export const gamePresets = {
@@ -80,23 +81,35 @@ export function usable(kind, game, inputAvailable) {
   if (!inputAvailable) return false;
   if (control === "key") return gameKeys.includes(game.bindings?.[kind]);
   if (control === "digits") return game.weaponDigits?.some(n => Number.isInteger(n) && n >= 0 && n <= 9) || false;
-  if (control === "turnDistance" || control === "lookDistance") return Number.isInteger(game[control]) && game[control] !== 0 && Math.abs(game[control]) <= 2000;
+  if (control === "turnDistance" || control === "lookDistance") return Number.isInteger(game[control]) && game[control] !== 0 && Math.abs(game[control]) <= 12500;
   return true;
 }
 
 export function gameTrollSettings(saved) {
   return structuredClone({
-    enabled: false, liveOnly: false, allowedChannelIds: [], allowedRoleIds: [],
+    enabled: false, liveOnly: false, stayArmed: false, anyFullScreenGame: false, allowedChannelIds: [], allowedRoleIds: [],
     globalCooldownSeconds: 10, memberCooldownSeconds: 30, rouletteEnabled: false, rouletteName: "",
     rouletteGlobalCooldownSeconds: 60, rouletteMemberCooldownSeconds: 120, rouletteClosePercent: 1,
-    games: [], effects: [], ...saved,
+    games: [], effects: [], rainStyle: "normal", rainEmojis: [], ...saved,
   });
 }
+
+// Mirrors general_game in settings.rs: used for a full-screen window that is not in the list.
+export const generalGame = { executable: "general", bindings: walkJump, weaponDigits: [1, 2, 3], turnDistance: 10800, lookDistance: 3600 };
+const playable = settings => [...(settings.games || []), ...(settings.anyFullScreenGame ? [generalGame] : [])];
+
+// Mirrors emoji_url in settings.rs: the public image of a Discord custom emoji code.
+export function emojiImage(code) {
+  const match = /^<(a?):\w{2,32}:(\d{17,20})>$/.exec(code);
+  return match && `https://cdn.discordapp.com/emojis/${match[2]}.webp?size=128&animated=${match[1] ? "true" : "false"}`;
+}
+// Keeps the valid codes of pasted text, without duplicates, up to the 20 Relay accepts.
+export const emojiCodes = text => [...new Set(String(text).match(/<a?:\w{2,32}:\d{17,20}>/g) || [])].slice(0, 20);
 
 export function trollReady(settings, inputAvailable) {
   if (!settings?.enabled || !settings.allowedChannelIds?.length || !settings.allowedRoleIds?.length) return false;
   return settings.effects?.some(effect => effect.enabled && effect.name?.trim()
-    && settings.games?.some(game => usable(effect.kind, game, inputAvailable))) || false;
+    && playable(settings).some(game => usable(effect.kind, game, inputAvailable))) || false;
 }
 
 // The catalogue lists effects by what they need: nothing, a key or the mouse.
@@ -118,25 +131,36 @@ export async function confirmedGame(confirm, pick) {
   return await confirm() ? await pick() : null;
 }
 
-export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfigSave, getBootstrap, onConfigChanged, visible }) {
-  const form = $("#troll-form"), save = $("#troll-save"), revert = $("#troll-revert"), saveState = $("#troll-save-state");
+export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfigSave, getBootstrap, onConfigChanged, visible, clock = globalThis }) {
+  const form = $("#troll-form"), saveState = $("#troll-save-state");
   const fields = $$("[data-troll-field]"), arm = $("#troll-arm"), stop = $("#troll-stop");
   const game = $("#troll-game-list"), add = $("#troll-add-game"), remove = $("#troll-remove-game");
   const effectList = $("#troll-effect-list"), tuning = $("#troll-effect-tuning"), tuningList = $("#troll-effect-tuning-list");
   const bindingList = $("#troll-binding-list"), standard = $("#troll-standard-keys");
   const digits = $("#troll-digits"), look = $("#troll-look-distance"), turn = $("#troll-turn-distance");
+  const rain = $("#troll-rain"), rainStyle = $("#troll-rain-style"), rainDiscord = $("#troll-rain-discord");
+  const rainCodes = $("#troll-rain-emojis"), rainServer = $("#troll-rain-server"), rainLoad = $("#troll-rain-load");
+  const rainState = $("#troll-rain-state");
+  let serverEmojis = [];
   let saved = null, latest = null, draft = gameTrollSettings();
   let selectedGame = 0;
   const details = new Map();
   let describing = false;
   const focusGame = () => (game.querySelector?.("input:checked") || add).focus();
-  let edited = false, saving = false, stale = false, editVersion = 0;
+  let edited = false, saving = false, editVersion = 0, timer = null;
   let status = null, refreshing = false, commanding = false, statusVersion = 0;
+
+  // Edits save themselves after a short pause, so typing a number does not save every digit.
+  function schedule() {
+    clock.clearTimeout(timer);
+    timer = clock.setTimeout(() => { timer = null; void save(); }, 800);
+  }
 
   function mark() {
     edited = true; editVersion++;
     setSaveState(saveState, "unsaved");
     renderStatus();
+    schedule();
   }
 
   function renderStatus() {
@@ -151,8 +175,6 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     arm.disabled = !status || commanding || saving || edited || !ready ||
       Boolean(data?.outputsPaused) || status.armed || status.busy;
     stop.disabled = commanding || Boolean(status && !status.armed && !status.busy);
-    save.disabled = !edited || saving || stale;
-    revert.disabled = !edited || saving;
     $("#troll-roulette-input-notice").hidden = status?.inputAvailable !== false;
   }
 
@@ -174,6 +196,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     if (trollCatalog[kind].control === "visual") return t("trollWorksEverywhere");
     if (status?.inputAvailable === false) return t("trollInputOff");
     const names = draft.games.filter(item => usable(kind, item, true)).map(gameName);
+    if (draft.anyFullScreenGame && usable(kind, generalGame, true)) names.push(t("trollAnyFullScreen"));
     return names.length ? t("trollWorksIn").replace("{games}", names.join(", ")) : t("trollNeedsGame");
   }
 
@@ -196,15 +219,39 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     const enabled = Object.keys(trollCatalog).map(kind => draft.effects.find(e => e.kind === kind && e.enabled)).filter(Boolean);
     tuning.hidden = !enabled.length;
     tuningList.replaceChildren(...enabled.map(item => {
-      const { label, timed } = trollCatalog[item.kind], title = t(label), row = node("div", "troll-tuning__row");
+      const { label, timed, min = 1, max = 30 } = trollCatalog[item.kind], title = t(label), row = node("div", "troll-tuning__row");
       row.dataset.trollEffect = item.kind;
       const number = (value, min, max) => ({ type: "number", min: String(min), max: String(max), step: "1", value: String(value) });
       row.append(node("strong", "", title),
         tuningInput({ type: "text", maxLength: 80, value: item.name }, title + " · " + t("trollDiscordName"), value => { item.name = value; }),
-        timed ? tuningInput(number(item.durationSeconds, 1, 5), title + " · " + t("trollDuration"), value => { item.durationSeconds = value; })
+        timed ? tuningInput(number(item.durationSeconds, min, max), `${title} · ${t("trollDuration")} (${min}–${max})`, value => { item.durationSeconds = value; })
           : node("span", "troll-tuning__fixed"),
         tuningInput(number(item.cooldownSeconds, 0, 86400), title + " · " + t("trollEffectCooldown"), value => { item.cooldownSeconds = value; }));
       return row;
+    }));
+  }
+
+  // Emoji rain: standard emojis, or Discord emojis picked from Relay's servers or pasted as codes.
+  function renderRain() {
+    rain.hidden = !draft.effects.some(e => e.kind === "emojiRain" && e.enabled);
+    rainDiscord.hidden = draft.rainStyle !== "discord";
+    if (document.activeElement !== rainCodes) rainCodes.value = draft.rainEmojis.join(" ");
+    rainServer.replaceChildren(...serverEmojis.map(code => {
+      const button = node("button", "troll-rain__emoji"), image = node("img", ""), name = code.split(":")[1];
+      button.type = "button"; button.title = name; button.ariaLabel = name;
+      button.ariaPressed = String(draft.rainEmojis.includes(code));
+      image.src = emojiImage(code); image.alt = "";
+      button.append(image);
+      button.addEventListener("click", () => {
+        const at = draft.rainEmojis.indexOf(code);
+        if (at >= 0) draft.rainEmojis.splice(at, 1);
+        else if (draft.rainEmojis.length < 20) draft.rainEmojis.push(code);
+        else { setSaveState(rainState, "error", t("trollInvalidEmoji")); return; }
+        button.ariaPressed = String(at < 0);
+        rainCodes.value = draft.rainEmojis.join(" ");
+        mark();
+      });
+      return button;
     }));
   }
 
@@ -221,7 +268,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
         box.type = "checkbox"; box.checked = Boolean(item?.enabled);
         // An unavailable saved action can still be switched off.
         box.disabled = !box.checked && entry.control !== "visual" && status?.inputAvailable === false;
-        box.addEventListener("change", () => { effectFor(kind).enabled = box.checked; mark(); renderEffects(kind); renderTuning(); });
+        box.addEventListener("change", () => { effectFor(kind).enabled = box.checked; mark(); renderEffects(kind); renderTuning(); renderRain(); });
         if (kind === focusKind) focus = box;
         text.append(node("strong", "", t(entry.label)), node("small", "troll-effect__where", where(kind)));
         toggle.append(box, track);
@@ -309,7 +356,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       if (field.type === "checkbox") field.checked = value;
       else field.value = Array.isArray(value) ? value.join(", ") : String(value);
     }
-    fillGame(); renderTuning(); renderStatus();
+    fillGame(); renderTuning(); renderRain(); renderStatus();
   }
 
   function applyLanguage() {
@@ -320,7 +367,8 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     saved = gameTrollSettings(value);
     latest = saved;
     draft = gameTrollSettings(saved);
-    edited = stale = false;
+    edited = false;
+    clock.clearTimeout(timer); timer = null;
     fillFields();
   }
 
@@ -330,15 +378,17 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     if (saved && identity(incoming) === identity(saved)) return;
     if (saved && status) {
       statusVersion++;
-      useStatus({ ...status, armed: false, busy: false });
+      // A save disarms unless the owner chose to stay armed; then ask Relay.
+      if (incoming.stayArmed) refresh(true);
+      else useStatus({ ...status, armed: false, busy: false });
     }
-    if (edited) {
-      if (!saving) {
-        stale = true;
-        setSaveState(saveState, "error", t("trollSettingsChanged"));
-        renderStatus();
-      }
-    } else load(incoming);
+    if (!edited) load(incoming);
+    else if (!saving) {
+      // Changed elsewhere before the pending edit saved: the saved values win.
+      load(incoming);
+      setSaveState(saveState, "error", t("trollSettingsChanged"));
+      renderStatus();
+    }
   }
 
   function useStatus(value) {
@@ -392,6 +442,24 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     field.addEventListener(field.type === "checkbox" ? "change" : "input", update);
   }
 
+  rainStyle.addEventListener("input", renderRain);
+  rainCodes.addEventListener("input", () => {
+    draft.rainEmojis = emojiCodes(rainCodes.value);
+    mark(); renderRain();
+  });
+  rainCodes.addEventListener("blur", renderRain);
+  rainLoad.addEventListener("click", async () => {
+    rainLoad.disabled = true;
+    try {
+      const list = await invoke("get_game_troll_emojis");
+      serverEmojis = Array.isArray(list) ? list.filter(code => emojiImage(code)) : [];
+      if (serverEmojis.length) { rainState.textContent = ""; rainState.dataset.state = ""; }
+      else setSaveState(rainState, "error", t("trollRainNone"));
+      renderRain();
+    } catch (error) { setSaveState(rainState, "error", runtimeMessage(String(error), t)); }
+    finally { rainLoad.disabled = false; }
+  });
+
   for (let n = 0; n <= 9; n++) {
     const label = document.createElement("label"), box = document.createElement("input");
     box.type = "checkbox"; box.value = String(n); label.append(box, " " + n); digits.append(label);
@@ -432,16 +500,11 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     draft.games.splice(selectedGame, 1); fillGame(); mark(); focusGame();
   });
 
-  revert.addEventListener("click", () => {
-    load(latest); saveState.textContent = ""; saveState.dataset.state = "";
-  });
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (!edited || saving || stale) return;
-    const invalid = form.querySelector("input:invalid, select:invalid");
-    if (invalid) {
-      for (let box = invalid.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
-      invalid.focus(); invalid.reportValidity(); return;
+  form.addEventListener("submit", event => { event.preventDefault(); void save(); });
+  async function save() {
+    if (!edited || saving) return;
+    if (form.querySelector("input:invalid, select:invalid")) {
+      setSaveState(saveState, "error", t("autosaveInvalid")); return;
     }
     const channels = parseDiscordIdList($("#troll-channels").value, "channel", 100);
     const roles = parseDiscordIdList($("#troll-roles").value, "role", 100);
@@ -466,9 +529,16 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       });
       setSaveState(saveState, edited ? "unsaved" : "saved");
       await refresh();
-    } catch (error) { setSaveState(saveState, "error", runtimeMessage(String(error), t)); }
-    finally { saving = false; renderStatus(); }
-  });
+    } catch (error) {
+      if (String(error) === "trollSettingsChanged") load(latest);
+      setSaveState(saveState, "error", runtimeMessage(String(error), t));
+    }
+    finally {
+      saving = false; renderStatus();
+      // Edits made while saving wait for this save, then go out on their own.
+      if (edited && before !== editVersion) schedule();
+    }
+  }
 
   applyLanguage();
   return { apply, applyLanguage, refresh, dirty: () => edited,

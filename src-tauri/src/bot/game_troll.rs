@@ -4,35 +4,58 @@ use crate::{
     poll::label,
 };
 
+/// The choices come from autocomplete, which follows the game in front; any typed value is still
+/// parsed against the fixed effect ids and checked when the request runs.
 pub(super) fn option(settings: &Settings, input: bool) -> Option<CreateCommandOption> {
-    let effects = crate::game_troll::command_effects(settings, input);
-    if effects.is_empty() {
+    if crate::game_troll::command_effects(settings, input).is_empty() {
         return None;
     }
-    let mut choice =
+    let choice =
         super::locales::localized_option(CommandOptionType::String, "choice", "trollChoice")
-            .required(true);
-    for effect in effects {
-        choice = choice.add_string_choice(&effect.name, effect.kind.id());
-    }
-    if settings.roulette_enabled {
-        if settings.roulette_name.is_empty() {
-            choice = choice.add_string_choice_localized(
-                label("en", "trollRoulette"),
-                "roulette",
-                super::locales::tags().map(|locale| (locale, label(locale, "trollRoulette"))),
-            );
-        } else {
-            choice = choice.add_string_choice(&settings.roulette_name, "roulette");
-        }
-    }
+            .required(true)
+            .set_autocomplete(true);
     Some(
         super::locales::localized_option(CommandOptionType::SubCommand, "troll", "trollCommand")
             .add_sub_option(choice),
     )
 }
 
-fn choice(command: &CommandInteraction) -> Option<Choice> {
+/// Discord shows at most 25 suggestions.
+fn suggestions(core: &AppCore, typed: &str, locale: &str) -> Vec<(String, &'static str)> {
+    let typed = typed.to_lowercase();
+    core.game_troll
+        .suggestions()
+        .into_iter()
+        .map(|(name, id)| {
+            if name.is_empty() {
+                (label(locale, "trollRoulette").to_owned(), id)
+            } else {
+                (name, id)
+            }
+        })
+        .filter(|(name, _)| name.to_lowercase().contains(&typed))
+        .take(25)
+        .collect()
+}
+
+pub(crate) async fn handle_autocomplete(
+    core: &Arc<AppCore>,
+    http: &Http,
+    request: &CommandInteraction,
+) {
+    let typed = request.data.autocomplete().map_or("", |o| o.value);
+    let response = suggestions(core, typed, &request.locale)
+        .into_iter()
+        .fold(CreateAutocompleteResponse::new(), |r, (name, id)| {
+            r.add_string_choice(name, id)
+        });
+    // Suggestions are a convenience: a lost reply only leaves Discord's list empty.
+    let _ = request
+        .create_response(http, CreateInteractionResponse::Autocomplete(response))
+        .await;
+}
+
+fn choice(core: &AppCore, command: &CommandInteraction) -> Option<Choice> {
     let CommandDataOptionValue::SubCommand(args) = &command.data.options.first()?.value else {
         return None;
     };
@@ -42,7 +65,14 @@ fn choice(command: &CommandInteraction) -> Option<Choice> {
     let CommandDataOptionValue::String(token) = &args[0].value else {
         return None;
     };
-    Choice::parse(token)
+    // Discord also sends text typed without picking a suggestion: accept an offered name.
+    Choice::parse(token).or_else(|| {
+        let typed = token.trim().to_lowercase();
+        suggestions(core, "", &command.locale)
+            .into_iter()
+            .find(|(name, _)| name.to_lowercase() == typed)
+            .and_then(|(_, id)| Choice::parse(id))
+    })
 }
 
 pub(crate) async fn handle_command(core: &Arc<AppCore>, http: &Http, command: &CommandInteraction) {
@@ -56,12 +86,12 @@ pub(crate) async fn handle_command(core: &Arc<AppCore>, http: &Http, command: &C
         crate::app_log::warn(format_args!(
             "Game Troll actor={} request={} outcome=ack_failed",
             command.user.id,
-            choice(command).map(Choice::id).unwrap_or("unknown")
+            choice(core, command).map(Choice::id).unwrap_or("unknown")
         ));
         report_action_result(core, true, "gameTrollResponse", "trollReplyFailed").await;
         return;
     }
-    let requested = choice(command);
+    let requested = choice(core, command);
     let result = if command.guild_id.is_some()
         && !command.user.bot
         && let Some(member) = command.member.as_deref()
@@ -117,8 +147,63 @@ mod tests {
     use super::*;
     use crate::game_troll::settings::{Effect, Kind};
 
+    #[tokio::test]
+    async fn suggestions_name_the_default_roulette_and_follow_what_is_typed() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = AppCore::load(dir.path().join("config.json")).unwrap();
+        let mut troll = AppConfig::default().game_troll;
+        troll.enabled = true;
+        troll.allowed_channel_ids = vec!["100000000000001144".into()];
+        troll.allowed_role_ids = vec!["100000000000001133".into()];
+        troll.games = vec![crate::game_troll::settings::Game {
+            executable: "C:\\Games\\fixture-game.exe".into(),
+            ..Default::default()
+        }];
+        troll.roulette_enabled = true;
+        troll.effects = [(Kind::Ink, "Ink on stream"), (Kind::Jump, "Jump")]
+            .map(|(kind, name)| Effect {
+                kind,
+                enabled: true,
+                name: name.into(),
+                duration_seconds: *kind.seconds().start(),
+                cooldown_seconds: 0,
+            })
+            .into();
+        core.update_config(|c| c.game_troll = troll).await.unwrap();
+        // No input and no key for Jump: only the screen effect and roulette are offered.
+        assert_eq!(
+            suggestions(&core, "", "en-US"),
+            [
+                ("Ink on stream".to_owned(), "ink"),
+                (label("en", "trollRoulette").to_owned(), "roulette")
+            ]
+        );
+        assert_eq!(
+            suggestions(&core, "INK", "en-US"),
+            [("Ink on stream".to_owned(), "ink")]
+        );
+        // A name typed without picking a suggestion still selects that effect, and only it.
+        let typed = |value: &str| -> CommandInteraction {
+            serde_json::from_value(serde_json::json!({"id":"71","application_id":"72","guild_id":"59",
+              "channel_id":"100000000000001144","token":"fixture","version":1,"locale":"en-US","entitlements":[],
+              "attachment_size_limit":1024,"data":{"id":"73","name":"relay","type":1,"options":[{"name":"troll",
+              "type":1,"options":[{"name":"choice","type":3,"value":value}]}]}}))
+            .unwrap()
+        };
+        assert_eq!(
+            choice(&core, &typed(" ink ON stream ")),
+            Some(Choice::Named(Kind::Ink))
+        );
+        assert_eq!(
+            choice(&core, &typed(label("en", "trollRoulette"))),
+            Some(Choice::Roulette)
+        );
+        assert_eq!(choice(&core, &typed("Jump")), None, "not offered: no key");
+        assert_eq!(choice(&core, &typed("ink on")), None);
+    }
+
     #[test]
-    fn schema_never_allows_free_text_or_an_unnamed_close_and_preserves_a_legacy_custom_command() {
+    fn schema_never_lists_choices_and_preserves_a_legacy_custom_command() {
         let mut cfg = AppConfig::default();
         assert!(option(&cfg.game_troll, false).is_none());
         cfg.game_troll.allowed_channel_ids = vec!["100000000000001144".into()];
@@ -151,26 +236,15 @@ mod tests {
                 cooldown_seconds: 0,
             },
         ];
-        cfg.game_troll.roulette_name = "Wheel of surprises".into();
         let value = serde_json::to_value(option(&cfg.game_troll, false).unwrap()).unwrap();
-        let choices = value["options"][0]["choices"].as_array().unwrap();
-        assert_eq!(choices.len(), 2);
-        assert_eq!(
-            (choices[0]["name"].as_str(), choices[0]["value"].as_str()),
-            (Some("Ink on stream"), Some("ink"))
-        );
-        assert_eq!(
-            (choices[1]["name"].as_str(), choices[1]["value"].as_str()),
-            (Some("Wheel of surprises"), Some("roulette"))
-        );
-        cfg.game_troll.roulette_enabled = false;
-        assert_eq!(serde_json::to_value(option(&cfg.game_troll, false).unwrap()).unwrap()["options"][0]["choices"].as_array().unwrap().len(),1);
+        let choice = &value["options"][0];
+        assert_eq!(choice["autocomplete"], true);
+        assert_eq!(choice["required"], true);
+        assert!(choice["choices"].as_array().is_none_or(Vec::is_empty));
         cfg.game_troll.effects[0].enabled = false;
         cfg.game_troll.effects[1].enabled = true;
-        cfg.game_troll.roulette_enabled = true;
         assert!(option(&cfg.game_troll, false).is_none());
-        let available = serde_json::to_value(option(&cfg.game_troll, true).unwrap()).unwrap();
-        assert_eq!(available["options"][0]["choices"][0]["value"], "jump");
+        assert!(option(&cfg.game_troll, true).is_some());
         cfg.game_troll.enabled = false;
         cfg.custom_commands
             .push(crate::custom_commands::CustomCommandDefinition {
@@ -218,7 +292,7 @@ mod tests {
         let command:CommandInteraction=serde_json::from_value(json!({"id":"71","application_id":"72","guild_id":"59","member":member,
           "channel_id":"100000000000001144","token":"fixture","version":1,"locale":"en-US","entitlements":[],"attachment_size_limit":1024,
           "data":{"id":"73","name":"relay","type":1,"options":[{"name":"troll","type":1,"options":[{"name":"choice","type":3,"value":"Alt+F4"}]}]}})).unwrap();
-        assert!(choice(&command).is_none());
+        assert!(choice(&core, &command).is_none());
         handle_command(&core, &http, &command).await;
         let (method, is_callback, body) = requests.try_recv().unwrap();
         assert_eq!(method, Method::POST);

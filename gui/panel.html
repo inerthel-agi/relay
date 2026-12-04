@@ -712,6 +712,8 @@
             <form id="troll-form" class="panel-section panel-section--wide settings-list" novalidate>
               <label class="setting-row"><span><strong data-i18n="trollEnable"></strong><small data-i18n="trollCopy"></small></span><span class="switch"><input type="checkbox" id="troll-enabled" data-troll-field="enabled"><span class="switch__track" aria-hidden="true"></span></span></label>
               <label class="setting-row"><strong data-i18n="trollLiveOnly"></strong><span class="switch"><input type="checkbox" id="troll-live-only" data-troll-field="liveOnly"><span class="switch__track" aria-hidden="true"></span></span></label>
+              <label class="setting-row"><span><strong data-i18n="trollStayArmed"></strong><small data-i18n="trollStayArmedHelp"></small></span><span class="switch"><input type="checkbox" id="troll-stay-armed" data-troll-field="stayArmed"><span class="switch__track" aria-hidden="true"></span></span></label>
+              <label class="setting-row"><span><strong data-i18n="trollAnyFullScreen"></strong><small data-i18n="trollAnyFullScreenHelp"></small></span><span class="switch"><input type="checkbox" id="troll-any-full-screen" data-troll-field="anyFullScreenGame"><span class="switch__track" aria-hidden="true"></span></span></label>
               <p class="section-copy" id="troll-capability" role="status"></p>
               <details id="troll-access-settings" class="settings-disclosure" data-setting-route="trollAccessSettings">
                 <summary><span><strong data-i18n="trollAccessSettings"></strong></span><i aria-hidden="true"></i></summary>
@@ -738,8 +740,8 @@
                     <div id="troll-binding-list" class="troll-bindings" role="group" data-i18n-aria-label="trollKey" aria-describedby="troll-layout-help"></div>
                     <fieldset class="setting-group" aria-describedby="troll-layout-help"><legend data-i18n="trollWeaponDigits"></legend><div class="section-actions troll-actions" id="troll-digits"></div></fieldset>
                     <p class="section-copy" data-i18n="trollDistanceHelp"></p>
-                    <label class="setting-row"><strong data-i18n="trollLookDistance"></strong><input id="troll-look-distance" type="number" min="-2000" max="2000" step="1" required></label>
-                    <label class="setting-row"><strong data-i18n="trollTurnDistance"></strong><input id="troll-turn-distance" type="number" min="-2000" max="2000" step="1" required></label>
+                    <label class="setting-row"><strong data-i18n="trollLookDistance"></strong><input id="troll-look-distance" type="number" min="-12500" max="12500" step="1" required></label>
+                    <label class="setting-row"><strong data-i18n="trollTurnDistance"></strong><input id="troll-turn-distance" type="number" min="-12500" max="12500" step="1" required></label>
                   </fieldset>
                 </div>
               </details>
@@ -753,6 +755,17 @@
                     <div class="troll-tuning__row troll-tuning__head" aria-hidden="true"><span></span><span data-i18n="trollDiscordName"></span><span data-i18n="trollDurationShort"></span><span data-i18n="trollCooldownShort"></span></div>
                     <div id="troll-effect-tuning-list"></div>
                   </details>
+                  <fieldset id="troll-rain" class="troll-rain" hidden>
+                    <legend data-i18n="trollRainEmojis"></legend>
+                    <label class="setting-row"><strong data-i18n="trollRainStyle"></strong><select id="troll-rain-style" data-troll-field="rainStyle"><option value="normal" data-i18n="trollRainNormal"></option><option value="discord" data-i18n="trollRainDiscord"></option></select></label>
+                    <div id="troll-rain-discord" class="troll-rain__discord" hidden>
+                      <p class="section-copy" data-i18n="trollRainDiscordHelp"></p>
+                      <div class="section-actions"><button type="button" class="button button--quiet" id="troll-rain-load" data-i18n="trollRainLoad"></button></div>
+                      <div id="troll-rain-server" class="troll-rain__grid"></div>
+                      <label class="field"><span data-i18n="trollRainCodes"></span><input type="text" id="troll-rain-emojis" autocomplete="off" spellcheck="false"></label>
+                      <p id="troll-rain-state" class="save-state" role="status"></p>
+                    </div>
+                  </fieldset>
                 </div>
               </details>
               <details id="troll-roulette-settings" class="settings-disclosure" data-setting-route="trollRouletteSettings">
@@ -772,9 +785,8 @@
               <p class="section-copy" data-i18n="trollSystemLimits"></p>
               <p class="section-copy" data-i18n="trollVisualLimits"></p>
               <div class="section-actions troll-actions">
-                <button type="submit" class="button button--primary" id="troll-save" disabled data-i18n="trollSave"></button>
-                <button type="button" class="button button--quiet" id="troll-revert" disabled data-i18n="cancel"></button>
                 <button type="button" class="button button--quiet" data-go-to-page="trollLive" data-i18n="navGroupLive"></button>
+                <p class="autosave-note" data-i18n="autosaveNote">Changes are saved automatically.</p>
                 <p id="troll-save-state" class="save-state" role="status"></p>
               </div>
             </form>

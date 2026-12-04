@@ -174,6 +174,11 @@ pub fn run() {
                 app_log::warn(
                     "Game Troll unavailable: could not register process-exit key release.",
                 );
+            } else if let Some(result) = core.game_troll.arm_at_start(|| core.outputs_paused()) {
+                app_log::info(format_args!(
+                    "Game Troll stay armed at startup: {}",
+                    result.map_or_else(|e| e.key(), |_| "armed")
+                ));
             }
             app.manage(core.clone());
             voice_scan::remove_old_models(&core.data_directory);
@@ -264,6 +269,7 @@ pub fn run() {
             commands::game_troll::pick_game_troll_game,
             commands::game_troll::describe_game_troll_games,
             commands::game_troll::save_game_troll_settings,
+            commands::game_troll::get_game_troll_emojis,
             commands::live_comfort::set_live_shortcut,
             commands::live_comfort::set_soft_pause,
             channel_cleanup::clean_channel_now,

@@ -1538,6 +1538,39 @@ async fn obs_hydrates_up_next_and_drops_cached_avatars_when_author_display_turns
 }
 
 #[tokio::test]
+async fn the_owner_widget_gets_the_live_poll_and_its_labels_but_not_up_next() {
+    let (_dir, core, port, secret) = start_test_server().await;
+    core.update_config(|cfg| {
+        cfg.screen.poll_enabled = true;
+        cfg.screen.up_next_enabled = true;
+    })
+    .await
+    .unwrap();
+    let url = format!(
+        "ws://127.0.0.1:{port}/ws?role=notification&source=notification&client=widget&secret={secret}"
+    );
+    let (mut widget, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    let appearance = next_test_event(&mut widget, "appearance").await;
+    assert!(
+        appearance["payload"]["screenLabels"]["screenPollVotes"]
+            .as_str()
+            .is_some_and(|label| !label.is_empty())
+    );
+    assert_eq!(
+        next_test_event(&mut widget, "poll").await["payload"],
+        json!(null)
+    );
+    let mut kinds = Vec::new();
+    while let Ok(Some(Ok(frame))) =
+        tokio::time::timeout(Duration::from_millis(100), widget.next()).await
+    {
+        let event: serde_json::Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+        kinds.push(event["type"].as_str().unwrap_or_default().to_owned());
+    }
+    assert!(!kinds.iter().any(|kind| kind == "upNext"), "{kinds:?}");
+}
+
+#[tokio::test]
 async fn only_authenticated_widget_html_allows_the_native_ipc_transport() {
     let (_dir, _core, port, secret) = start_test_server().await;
     tokio::task::spawn_blocking(move || {

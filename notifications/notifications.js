@@ -107,7 +107,8 @@ function renderUpNext() {
 }
 
 function syncScreenStack() {
-  document.documentElement.classList.toggle("screen-extras", !upNextElement.hidden || !pollElement.hidden);
+  // The widget poll takes the card's own place, so it ignores the OBS stack anchor.
+  document.documentElement.classList.toggle("screen-extras", target !== "widget" && (!upNextElement.hidden || !pollElement.hidden));
 }
 
 function tickPoll() {
@@ -128,8 +129,10 @@ function tickPoll() {
 
 function renderPoll() {
   window.clearTimeout(pollTimer);
-  pollElement.hidden = target !== "obs" || isPreview || screenPaused || !config.pollEnabled || !poll || !screenLabels.screenPollVotes
-    || poll.endsAt + 10000 <= Date.now();
+  // The owner's widget shows the poll too, but a message takes the short window while it plays.
+  pollElement.hidden = (target !== "obs" && target !== "widget") || isPreview || screenPaused || !config.pollEnabled || !poll
+    || !screenLabels.screenPollVotes || poll.endsAt + 10000 <= Date.now()
+    || (target === "widget" && cardElement.classList.contains("is-visible"));
   syncScreenStack();
   if (pollElement.hidden) return;
   document.querySelector("#poll-question").textContent = poll.question;
@@ -162,6 +165,18 @@ function renderPoll() {
     result.textContent = winners.length ? outcome + " · " + winners.join(", ") : screenLabels.pollNoVotes;
   }
   tickPoll();
+  fitWidgetPoll();
+}
+
+/** The widget window is short: shrinks the poll until it fits, as for a long message. */
+function fitWidgetPoll() {
+  if (target !== "widget" || pollElement.hidden) return;
+  let fit = 1;
+  pollElement.style.setProperty("--poll-fit", "1");
+  while (fit > 0.5 && pollElement.scrollHeight > pollElement.clientHeight + 1) {
+    fit = Math.round((fit - 0.05) * 100) / 100;
+    pollElement.style.setProperty("--poll-fit", String(fit));
+  }
 }
 
 function isEnabled(notification) {
@@ -304,6 +319,7 @@ function showCard() {
   cardElement.classList.add("is-visible");
   cardElement.setAttribute("aria-hidden", "false");
   fitWidgetCard();
+  if (target === "widget") renderPoll();
 }
 
 /** Shrinks the widget card's content until the window holds it: with a short
@@ -395,6 +411,7 @@ function hideCard() {
   cardElement.classList.remove("is-visible");
   cardElement.setAttribute("aria-hidden", "true");
   if (widgetSizing) requestWidgetHeight(0);
+  if (target === "widget") renderPoll();
 }
 
 /** Ends the current card's timer; a newer generation ignores stale callbacks. */
@@ -605,6 +622,67 @@ function clearNotifications() {
 
 }
 
+// Game Troll draws its screen effects in a popup over the game, which an OBS game capture
+// never shows. Relay Visual repeats them for viewers (same look as gui/game-effect.css).
+const gameEffectElement = document.querySelector("#game-effect");
+const gameEffectKinds = ["ink", "rain", "lost", "countdown", "black"];
+let gameEffectId;
+let gameEffectTimer;
+
+function endGameEffect(id) {
+  if (id !== undefined && id !== gameEffectId) return;
+  gameEffectId = undefined;
+  window.clearTimeout(gameEffectTimer);
+  gameEffectElement.hidden = true;
+  gameEffectElement.className = "game-effect";
+  gameEffectElement.replaceChildren();
+}
+
+function showGameEffect(effect) {
+  if (target === "widget" || isPreview || screenPaused || !config.gameTrollEnabled
+    || !gameEffectKinds.includes(effect?.kind) || !Number.isSafeInteger(effect.id)
+    || !Number.isInteger(effect.seconds) || effect.seconds < 1
+    || effect.seconds > 30) return;
+  endGameEffect();
+  gameEffectId = effect.id;
+  gameEffectElement.className = "game-effect game-effect--" + effect.kind;
+  const end = Date.now() + effect.seconds * 1000;
+  if (effect.kind === "rain") {
+    // Same Discord emoji images as the popup over the game; anything else falls back to the standard set.
+    const discordEmoji = /^https:\/\/cdn\.discordapp\.com\/emojis\/\d{17,20}\.webp\?size=128&animated=(true|false)$/;
+    const images = Array.isArray(effect.emojis) ? effect.emojis.filter(url => discordEmoji.test(url)).slice(0, 50) : [];
+    const emojis = ["🍀", "🌧️", "🍊", "🌻"];
+    // 14 drops a second keeps a long rain as dense as a short one.
+    for (let i = 0; i < 14 * effect.seconds; i++) {
+      const drop = document.createElement(images.length ? "img" : "span");
+      const fall = 1.4 + Math.random() * 1.2;
+      if (images.length) { drop.src = images[Math.floor(Math.random() * images.length)]; drop.alt = ""; }
+      else drop.textContent = emojis[i % emojis.length];
+      drop.style.setProperty("--x", (Math.random() * 96).toFixed(1) + "%");
+      drop.style.setProperty("--size", Math.round(40 + Math.random() * 60) + "px");
+      drop.style.setProperty("--fall", fall.toFixed(2) + "s");
+      drop.style.setProperty("--delay", (Math.random() * Math.max(0, effect.seconds - fall)).toFixed(2) + "s");
+      gameEffectElement.append(drop);
+    }
+  }
+  let label;
+  if (effect.kind === "lost" || effect.kind === "countdown") {
+    label = document.createElement("p");
+    gameEffectElement.append(label);
+  }
+  const tick = () => {
+    const left = end - Date.now();
+    if (left <= 0) return endGameEffect(effect.id);
+    if (label) {
+      const text = typeof effect.text === "string" ? effect.text : "";
+      label.textContent = effect.kind === "countdown" ? text.replace("{seconds}", String(Math.ceil(left / 1000))) : text;
+    }
+    gameEffectTimer = window.setTimeout(tick, Math.min(left, 200));
+  };
+  gameEffectElement.hidden = false;
+  tick();
+}
+
 // Reloads a page kept open across a Relay restart (often an update).
 const reloadAfterRelayRestart = RelayConnection.reloadOnRestart();
 RelayConnection.reportErrors((message) => {
@@ -633,6 +711,7 @@ function handleMessage(event) {
     if ((!currentNotification && widgetSizing) || (!widgetSizing && sentWidgetMeasure !== undefined)) requestWidgetHeight(0);
     if (!config.pollEnabled) poll = null;
     if (!config.upNextEnabled) upNext = null;
+    if (!config.gameTrollEnabled) endGameEffect();
     renderPoll();
     renderUpNext();
 
@@ -660,9 +739,13 @@ function handleMessage(event) {
     renderPoll();
   } else if (message.type === "outputsPaused") {
     screenPaused = Boolean(message.payload);
-    if (screenPaused) { upNext = null; poll = null; }
+    if (screenPaused) { upNext = null; poll = null; endGameEffect(); }
     renderUpNext();
     renderPoll();
+  } else if (message.type === "gameEffect") {
+    showGameEffect(message.payload);
+  } else if (message.type === "gameEffectEnd") {
+    endGameEffect(message.payload);
   } else if (message.type === "notification") {
     if (isPreview) return;
     if (message.payload) enqueue(message.payload);
@@ -684,6 +767,7 @@ function handleMessage(event) {
   } else if (message.type === "clear") {
     if (isPreview) return;
     clearNotifications();
+    endGameEffect();
     upNext = null;
     poll = null;
     renderUpNext();
@@ -758,6 +842,7 @@ function connect() {
     upNext = null;
     poll = null;
     screenPaused = false;
+    endGameEffect();
     renderUpNext();
     renderPoll();
     // Stop the current notification but keep the queue for after the reconnect.

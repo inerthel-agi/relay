@@ -39,6 +39,10 @@ pub(crate) struct Target {
 pub(crate) trait Platform: Send + Sync {
     fn foreground(&self) -> Option<Target>;
     fn input_available(&self) -> bool;
+    /// Whether the window covers its whole monitor, as a full-screen or borderless game does.
+    fn full_screen(&self, _target: &Target) -> bool {
+        false
+    }
     fn started(&self) -> bool {
         false
     }
@@ -65,6 +69,25 @@ pub(crate) trait Platform: Send + Sync {
     fn release_input(&self) {
         self.stop();
     }
+}
+
+/// Owner opt-in: an unlisted full-screen window may also be a Chromium or Java window, or carry
+/// no product name. Excluded products (browsers, Discord, OBS...) are still refused by name.
+static ANY_FULL_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_any_full_screen(on: bool) {
+    ANY_FULL_SCREEN.store(on, std::sync::atomic::Ordering::Release);
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn any_full_screen() -> bool {
+    ANY_FULL_SCREEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Window classes Chromium and Electron use for every app, games included.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn chromium_class(class: &str) -> bool {
+    class.to_ascii_lowercase().starts_with("chrome_")
 }
 
 fn browser_host(value: &str) -> bool {
@@ -353,6 +376,17 @@ impl Platform for NativePlatform {
     fn input_available(&self) -> bool {
         input_available()
     }
+    fn full_screen(&self, target: &Target) -> bool {
+        #[cfg(windows)]
+        {
+            windows_target::fills_monitor(target)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = target;
+            false
+        }
+    }
     fn started(&self) -> bool {
         self.0.started()
     }
@@ -379,25 +413,30 @@ impl Platform for NativePlatform {
 struct NativeDevice {
     app: AppHandle,
     #[allow(dead_code)]
-    last_product: Mutex<Option<(Target, bool)>>,
+    last_product: Mutex<Option<(Target, (bool, bool))>>,
 }
 impl executor::Device for NativeDevice {
     fn foreground(&self) -> Option<Target> {
         #[cfg(windows)]
         {
             let target = windows_target::foreground()?;
-            let allowed = {
+            let (strict, loose) = {
                 let mut last = self.last_product.lock().ok()?;
                 if let Some((old, ok)) = &*last
                     && *old == target
                 {
                     *ok
                 } else {
-                    let ok = windows_target::product_allowed(&target.exe);
+                    let ok = (
+                        windows_target::product_allowed(&target.exe),
+                        windows_target::loose_product_allowed(&target.exe),
+                    );
                     *last = Some((target.clone(), ok));
                     ok
                 }
             };
+            let allowed =
+                strict || (any_full_screen() && loose && windows_target::fills_monitor(&target));
             (allowed && windows_target::current_window(&target)).then_some(target)
         }
         #[cfg(not(windows))]
@@ -469,6 +508,17 @@ impl executor::Device for NativeDevice {
         #[cfg(any(not(windows), test))]
         {
             let _ = (target, dx, dy);
+            false
+        }
+    }
+    fn end_process(&self, target: &Target, active: &dyn Fn() -> bool) -> bool {
+        #[cfg(all(windows, not(test)))]
+        {
+            windows_target::end_process(target, active)
+        }
+        #[cfg(any(not(windows), test))]
+        {
+            let _ = (target, active);
             false
         }
     }

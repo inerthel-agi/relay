@@ -11,10 +11,45 @@ use std::{
 use tokio::{sync::watch, time::Instant};
 
 pub(super) const CHECK_EVERY: Duration = Duration::from_millis(20);
-const MAX_ACTION: Duration = Duration::from_secs(5);
+/// Win32 timers count from the coarse system tick, so the native hard hide can land up to one
+/// tick before the executor's deadline. A hide that close to the end is the effect completing.
+const NATIVE_HIDE_EARLY: Duration = Duration::from_millis(50);
+const MAX_ACTION: Duration = Duration::from_secs(30);
+const TAP_MS: u64 = 100;
+/// Camera moves are spread over frames: a game turns by what it reads each frame, and every
+/// step must stay inside the game window from the cursor, which the game recentres.
+const STEP_MS: u64 = 16;
+/// Look and U-turn take this long; a spin turns the turn distance every `SPIN_MS`.
+const SWEEP_MS: u64 = 400;
+const SPIN_MS: u64 = 500;
+
+/// One relative step per frame, reaching `distance * t / per` at each step's end, `n` ms in all.
+fn sweep(distance: i32, per: u64, n: u64) -> Vec<(u64, i32)> {
+    let (d, per) = (i64::from(distance), per as i64);
+    let mut previous = 0;
+    (0..n)
+        .step_by(STEP_MS as usize)
+        .filter_map(|t| {
+            let next = d * (t + STEP_MS).min(n) as i64 / per;
+            let step = (next - previous) as i32;
+            previous = next;
+            (step != 0).then_some((t, step))
+        })
+        .collect()
+}
+
+/// The largest single step of a sweep, for the pointer check before anything is sent.
+fn largest_step(distance: i32, per: u64) -> i32 {
+    distance.signum() * (u64::from(distance.unsigned_abs()) * STEP_MS).div_ceil(per) as i32
+}
+
+fn safe_camera(distance: i32) -> bool {
+    use crate::game_troll::settings::MAX_CAMERA;
+    distance != 0 && (-MAX_CAMERA..=MAX_CAMERA).contains(&distance)
+}
 fn configured_duration(action: &Action) -> Result<Duration, &'static str> {
     use Action::*;
-    let seconds = match action {
+    let (seconds, allowed) = match action {
         Hold { seconds, .. }
         | Dance { seconds, .. }
         | Shake { seconds, .. }
@@ -22,11 +57,13 @@ fn configured_duration(action: &Action) -> Result<Duration, &'static str> {
         | Wheel { seconds }
         | Ink { seconds }
         | EmojiRain { seconds }
-        | FakeAlert { seconds } => *seconds,
-        CloseCountdown => 5,
+        | FakeAlert { seconds } => (*seconds, 1..=30),
+        // The only longer effect is a screen covering the game; it never sends input.
+        BlackScreen { seconds } => (*seconds, 5..=30),
+        CloseCountdown => (5, 1..=5),
         Tap { .. } | Look { .. } | UTurn { .. } | CloseGame => return Ok(Duration::ZERO),
     };
-    (1..=5)
+    allowed
         .contains(&seconds)
         .then(|| Duration::from_secs(u64::from(seconds)))
         .ok_or("trollInputUnavailable")
@@ -37,7 +74,7 @@ pub(super) fn safe_distance(value: i32) -> bool {
 }
 
 fn safe_shake(strength: i32) -> bool {
-    (1..=250).contains(&strength)
+    (1..=400).contains(&strength)
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -138,6 +175,8 @@ pub(super) trait Device: Send + Sync {
     /// Cleanup accepts only key-ups for entries that the runner owns.
     fn release(&self, keys: &[Key]) -> usize;
     fn pointer_allows(&self, target: &Target, dx: i32, dy: i32) -> bool;
+    /// Ends the target process like Task Manager; `active` is checked right before the call.
+    fn end_process(&self, target: &Target, active: &dyn Fn() -> bool) -> bool;
     fn present<'a>(
         &'a self,
         id: u64,
@@ -161,6 +200,15 @@ pub(super) trait Device: Send + Sync {
     fn dismiss(&self, id: u64);
 }
 
+/// Relative mouse moves press no key and click nothing, so a Shift, Ctrl or Alt the owner holds
+/// while playing (sprint, crouch) cannot turn them into a shortcut.
+fn moves_only(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Look { .. } | Action::UTurn { .. } | Action::Spin { .. } | Action::Shake { .. }
+    )
+}
+
 struct Cue {
     ms: u64,
     events: Vec<Input>,
@@ -180,7 +228,7 @@ impl Plan {
         let key = |s: &str| Key::owner_binding(s).ok_or("trollInputUnavailable");
         let duration_ms = configured_duration(action)?.as_millis() as u64;
         let distance = |v: i32| {
-            if safe_distance(v) {
+            if safe_camera(v) {
                 Ok(v)
             } else {
                 Err("trollInputUnavailable")
@@ -195,8 +243,10 @@ impl Plan {
             }
             Tap { key: k } => {
                 let k = key(k)?;
-                add(0, vec![Input::Down(k), Input::Up(k)]);
-                0
+                // Held for a few frames and released at the end like a hold: a game that reads
+                // key state once per frame (GTA V's pause) misses an instant press.
+                add(0, vec![Input::Down(k)]);
+                TAP_MS
             }
             Dance { key: k, .. } => {
                 let k = key(k)?;
@@ -221,38 +271,36 @@ impl Plan {
                 let n = duration_ms;
                 let mut rng = rand::rng();
                 // Each jolt is undone 40 ms later: the view whips back and the pointer never drifts.
-                for t in (0..n).step_by(80) {
-                    let x = rng.random_range(-s..=s);
-                    let y = rng.random_range(-s..=s);
-                    if x != 0 || y != 0 {
-                        add(t, vec![Input::Move(x, y)]);
-                        add(t + 40, vec![Input::Move(-x, -y)]);
-                    }
+                // Jolts stay on one axis, because the pointer check refuses a wide diagonal area.
+                // The undo must land before the end, where the dispatch budget closes.
+                for t in (0..n.saturating_sub(40)).step_by(80) {
+                    let d = rng.random_range((s + 1) / 2..=s)
+                        * if rng.random_bool(0.5) { 1 } else { -1 };
+                    let (x, y) = if rng.random_bool(0.5) { (d, 0) } else { (0, d) };
+                    add(t, vec![Input::Move(x, y)]);
+                    add(t + 40, vec![Input::Move(-x, -y)]);
                 }
                 n
             }
             Look { dy } => {
-                add(0, vec![Input::Move(0, distance(*dy)?)]);
-                0
+                for (t, step) in sweep(distance(*dy)?, SWEEP_MS, SWEEP_MS) {
+                    add(t, vec![Input::Move(0, step)]);
+                }
+                SWEEP_MS
             }
             UTurn { dx } => {
-                add(0, vec![Input::Move(distance(*dx)?, 0)]);
-                0
+                for (t, step) in sweep(distance(*dx)?, SWEEP_MS, SWEEP_MS) {
+                    add(t, vec![Input::Move(step, 0)]);
+                }
+                SWEEP_MS
             }
             Spin { dx, .. } => {
-                let n = duration_ms;
-                let dx = i64::from(distance(*dx)?);
-                let steps = n.div_ceil(40);
-                let mut previous = 0;
-                for i in 1..=steps {
-                    let next = dx * i as i64 / steps as i64;
-                    let delta = (next - previous) as i32;
-                    if delta != 0 {
-                        add((i - 1) * 40, vec![Input::Move(delta, 0)]);
-                    }
-                    previous = next;
+                // A longer spin turns further, never slower. Each step is checked against the
+                // pointer, so a game that does not recentre it stops the spin at its window edge.
+                for (t, step) in sweep(distance(*dx)?, SPIN_MS, duration_ms) {
+                    add(t, vec![Input::Move(step, 0)]);
                 }
-                n
+                duration_ms
             }
             Wheel { .. } => {
                 let n = duration_ms;
@@ -277,22 +325,16 @@ impl Plan {
                 visual = Some(visual::Kind::Lost);
                 duration_ms
             }
+            BlackScreen { .. } => {
+                visual = Some(visual::Kind::Black);
+                duration_ms
+            }
             CloseCountdown => {
                 visual = Some(visual::Kind::Countdown);
                 5000
             }
-            CloseGame => {
-                add(
-                    0,
-                    vec![
-                        Input::Down(Key::Alt),
-                        Input::Down(Key::F4),
-                        Input::Up(Key::F4),
-                        Input::Up(Key::Alt),
-                    ],
-                );
-                0
-            }
+            // Ended by Runner::end_game, never by keys: games can refuse Alt+F4.
+            CloseGame => 0,
         };
         Ok(Self {
             duration: Duration::from_millis(ms),
@@ -399,8 +441,8 @@ impl<D: Device + 'static> Runner<D> {
         }
         configured_duration(action)?;
         match action {
-            Action::Look { dy } if !safe_distance(*dy) => return Err("trollInputUnavailable"),
-            Action::UTurn { dx } | Action::Spin { dx, .. } if !safe_distance(*dx) => {
+            Action::Look { dy } if !safe_camera(*dy) => return Err("trollInputUnavailable"),
+            Action::UTurn { dx } | Action::Spin { dx, .. } if !safe_camera(*dx) => {
                 return Err("trollInputUnavailable");
             }
             _ => {}
@@ -408,8 +450,14 @@ impl<D: Device + 'static> Runner<D> {
         if self.foreground().as_ref() != Some(target) {
             return Err("trollForeground");
         }
-        if action.is_input() || matches!(action, Action::CloseCountdown) {
-            if !self.device.input_available() || !self.modifiers_clear(&[]) {
+        // The close sends no key, so only real input needs the keyboard and mouse free.
+        let close = matches!(action, Action::CloseCountdown | Action::CloseGame);
+        if close && !self.device.input_available() {
+            return Err("trollInputUnavailable");
+        }
+        if action.is_input() && !close {
+            if !self.device.input_available() || (!moves_only(action) && !self.modifiers_clear(&[]))
+            {
                 return Err("trollInputUnavailable");
             }
             match action {
@@ -422,17 +470,24 @@ impl<D: Device + 'static> Runner<D> {
                         return Err("trollInputUnavailable");
                     }
                 }
-                Action::CloseCountdown | Action::CloseGame
-                    if self.device.down(Key::F4) != Some(false)
-                        || self.device.other_key_down(&[]) != Some(false) =>
+                Action::Look { dy }
+                    if !self
+                        .device
+                        .pointer_allows(target, 0, largest_step(*dy, SWEEP_MS)) =>
                 {
-                    return Err("trollInputUnavailable");
-                }
-                Action::Look { dy } if !self.device.pointer_allows(target, 0, *dy) => {
                     return Err("trollForeground");
                 }
-                Action::UTurn { dx } | Action::Spin { dx, .. }
-                    if !self.device.pointer_allows(target, *dx, 0) =>
+                Action::UTurn { dx }
+                    if !self
+                        .device
+                        .pointer_allows(target, largest_step(*dx, SWEEP_MS), 0) =>
+                {
+                    return Err("trollForeground");
+                }
+                Action::Spin { dx, .. }
+                    if !self
+                        .device
+                        .pointer_allows(target, largest_step(*dx, SPIN_MS), 0) =>
                 {
                     return Err("trollForeground");
                 }
@@ -443,7 +498,7 @@ impl<D: Device + 'static> Runner<D> {
                     return Err("trollInputUnavailable");
                 }
                 Action::Shake { strength: s, .. }
-                    if ![(-s, -s), (-s, *s), (*s, -s), (*s, *s)]
+                    if ![(-s, 0), (*s, 0), (0, -s), (0, *s)]
                         .iter()
                         .all(|&(x, y)| self.device.pointer_allows(target, x, y)) =>
                 {
@@ -678,13 +733,42 @@ impl<D: Device + 'static> Runner<D> {
         result
     }
 
+    /// Ends the game process like Task Manager, so its own quit confirmation cannot hold it.
+    fn end_game(
+        &self,
+        id: u64,
+        target: &Target,
+        gate: DispatchGate<'_>,
+    ) -> Result<(), &'static str> {
+        let active = || gate.open(target);
+        if self.foreground().as_ref() != Some(target) {
+            return Err("trollForeground");
+        }
+        // Serialized with Panic/exit like an input batch.
+        let state = self.state();
+        if state.current != Some(id) || state.exiting || !active() {
+            return Err("trollCancelled");
+        }
+        if self.device.end_process(target, &active) {
+            self.started.store(true, Ordering::Release);
+            Ok(())
+        } else if !active() {
+            Err("trollCancelled")
+        } else if self.foreground().as_ref() != Some(target) {
+            Err("trollForeground")
+        } else {
+            Err("trollUnavailable")
+        }
+    }
+
     fn check_batch(
         &self,
         target: &Target,
         events: &[Input],
         owned: &[Key],
     ) -> Result<(), &'static str> {
-        if !self.device.input_available() || !self.modifiers_clear(owned) {
+        let moves = events.iter().all(|e| matches!(e, Input::Move(..)));
+        if !self.device.input_available() || (!moves && !self.modifiers_clear(owned)) {
             return Err("trollInputUnavailable");
         }
         if events
@@ -771,9 +855,21 @@ impl<D: Device + 'static> Runner<D> {
             }
             state.current = Some(id);
             self.started.store(false, Ordering::Release);
-            state.guarding_input = action.is_input() || matches!(action, Action::CloseCountdown);
+            state.guarding_input = action.is_input() && close.is_none() && !moves_only(action);
         }
         let _cleanup = Cleanup { runner: self, id };
+        if let Some(proof) = &close {
+            self.end_game(
+                id,
+                target,
+                DispatchGate {
+                    cancel: &cancel,
+                    deadline: start + MAX_ACTION,
+                    close: Some(proof),
+                },
+            )?;
+            return self.finish(id, None);
+        }
         if let Some(kind) = plan.visual {
             self.run_visual(id, target, kind, plan.duration, language, &mut cancel)
                 .await?;
@@ -872,9 +968,23 @@ impl<D: Device + 'static> Runner<D> {
             }
             self.started.store(true, Ordering::Release);
         }
+        // Alt-tab keeps a screen effect's clock running: it sends no input, its popup stays
+        // with the game behind the other window, and OBS keeps showing its copy. The countdown
+        // that closes the game must stay in front for all five seconds.
+        let away_allowed = kind != visual::Kind::Countdown;
+        let away = || away_allowed && self.foreground().as_ref() != Some(target);
+        let alive = |cancel: &watch::Receiver<bool>| match self.alive(id, target, cancel, false) {
+            Err("trollForeground") if away_allowed => Ok(()),
+            result => result,
+        };
         loop {
-            self.alive(id, target, cancel, false)?;
-            if Instant::now() < start + duration && !self.device.still_showing(id, target) {
+            alive(cancel)?;
+            // Time is read after the check: the hard timer can hide the effect at its end while
+            // a slow check runs, and that is the effect completing, not failing.
+            if !self.device.still_showing(id, target)
+                && !away()
+                && Instant::now() + NATIVE_HIDE_EARLY < start + duration
+            {
                 return Err("trollUnavailable");
             }
             tokio::select! {
@@ -884,7 +994,7 @@ impl<D: Device + 'static> Runner<D> {
                 _=tokio::time::sleep(CHECK_EVERY)=>{}
             }
         }
-        self.alive(id, target, cancel, false)?;
+        alive(cancel)?;
         // An ACK that arrives after reveal cannot prove five full visible seconds before the hard hide.
         if kind == visual::Kind::Countdown
             && (confirmed > start || !self.device.countdown_complete(id, target, start, duration))

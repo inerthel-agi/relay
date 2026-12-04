@@ -11,6 +11,7 @@ pub(super) enum Kind {
     Rain,
     Lost,
     Countdown,
+    Black,
 }
 impl Kind {
     #[cfg(windows)]
@@ -20,7 +21,29 @@ impl Kind {
             Self::Rain => "rain",
             Self::Lost => "lost",
             Self::Countdown => "countdown",
+            Self::Black => "black",
         }
+    }
+}
+
+/// Emoji images for the next emoji rain; empty draws the standard emojis.
+static RAIN_EMOJIS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub(crate) fn set_rain_emojis(urls: Vec<String>) {
+    *RAIN_EMOJIS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = urls;
+}
+
+#[cfg(windows)]
+fn rain_emojis(kind: Kind) -> Vec<String> {
+    if kind == Kind::Rain {
+        RAIN_EMOJIS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    } else {
+        Vec::new()
     }
 }
 
@@ -32,8 +55,21 @@ struct Presentation {
     painted: Option<oneshot::Sender<()>>,
     shown: bool,
     warning: Option<[f64; 4]>,
+    mirrored: bool,
 }
 impl Display {
+    /// Sends the OBS copy under the lock, so a concurrent dismiss can only end it afterwards.
+    fn mirror(&self, id: u64, send: impl FnOnce()) {
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(p) = slot.as_mut().filter(|p| p.id == id && p.shown) {
+            p.mirrored = true;
+            send();
+        }
+    }
+
     fn acknowledge(
         &self,
         window_label: &str,
@@ -56,11 +92,13 @@ impl Display {
         .ok_or("trollCancelled")
     }
 
-    fn withdraw(&self, id: u64) {
+    /// Returns whether OBS shows a copy that must end too.
+    fn withdraw(&self, id: u64) -> bool {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take_if(|p| p.id == id);
+            .take_if(|p| p.id == id)
+            .is_some_and(|p| p.mirrored)
     }
 
     fn reveal(
@@ -132,9 +170,17 @@ pub(crate) fn game_effect_ack(
     ack.send(()).map_err(|_| "trollCancelled".into())
 }
 
+fn to_obs(app: &AppHandle, event: crate::model::RelayEvent) {
+    if let Some(core) = app.try_state::<std::sync::Arc<crate::state::AppCore>>() {
+        let _ = core.relay_tx.send(event);
+    }
+}
+
 pub(super) fn dismiss(app: &AppHandle, id: u64) {
-    if let Some(display) = app.try_state::<Display>() {
-        display.withdraw(id);
+    if let Some(display) = app.try_state::<Display>()
+        && display.withdraw(id)
+    {
+        to_obs(app, crate::model::RelayEvent::GameEffectEnd(id));
     }
     let handle = app.clone();
     // Resolve the unique label on the window-creation thread. No foreign or recycled HWND is hidden.
@@ -244,6 +290,7 @@ pub(super) async fn present(
             painted: Some(painted),
             shown: false,
             warning: None,
+            mirrored: false,
         });
     }
     struct PendingWindow<'a> {
@@ -263,7 +310,8 @@ pub(super) async fn present(
         id,
         handed_off: false,
     };
-    let params = serde_json::json!({"kind":kind.code(),"seconds":seconds,"language":language});
+    let emojis = rain_emojis(kind);
+    let params = serde_json::json!({"kind":kind.code(),"seconds":seconds,"language":language,"emojis":emojis});
     let window =
         WebviewWindowBuilder::new(app, label(id), WebviewUrl::App("game-effect.html".into()))
             .owner_raw(windows_target::hwnd(target))
@@ -369,6 +417,24 @@ pub(super) async fn present(
     if !still_showing(app, id, target) {
         return Err("trollUnavailable");
     }
+    // A game capture never shows this popup, so viewers get the same effect on Relay Visual.
+    let text = match kind {
+        Kind::Lost => crate::poll::label(language, "trollConnectionLost"),
+        Kind::Countdown => crate::poll::label(language, "trollCountdown"),
+        Kind::Ink | Kind::Rain | Kind::Black => "",
+    };
+    display.mirror(id, || {
+        to_obs(
+            app,
+            crate::model::RelayEvent::GameEffect(crate::model::GameEffectEvent {
+                id,
+                kind: kind.code(),
+                seconds,
+                text,
+                emojis,
+            }),
+        );
+    });
     cleanup.handed_off = true;
     Ok(confirmed)
 }
@@ -435,6 +501,7 @@ mod tests {
             painted: Some(painted),
             shown: false,
             warning: None,
+            mirrored: false,
         });
         assert_eq!(
             display.reveal(42, || {
@@ -449,6 +516,29 @@ mod tests {
                 .acknowledge("game-effect-42", "painted", None)
                 .is_err()
         );
+    }
+    #[test]
+    fn obs_copies_only_a_shown_current_effect_and_its_end_follows_it() {
+        let display = Display::default();
+        let present = |shown| Presentation {
+            id: 7,
+            ready: None,
+            painted: None,
+            shown,
+            warning: None,
+            mirrored: false,
+        };
+        let sent = std::cell::Cell::new(0);
+        *display.0.lock().unwrap() = Some(present(false));
+        display.mirror(7, || sent.set(sent.get() + 1));
+        assert!(!display.withdraw(7), "never shown, nothing to end on OBS");
+        *display.0.lock().unwrap() = Some(present(true));
+        display.mirror(8, || sent.set(sent.get() + 1));
+        display.mirror(7, || sent.set(sent.get() + 1));
+        assert_eq!(sent.get(), 1);
+        assert!(!display.withdraw(8));
+        assert!(display.withdraw(7));
+        assert!(!display.withdraw(7), "ended once");
     }
     #[test]
     fn only_the_bundled_private_effect_document_can_acknowledge() {

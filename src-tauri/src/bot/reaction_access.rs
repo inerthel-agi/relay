@@ -47,16 +47,7 @@ pub struct ReactionAccessRole {
 pub(crate) async fn get_reaction_access_options(
     core: &Arc<AppCore>,
 ) -> Result<ReactionAccessOptions> {
-    let cache = {
-        let runtime = core.bot_runtime.lock().await;
-        let runtime = runtime.as_ref().context(BOT_NOT_RUNNING)?;
-        runtime.cache.clone()
-    };
-
-    if !core.bot_status.read().await.connected {
-        bail!(BOT_NOT_CONNECTED);
-    }
-
+    let cache = connected_cache(core).await?;
     let bot_id = cache.current_user().id;
     let guild_ids = cache.guilds();
     if guild_ids.is_empty() {
@@ -83,6 +74,41 @@ pub(crate) async fn get_reaction_access_options(
 
     sort_catalog(&mut result);
     Ok(result)
+}
+
+async fn connected_cache(core: &Arc<AppCore>) -> Result<Arc<serenity::cache::Cache>> {
+    let cache = {
+        let runtime = core.bot_runtime.lock().await;
+        let runtime = runtime.as_ref().context(BOT_NOT_RUNNING)?;
+        runtime.cache.clone()
+    };
+    if !core.bot_status.read().await.connected {
+        bail!(BOT_NOT_CONNECTED);
+    }
+    Ok(cache)
+}
+
+/// Usable custom emojis of the servers Relay is in, as `<:name:id>` codes, sorted.
+pub(crate) async fn server_emojis(core: &Arc<AppCore>) -> Result<Vec<String>> {
+    let cache = connected_cache(core).await?;
+    let mut codes: Vec<String> = cache
+        .guilds()
+        .into_iter()
+        .filter_map(|id| {
+            cache.guild(id).map(|guild| {
+                guild
+                    .emojis
+                    .values()
+                    .filter(|emoji| emoji.available)
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            })
+        })
+        .flatten()
+        .collect();
+    codes.sort();
+    codes.dedup();
+    Ok(codes)
 }
 
 fn selectable_channel(channel: &GuildChannel, guild: &Guild, bot_id: UserId) -> bool {

@@ -34,7 +34,7 @@ fn settings(kinds: &[Kind]) -> Settings {
                 kind,
                 enabled: true,
                 name: format!("Fixture {}", kind.id()),
-                duration_seconds: 2,
+                duration_seconds: 2.max(*kind.seconds().start()),
                 cooldown_seconds: 0,
             })
             .collect(),
@@ -97,7 +97,8 @@ fn catalogue_has_only_fixed_actions_and_named_choices_can_never_close_a_game() {
                 Action::Tap { key } | Action::Dance { key, .. } => assert_eq!(key, "A"),
                 Action::Look { dy } => assert_eq!(dy, 99),
                 Action::UTurn { dx } | Action::Spin { dx, .. } => assert_eq!(dx, -420),
-                Action::Shake { strength, .. } => assert_eq!(strength, 52),
+                Action::Shake { strength, .. } => assert_eq!(strength, 105),
+                Action::BlackScreen { seconds } => assert_eq!(seconds, 5),
                 _ => {}
             }
         }
@@ -303,10 +304,14 @@ struct Fake {
     observable: AtomicBool,
     preparation: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     entered: tokio::sync::Notify,
+    full_screen: AtomicBool,
 }
 impl Platform for Fake {
     fn foreground(&self) -> Option<Target> {
         self.target.lock().unwrap().clone()
+    }
+    fn full_screen(&self, _: &Target) -> bool {
+        self.full_screen.load(AtomicOrdering::SeqCst)
     }
     fn input_available(&self) -> bool {
         self.input
@@ -379,6 +384,7 @@ async fn fixture(
         observable: AtomicBool::new(false),
         preparation: Mutex::new(None),
         entered: Default::default(),
+        full_screen: AtomicBool::new(false),
     });
     let core = AppCore::load(dir.path().join("config.json")).unwrap();
     core.update_config(|c| c.game_troll = cfg).await.unwrap();
@@ -403,6 +409,126 @@ async fn attempt(
     )
     .await
 }
+#[tokio::test]
+async fn suggestions_follow_the_allowed_game_in_front_and_keep_general_effects() {
+    let mut cfg = settings(&[
+        Kind::Ink,
+        Kind::Shake,
+        Kind::Jump,
+        Kind::UTurn,
+        Kind::DropItem,
+    ]);
+    // The game in front has only a jump key; another allowed game sets the U-turn.
+    cfg.games[0].bindings = [(Kind::Jump, "Space".to_owned())].into();
+    cfg.games[0].turn_distance = 0;
+    let mut other = game();
+    other.executable = "C:\\Games\\other-game.exe".into();
+    other.bindings.clear();
+    cfg.games.push(other);
+    let (_dir, core, fake, _rx) = fixture(cfg, true, false, None).await;
+    let ids = || -> Vec<_> {
+        core.game_troll
+            .suggestions()
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect()
+    };
+    assert_eq!(ids(), ["ink", "shake", "jump", "roulette"]);
+    // Nothing allowed in front: everything some allowed game can run.
+    *fake.target.lock().unwrap() = None;
+    assert_eq!(ids(), ["ink", "shake", "jump", "uTurn", "roulette"]);
+    core.update_config(|c| c.game_troll.roulette_enabled = false)
+        .await
+        .unwrap();
+    assert_eq!(ids(), ["ink", "shake", "jump", "uTurn"]);
+}
+
+#[tokio::test]
+async fn an_unlisted_full_screen_game_uses_standard_keys_only_when_allowed_and_is_never_closed() {
+    let mut cfg = settings(&[Kind::Jump]);
+    cfg.global_cooldown_seconds = 0;
+    cfg.member_cooldown_seconds = 0;
+    cfg.roulette_global_cooldown_seconds = 0;
+    cfg.roulette_member_cooldown_seconds = 0;
+    cfg.roulette_close_percent = 1.0;
+    let (_dir, core, fake, mut calls) = fixture(cfg, true, false, None).await;
+    fake.target.lock().unwrap().as_mut().unwrap().exe = "C:\\Games\\unlisted-game.exe".into();
+    core.game_troll.arm(true, || false).unwrap();
+    let member = actor();
+    let jump = || attempt(&core, &member, Choice::Named(Kind::Jump), 0, Some(true));
+    fake.full_screen.store(true, AtomicOrdering::SeqCst);
+    assert!(matches!(jump().await, Err(Error::Key("trollForeground"))));
+    core.update_config(|c| c.game_troll.any_full_screen_game = true)
+        .await
+        .unwrap();
+    core.game_troll.arm(true, || false).unwrap();
+    fake.full_screen.store(false, AtomicOrdering::SeqCst);
+    assert!(matches!(jump().await, Err(Error::Key("trollForeground"))));
+    assert!(calls.try_recv().is_err());
+    fake.full_screen.store(true, AtomicOrdering::SeqCst);
+    jump().await.unwrap();
+    assert_eq!(
+        calls.try_recv().unwrap(),
+        Action::Dance {
+            key: "Space".into(),
+            seconds: 2
+        }
+    );
+    // A seed that closes a listed game only picks an effect here.
+    attempt(&core, &actor(), Choice::Roulette, seed(true), Some(true))
+        .await
+        .unwrap();
+    assert!(!matches!(
+        calls.try_recv().unwrap(),
+        Action::CloseCountdown | Action::CloseGame
+    ));
+}
+
+#[tokio::test]
+async fn stay_armed_survives_a_save_and_arms_at_start_but_never_through_panic() {
+    let (_dir, core, _fake, _rx) = fixture(settings(&[Kind::Ink]), true, false, None).await;
+    let armed = || core.game_troll.status().armed;
+    let save = |seconds| {
+        let core = core.clone();
+        async move {
+            core.update_config(|c| c.game_troll.global_cooldown_seconds = seconds)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(core.game_troll.arm_at_start(|| false).is_none());
+    core.game_troll.arm(true, || false).unwrap();
+    save(11).await;
+    assert!(!armed(), "a save disarms by default");
+    core.update_config(|c| c.game_troll.stay_armed = true)
+        .await
+        .unwrap();
+    assert!(!armed(), "choosing to stay armed does not arm by itself");
+    core.game_troll.arm(true, || false).unwrap();
+    save(12).await;
+    assert!(armed(), "stays armed across a save");
+    core.set_outputs_paused(true).await;
+    assert!(!armed());
+    save(13).await;
+    assert!(!armed(), "a save never re-arms after Panic");
+    assert!(core.game_troll.arm_at_start(|| true).unwrap().is_err());
+    core.set_outputs_paused(false).await;
+    assert!(
+        core.game_troll
+            .arm_at_start(|| false)
+            .unwrap()
+            .unwrap()
+            .armed
+    );
+    core.update_config(|c| c.game_troll.enabled = false)
+        .await
+        .unwrap();
+    assert!(
+        !armed(),
+        "turning Game Troll off disarms even when staying armed"
+    );
+}
+
 #[tokio::test]
 async fn disarmed_wrong_roles_and_windows_offline_or_unavailable_input_never_act_or_charge() {
     let mut cfg = settings(&[Kind::Ink, Kind::Jump]);
@@ -571,6 +697,15 @@ async fn focus_loss_disarm_and_shutdown_interrupt_work_and_leave_other_members_c
             gate.acquire().await.unwrap().forget();
             core.game_troll.arm(false, || false).unwrap();
         }
+    }
+}
+
+#[test]
+fn the_reply_deadline_outlasts_the_longest_effect() {
+    // A live test cut a 20-second jump after 6 seconds.
+    for kind in Kind::ALL {
+        let longest = Duration::from_secs((*kind.seconds().end()).into());
+        assert!(REPLY_DEADLINE > longest, "{kind:?}");
     }
 }
 

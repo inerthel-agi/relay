@@ -24,10 +24,11 @@ pub enum Kind {
     Ink,
     EmojiRain,
     FakeAlert,
+    BlackScreen,
 }
 
 impl Kind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Forward,
         Self::Back,
         Self::StrafeLeft,
@@ -46,6 +47,7 @@ impl Kind {
         Self::Ink,
         Self::EmojiRain,
         Self::FakeAlert,
+        Self::BlackScreen,
     ];
 
     pub fn id(self) -> &'static str {
@@ -68,6 +70,16 @@ impl Kind {
             Self::Ink => "ink",
             Self::EmojiRain => "emojiRain",
             Self::FakeAlert => "fakeAlert",
+            Self::BlackScreen => "blackScreen",
+        }
+    }
+
+    /// Allowed duration in seconds: up to 30; the black screen lasts at least 5.
+    pub fn seconds(self) -> std::ops::RangeInclusive<u8> {
+        if self == Self::BlackScreen {
+            5..=30
+        } else {
+            1..=30
         }
     }
 
@@ -87,7 +99,10 @@ impl Kind {
     }
 
     pub fn is_visual(self) -> bool {
-        matches!(self, Self::Ink | Self::EmojiRain | Self::FakeAlert)
+        matches!(
+            self,
+            Self::Ink | Self::EmojiRain | Self::FakeAlert | Self::BlackScreen
+        )
     }
 }
 
@@ -106,6 +121,10 @@ pub fn allowed_key(key: &str) -> bool {
     ) || (key.len() == 1
         && (key.as_bytes()[0].is_ascii_uppercase() || key.as_bytes()[0].is_ascii_digit()))
 }
+
+/// Largest look or turn distance in mouse counts. Relay sends it in small steps, one per frame;
+/// at this size a spin step still stays far below the 2000-count limit of a single move.
+pub(crate) const MAX_CAMERA: i32 = 12_500;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -137,13 +156,37 @@ impl Game {
         {
             bail!("trollInvalidDigits");
         }
-        if !(-2000..=2000).contains(&self.turn_distance)
-            || !(-2000..=2000).contains(&self.look_distance)
+        if !(-MAX_CAMERA..=MAX_CAMERA).contains(&self.turn_distance)
+            || !(-MAX_CAMERA..=MAX_CAMERA).contains(&self.look_distance)
         {
             bail!("trollInvalidDistance");
         }
         Ok(())
     }
+}
+
+/// The game used for a full-screen window that is not in the list: the panel's standard keys and
+/// starting mouse distances. Its empty executable never matches a listed game, and roulette never
+/// closes it.
+pub(crate) fn general_game() -> &'static Game {
+    static GENERAL: std::sync::LazyLock<Game> = std::sync::LazyLock::new(|| Game {
+        executable: String::new(),
+        bindings: [
+            (Kind::Forward, "W"),
+            (Kind::Back, "S"),
+            (Kind::StrafeLeft, "A"),
+            (Kind::StrafeRight, "D"),
+            (Kind::Jump, "Space"),
+            (Kind::SurprisePause, "Escape"),
+        ]
+        .map(|(kind, key)| (kind, key.to_owned()))
+        .into(),
+        weapon_digits: vec![1, 2, 3],
+        // In a live test, 900 turned an unlisted Minecraft client only 10 to 20 degrees.
+        turn_distance: 10_800,
+        look_distance: 3_600,
+    });
+    &GENERAL
 }
 
 fn saved_path_key(path: &str) -> String {
@@ -186,6 +229,10 @@ pub struct Effect {
 pub struct Settings {
     pub enabled: bool,
     pub live_only: bool,
+    /// Arm when Relay starts and stay armed across saves. Panic still disarms.
+    pub stay_armed: bool,
+    /// Treat a full-screen window that is not in `games` as a game with standard keys.
+    pub any_full_screen_game: bool,
     pub allowed_channel_ids: Vec<String>,
     pub allowed_role_ids: Vec<String>,
     pub global_cooldown_seconds: u32,
@@ -197,6 +244,9 @@ pub struct Settings {
     pub roulette_close_percent: f64,
     pub games: Vec<Game>,
     pub effects: Vec<Effect>,
+    pub rain_style: RainStyle,
+    /// Custom emoji codes for the emoji rain in Discord style.
+    pub rain_emojis: Vec<String>,
 }
 
 impl Default for Settings {
@@ -204,6 +254,8 @@ impl Default for Settings {
         Self {
             enabled: false,
             live_only: false,
+            stay_armed: false,
+            any_full_screen_game: false,
             allowed_channel_ids: Vec::new(),
             allowed_role_ids: Vec::new(),
             global_cooldown_seconds: 10,
@@ -215,8 +267,39 @@ impl Default for Settings {
             roulette_close_percent: 1.0,
             games: Vec::new(),
             effects: Vec::new(),
+            rain_style: RainStyle::Normal,
+            rain_emojis: Vec::new(),
         }
     }
+}
+
+pub const MAX_RAIN_EMOJIS: usize = 20;
+
+/// The image of a Discord custom emoji written `<:name:id>` or `<a:name:id>`. Any server's
+/// emoji works: Discord serves every custom emoji image publicly by its id.
+pub(crate) fn emoji_url(token: &str) -> Option<String> {
+    let (animated, body) = if let Some(body) = token.strip_prefix("<a:") {
+        (true, body)
+    } else {
+        (false, token.strip_prefix("<:")?)
+    };
+    let (name, id) = body.strip_suffix('>')?.split_once(':')?;
+    let name_ok = (2..=32).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let id_ok = (17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit());
+    (name_ok && id_ok).then(|| {
+        format!("https://cdn.discordapp.com/emojis/{id}.webp?size=128&animated={animated}")
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RainStyle {
+    /// Standard Unicode emojis.
+    #[default]
+    Normal,
+    /// The owner's Discord emojis, or every emoji of the server when none is picked.
+    Discord,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -279,13 +362,22 @@ impl Settings {
         for effect in &self.effects {
             if !kinds.insert(effect.kind)
                 || !valid_name(&effect.name)
-                || !(1..=5).contains(&effect.duration_seconds)
+                || !effect.kind.seconds().contains(&effect.duration_seconds)
                 || effect.cooldown_seconds > 86400
                 || (effect.enabled
                     && (effect.name.is_empty() || !labels.insert(effect.name.to_lowercase())))
             {
                 bail!("trollInvalidEffect");
             }
+        }
+        let mut emojis = HashSet::new();
+        if self.rain_emojis.len() > MAX_RAIN_EMOJIS
+            || self
+                .rain_emojis
+                .iter()
+                .any(|e| emoji_url(e).is_none() || !emojis.insert(e))
+        {
+            bail!("trollInvalidEmoji");
         }
         Ok(())
     }
@@ -317,6 +409,48 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rain_emojis_are_discord_custom_emoji_codes_only() {
+        assert_eq!(
+            emoji_url("<:pog_2:123456789012345678>").as_deref(),
+            Some(
+                "https://cdn.discordapp.com/emojis/123456789012345678.webp?size=128&animated=false"
+            )
+        );
+        assert!(
+            emoji_url("<a:dance:12345678901234567>")
+                .unwrap()
+                .ends_with("animated=true")
+        );
+        for bad in [
+            "🍀",
+            "<:x:123456789012345678>",
+            "<:pog:123>",
+            "<:pog:123456789012345678",
+            "<:po/g:123456789012345678>",
+            "<:pog:12345678901234567a>",
+            "<b:pog:123456789012345678>",
+        ] {
+            assert!(emoji_url(bad).is_none(), "{bad}");
+        }
+        let mut settings = Settings {
+            rain_style: RainStyle::Discord,
+            rain_emojis: vec!["<:pog:123456789012345678>".into()],
+            ..Default::default()
+        };
+        settings.validate().unwrap();
+        settings
+            .rain_emojis
+            .push("<:pog:123456789012345678>".into());
+        assert!(settings.validate().is_err(), "duplicate");
+        settings.rain_emojis = (0..=MAX_RAIN_EMOJIS)
+            .map(|n| format!("<:e{n}:1234567890123456{n:02}>"))
+            .collect();
+        assert!(settings.validate().is_err(), "too many");
+        settings.rain_emojis.pop();
+        settings.validate().unwrap();
+    }
+
     #[test]
     fn catalog_and_keys_are_closed_sets() {
         for kind in Kind::ALL {
@@ -382,10 +516,13 @@ mod tests {
         game.weapon_digits = vec![1, 10];
         assert!(game.validate().is_err());
         game.weapon_digits = vec![0, 9];
-        game.look_distance = -2001;
+        game.look_distance = -12_501;
         assert!(game.validate().is_err());
-        game.look_distance = -2000;
+        game.look_distance = -12_500;
+        game.turn_distance = 12_500;
         game.validate().unwrap();
+        game.turn_distance = 12_501;
+        assert!(game.validate().is_err());
     }
     #[test]
     fn every_permission_needs_both_lists_and_enabled_settings() {
@@ -428,8 +565,16 @@ mod tests {
             cooldown_seconds: 86400,
         }];
         settings.validate().unwrap();
-        settings.effects[0].duration_seconds = 6;
+        settings.effects[0].duration_seconds = 30;
+        settings.validate().unwrap();
+        settings.effects[0].duration_seconds = 31;
         assert!(settings.validate().is_err());
+        settings.effects[0].kind = Kind::BlackScreen;
+        for (seconds, valid) in [(4, false), (5, true), (30, true), (31, false)] {
+            settings.effects[0].duration_seconds = seconds;
+            assert_eq!(settings.validate().is_ok(), valid);
+        }
+        settings.effects[0].kind = Kind::Ink;
         settings.effects[0].duration_seconds = 1;
         settings.effects[0].cooldown_seconds = 86401;
         assert!(settings.validate().is_err());

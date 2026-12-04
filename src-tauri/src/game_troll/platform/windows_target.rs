@@ -1,4 +1,7 @@
-use super::{Target, executable_path, forbidden_class, forbidden_product};
+use super::{
+    Target, any_full_screen, chromium_class, executable_path, forbidden_class, forbidden_name,
+    forbidden_product,
+};
 use std::{
     ffi::{OsStr, OsString, c_void},
     os::windows::{
@@ -17,7 +20,8 @@ use windows::{
         },
         System::Threading::{
             GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
-            PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
+            TerminateProcess,
         },
         UI::WindowsAndMessaging::{
             GA_ROOT, GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow,
@@ -168,6 +172,40 @@ fn version_words<'a>(data: &'a [u32], query: &str, string: bool) -> Result<Optio
 
 pub(super) fn product_allowed(path: &Path) -> bool {
     is_executable_image(path) && product_info_allowed(path).unwrap_or(false)
+}
+
+/// For an unlisted full-screen window only: no product name is needed and Java may host the game,
+/// but a file or version resource naming a browser, Discord, OBS or another excluded app is refused.
+pub(super) fn loose_product_allowed(path: &Path) -> bool {
+    let java = |value: &str| {
+        let v = value.trim().to_ascii_lowercase();
+        matches!(v.strip_suffix(".exe").unwrap_or(&v), "java" | "javaw")
+    };
+    let excluded = |value: &str| {
+        !java(value) && (value.chars().any(char::is_control) || forbidden_product(value))
+    };
+    let info_ok = || -> Result<bool, ()> {
+        let Some(info) = VersionInfo::read(path)? else {
+            return Ok(true);
+        };
+        let mut blocked = false;
+        info.each(
+            &[
+                "OriginalFilename",
+                "InternalName",
+                "ProductName",
+                "FileDescription",
+            ],
+            |_, value| blocked |= !value.trim().is_empty() && excluded(value),
+        )?;
+        Ok(!blocked)
+    };
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| java(name) || !forbidden_name(name))
+        && !system_image(path)
+        && is_executable_image(path)
+        && info_ok().unwrap_or(false)
 }
 
 fn is_executable_image(path: &Path) -> bool {
@@ -487,23 +525,69 @@ fn foreground_process(window: HWND) -> Option<ForegroundProcess> {
         ) {
             return None;
         }
-        let (mut birth, mut exit, mut kernel, mut user) = (
-            FILETIME::default(),
-            FILETIME::default(),
-            FILETIME::default(),
-            FILETIME::default(),
-        );
-        GetProcessTimes(handle, &mut birth, &mut exit, &mut kernel, &mut user).ok()?;
-        let started = (u64::from(birth.dwHighDateTime) << 32) | u64::from(birth.dwLowDateTime);
-        if started == 0 {
-            return None;
-        }
+        let started = process_started(handle)?;
         Some(ForegroundProcess {
             pid,
             thread,
             started,
             process,
         })
+    }
+}
+
+fn process_started(handle: HANDLE) -> Option<u64> {
+    let (mut birth, mut exit, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    unsafe { GetProcessTimes(handle, &mut birth, &mut exit, &mut kernel, &mut user).ok()? };
+    let started = (u64::from(birth.dwHighDateTime) << 32) | u64::from(birth.dwLowDateTime);
+    (started != 0).then_some(started)
+}
+
+fn process_image(handle: HANDLE) -> Option<PathBuf> {
+    let mut name = vec![0u16; 32768];
+    let mut len = name.len() as u32;
+    unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(name.as_mut_ptr()),
+            &mut len,
+        )
+        .ok()?
+    };
+    executable_path(Path::new(&OsString::from_wide(name.get(..len as usize)?)))
+}
+
+/// Ends the game like Task Manager's End task, so its own quit prompt cannot keep it open.
+/// The opened handle must be the same process (start time, image, ordinary integrity) and the
+/// game must still be in front right before the call.
+// Test builds never end a real process; the executor tests use a fake device.
+#[cfg_attr(test, allow(dead_code))]
+pub(super) fn end_process(target: &Target, active: &dyn Fn() -> bool) -> bool {
+    unsafe {
+        let Ok(raw) = OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            target.pid,
+        ) else {
+            return false;
+        };
+        let process = OwnedHandle::from_raw_handle(raw.0);
+        let handle = HANDLE(process.as_raw_handle());
+        target.pid != std::process::id()
+            && process_started(handle) == Some(target.started)
+            && process_image(handle).as_ref() == Some(&target.exe)
+            && ordinary_pair(
+                ordinary_integrity(GetCurrentProcess()),
+                ordinary_integrity(handle),
+            )
+            && current_window(target)
+            && active()
+            && TerminateProcess(handle, 1).is_ok()
     }
 }
 
@@ -531,7 +615,7 @@ pub(super) fn ordinary_input_foreground() -> Option<(isize, u32, u32, u64)> {
 }
 
 pub(super) fn foreground() -> Option<Target> {
-    // All process handles are query-only. No memory read, focus change, input hook or injection.
+    // Query-only handle. No memory read, focus change, input hook or injection.
     unsafe {
         let w = GetForegroundWindow();
         if w.0.is_null()
@@ -546,7 +630,9 @@ pub(super) fn foreground() -> Option<Target> {
         if cloak != 0 {
             return None;
         }
-        if forbidden_class(&window_class(w)?) {
+        let class = window_class(w)?;
+        let relaxed = any_full_screen() && chromium_class(&class);
+        if forbidden_class(&class) && !relaxed {
             return None;
         }
         let process = foreground_process(w)?;
@@ -555,17 +641,7 @@ pub(super) fn foreground() -> Option<Target> {
         if pid == std::process::id() {
             return None;
         }
-        let handle = HANDLE(process.process.as_raw_handle());
-        let mut name = vec![0u16; 32768];
-        let mut len = name.len() as u32;
-        QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(name.as_mut_ptr()),
-            &mut len,
-        )
-        .ok()?;
-        let exe = executable_path(Path::new(&OsString::from_wide(name.get(..len as usize)?)))?;
+        let exe = process_image(HANDLE(process.process.as_raw_handle()))?;
         let mut last_pid = 0;
         if GetForegroundWindow() != w
             || GetWindowThreadProcessId(w, Some(&mut last_pid)) != process.thread
@@ -573,12 +649,14 @@ pub(super) fn foreground() -> Option<Target> {
         {
             return None;
         }
-        Some(Target {
+        let target = Target {
             hwnd: w.0 as isize,
             pid,
             started,
             exe,
-        })
+        };
+        // A Chromium window passes only as a full-screen game, never as a windowed app.
+        (!forbidden_class(&class) || fills_monitor(&target)).then_some(target)
     }
 }
 
@@ -690,7 +768,8 @@ fn game_child_thread(root: isize, pid: u32, child: isize) -> Option<u32> {
             },
             pid,
             thread,
-            allowed_class: !forbidden_class(&class),
+            allowed_class: !forbidden_class(&class)
+                || (any_full_screen() && chromium_class(&class)),
         })
     })
 }
@@ -769,6 +848,32 @@ pub(super) fn bounds(target: &Target) -> Option<(i32, i32, u32, u32)> {
         let height = u32::try_from(rect.bottom.checked_sub(rect.top)?).ok()?;
         (width > 0 && height > 0).then_some((position.x, position.y, width, height))
     }
+}
+
+/// The game's client area covers its whole monitor (exclusive or borderless full screen).
+pub(super) fn fills_monitor(target: &Target) -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+    };
+    let Some((x, y, w, h)) = bounds(target) else {
+        return false;
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromWindow(hwnd(target), MONITOR_DEFAULTTONULL) };
+    if monitor.is_invalid() || !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return false;
+    }
+    let m = info.rcMonitor;
+    (i64::from(x), i64::from(y), i64::from(w), i64::from(h))
+        == (
+            i64::from(m.left),
+            i64::from(m.top),
+            i64::from(m.right) - i64::from(m.left),
+            i64::from(m.bottom) - i64::from(m.top),
+        )
 }
 
 pub(super) fn visual_possible(target: &Target) -> bool {
@@ -883,7 +988,8 @@ pub(super) fn timer_tag(id: u64) -> Option<usize> {
 
 fn hide_delay(now: tokio::time::Instant, deadline: tokio::time::Instant) -> Option<u32> {
     let remaining = deadline.checked_duration_since(now)?;
-    if remaining.is_zero() || remaining > std::time::Duration::from_secs(5) {
+    // No effect lasts more than 30 seconds.
+    if remaining.is_zero() || remaining > std::time::Duration::from_secs(30) {
         return None;
     }
     Some(remaining.as_nanos().div_ceil(1_000_000) as u32)
@@ -970,10 +1076,25 @@ fn cursor() -> Option<(i32, i32)> {
 enum MotionProfile {
     Bounded(i32),
     Clip((i32, i32, i32, i32)),
+    /// The cursor is clipped inside the game's window, as GTA V does while playing: Windows
+    /// stops it at the clip edge, so a move may run past the edge while the camera turns.
+    Confined((i32, i32, i32, i32)),
+}
+
+/// A non-empty clip rectangle that lies inside the game's window.
+fn confined(game: (i32, i32, u32, u32), clip: (i32, i32, i32, i32)) -> bool {
+    let (x, y, w, h) = game;
+    let (left, top, right, bottom) = clip;
+    left < right
+        && top < bottom
+        && left >= x
+        && top >= y
+        && i64::from(right) <= i64::from(x) + i64::from(w)
+        && i64::from(bottom) <= i64::from(y) + i64::from(h)
 }
 
 #[cfg(not(test))]
-fn motion_profile() -> Option<MotionProfile> {
+fn motion_profile(game: (i32, i32, u32, u32)) -> Option<MotionProfile> {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClipCursor, SPI_GETMOUSE, SPI_GETMOUSESPEED, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
         SystemParametersInfoW,
@@ -988,15 +1109,14 @@ fn motion_profile() -> Option<MotionProfile> {
         )
         .ok()?;
     }
+    let mut clip = RECT::default();
+    unsafe { GetClipCursor(&mut clip) }.ok()?;
+    let clip = (clip.left, clip.top, clip.right, clip.bottom);
+    if confined(game, clip) {
+        return Some(MotionProfile::Confined(clip));
+    }
     if (11..=20).contains(&speed) {
-        let mut clip = RECT::default();
-        unsafe { GetClipCursor(&mut clip) }.ok()?;
-        return Some(MotionProfile::Clip((
-            clip.left,
-            clip.top,
-            clip.right,
-            clip.bottom,
-        )));
+        return Some(MotionProfile::Clip(clip));
     }
     let mut thresholds = [0i32; 3];
     unsafe {
@@ -1055,7 +1175,7 @@ impl PointerProof {
 
     pub(super) fn current(self, target: &Target) -> bool {
         self.profile
-            .is_none_or(|profile| motion_profile() == Some(profile))
+            .is_none_or(|profile| bounds(target).and_then(motion_profile) == Some(profile))
             && game_child_thread(target.hwnd, target.pid, self.hover.0) == Some(self.hover.1)
             && self.still_over(target)
     }
@@ -1072,7 +1192,7 @@ pub(super) fn checked_pointer(target: &Target, dx: i32, dy: i32) -> Option<Point
     let profile = if dx == 0 && dy == 0 {
         None
     } else {
-        Some(motion_profile()?)
+        Some(motion_profile(rect)?)
     };
     let budget = std::time::Instant::now();
     let mut previous = hover;
@@ -1118,8 +1238,14 @@ fn motion_envelope(
     profile: MotionProfile,
     mut owns: impl FnMut(i32, i32) -> bool,
 ) -> bool {
-    let Some(raw) = motion_endpoint(rect, start, delta) else {
-        return false;
+    let raw = match profile {
+        // Windows holds the cursor inside the clip, so the requested endpoint may lie past its
+        // edge: the reachable stretch up to that edge is checked below.
+        MotionProfile::Confined(_) => start,
+        _ => match motion_endpoint(rect, start, delta) {
+            Some(raw) => raw,
+            None => return false,
+        },
     };
     if !owns(start.0, start.1) || !owns(raw.0, raw.1) {
         return false;
@@ -1138,9 +1264,11 @@ fn motion_envelope(
             };
             end
         }
-        MotionProfile::Clip((left, top, right, bottom)) => {
-            // A faster slider has no documented independent gain. Its possible endpoints
-            // still stop at the existing clip (or desktop) edge in the direction of travel.
+        MotionProfile::Clip((left, top, right, bottom))
+        | MotionProfile::Confined((left, top, right, bottom)) => {
+            // A faster slider has no documented independent gain, and a confined cursor may be
+            // pushed past the edge. Either way its possible endpoints stop at the existing clip
+            // (or desktop) edge in the direction of travel.
             if !(left..right).contains(&start.0) || !(top..bottom).contains(&start.1) {
                 return false;
             }
@@ -1248,6 +1376,14 @@ mod tests {
         );
         assert_eq!(hide_delay(end, end), None);
         assert_eq!(hide_delay(end + Duration::from_millis(1), end), None);
+        assert_eq!(
+            hide_delay(start, start + Duration::from_secs(30)),
+            Some(30000)
+        );
+        assert_eq!(
+            hide_delay(start, start + Duration::from_millis(30001)),
+            None
+        );
     }
 
     #[test]
@@ -1368,6 +1504,49 @@ mod tests {
             MotionProfile::Clip((300, 0, 320, 40)),
             |_, _| true
         ));
+    }
+
+    #[test]
+    fn a_game_holding_the_cursor_in_its_window_keeps_turning_from_the_edge() {
+        let game = (0, 0, 2560, 1440);
+        let held = MotionProfile::Confined((0, 0, 2560, 1440));
+        // Measured in GTA V: the cursor stays where it was pushed, up to the window edge.
+        assert!(motion_envelope(
+            game,
+            (2395, 1172),
+            (288, 0),
+            held,
+            |_, _| true
+        ));
+        assert!(motion_envelope(
+            game,
+            (2559, 1172),
+            (288, 0),
+            held,
+            |_, _| true
+        ));
+        assert!(motion_envelope(game, (0, 700), (0, -600), held, |_, _| {
+            true
+        }));
+        assert!(
+            !motion_envelope(game, (2395, 1172), (288, 0), held, |x, _| x != 2500),
+            "every pixel up to the edge belongs to the game"
+        );
+        assert!(!motion_envelope(
+            game,
+            (2395, 1172),
+            (288, 0),
+            MotionProfile::Bounded(1),
+            |_, _| true
+        ));
+        assert!(confined(game, (0, 0, 2560, 1440)));
+        assert!(confined(game, (100, 100, 200, 200)));
+        assert!(
+            !confined(game, (0, 0, 5120, 1440)),
+            "a desktop-wide clip holds nothing"
+        );
+        assert!(!confined(game, (-1, 0, 2560, 1440)));
+        assert!(!confined(game, (10, 10, 10, 20)), "an empty clip");
     }
 
     #[test]
@@ -1511,6 +1690,17 @@ mod tests {
         assert!(is_executable_image(&path));
         assert!(!product_allowed(&path));
         assert!(super::super::canonical_game(&path).is_none());
+        // An unlisted full-screen game may lack a product name or run on Java, never as a browser.
+        assert!(loose_product_allowed(&path));
+        for (name, ok) in [
+            ("javaw.exe", true),
+            ("chrome.exe", false),
+            ("Discord.exe", false),
+        ] {
+            let other = dir.path().join(name);
+            std::fs::write(&other, bytes).unwrap();
+            assert_eq!(loose_product_allowed(&other), ok, "{name}");
+        }
     }
     #[test]
     fn only_a_valid_integrity_sid_yields_a_level_and_malformed_data_fails_closed() {

@@ -38,7 +38,7 @@ const runtimeMessages = new Set([
   "trollLiveRequired", "trollBusy", "trollCancelled", "trollFiltered", "trollReplyFailed",
   "trollInvalidGame", "trollInvalidKey", "trollInvalidDigits", "trollInvalidDistance",
   "trollInvalidAccess", "trollInvalidSettings", "trollInvalidEffect", "trollNameConflict",
-  "trollCommandLimit", "trollSettingsChanged",
+  "trollCommandLimit", "trollSettingsChanged", "trollInvalidEmoji",
   "pollInvalid", "pollBusy", "pollBlocked", "pollUnavailable", "pollPermission", "pollClosed",
   "pollNameConflict", "pollCommandLimit", "screenHeightInvalid",
   "liveFeatureReplyFailed", "liveReactionFailed", "liveReviewUnavailable", "livePanicActive",

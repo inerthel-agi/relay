@@ -5,15 +5,15 @@ const vm = require("node:vm");
 const test = require("node:test");
 const gui = name => fs.readFileSync(path.join(__dirname, "../gui", name), "utf8");
 
-async function fixture(kind, seconds, hidden = false) {
+async function fixture(kind, seconds, hidden = false, emojis) {
   const calls = [], frames = [], payloads = [];
   const surface = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), hidden: true, className: "", children: [], append(node) { this.children.push(node); } };
   let now = 0;
   const window = {
-    __RELAY_GAME_EFFECT__: {kind, seconds, language: "fr-FR"},
+    __RELAY_GAME_EFFECT__: {kind, seconds, language: "fr-FR", emojis},
     __TAURI__: {core: {invoke: async (name, args) => { calls.push([name, args.phase]); payloads.push(args); }}},
   };
-  const doc = {hidden, documentElement: {}, getElementById: () => surface, createElement: () => ({textContent: "", getBoundingClientRect: () => ({ left: 200, top: 240, right: 600, bottom: 360 })})};
+  const doc = {hidden, documentElement: {}, getElementById: () => surface, createElement: () => ({textContent: "", style: {setProperty() {}}, getBoundingClientRect: () => ({ left: 200, top: 240, right: 600, bottom: 360 })})};
   const source = gui("game-effect.mjs").replace(/^import .*?;\s*/, "");
   const context = vm.createContext({ window, document:doc, performance:{now:()=>now}, requestAnimationFrame:cb=>frames.push(cb),
     loadLanguage:async language=>{assert.equal(language,"fr");return {trollCountdown:"Fermeture dans {seconds} s",trollConnectionLost:"Connexion perdue"};}
@@ -37,15 +37,21 @@ test("the private countdown acknowledges a painted foreground frame, counts down
   assert.deepEqual(hidden.calls,[["game_effect_ack","ready"]]);
 });
 
-test("ink, gentle emoji rain, and a silent localized connection alert stay inside their bounded private surface",async()=>{
-  for(const [kind,seconds] of [["ink",5],["rain",5],["lost",3]]) {
+test("ink, a dense emoji rain, a black screen and a silent localized connection alert stay inside their bounded private surface",async()=>{
+  for(const [kind,seconds] of [["ink",5],["rain",5],["lost",3],["black",15]]) {
     const f=await fixture(kind,seconds);f.window.beginRelayGameEffect();
     assert.equal(f.surface.className,kind);
-    if(kind==="rain") assert.equal(f.surface.children.length,8);
+    if(kind==="rain") assert.equal(f.surface.children.length,70);
     if(kind==="lost") assert.equal(f.surface.children[0].textContent,"Connexion perdue");
     f.frame(seconds*1000);assert.equal(f.surface.hidden,true);
   }
+  assert.equal((await fixture("rain",30)).surface.children.length,420,"a long rain stays as dense");
+  const pog="https://cdn.discordapp.com/emojis/123456789012345678.webp?size=128&animated=true";
+  const discord=await fixture("rain",5,false,[pog,"http://127.0.0.1/x.png"]);
+  assert.ok(discord.surface.children.every(drop=>drop.src===pog),"only Discord emoji images rain");
+  assert.match(gui("game-effect.html"),/img-src https:\/\/cdn\.discordapp\.com;/);
   const rejected=await fixture("custom",5);assert.equal(rejected.calls.length,0);
+  for(const [kind,seconds] of [["rain",31],["black",31]]) assert.equal((await fixture(kind,seconds)).calls.length,0);
   const css=gui("game-effect.css");assert.match(css,/prefers-reduced-motion: reduce/);
   assert.doesNotMatch(css,/infinite|steps\(/);
   assert.doesNotMatch(gui("game-effect.html")+gui("game-effect.mjs"),/<audio|new Audio|startDragging|SetForegroundWindow/i);

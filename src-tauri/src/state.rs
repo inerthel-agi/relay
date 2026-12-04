@@ -430,7 +430,8 @@ impl AppCore {
         let to_save = config.clone();
         tokio::task::spawn_blocking(move || store.save(&to_save)).await??;
         let previous = std::mem::replace(&mut *self.config.write().await, config.clone());
-        self.game_troll.settings_changed(config);
+        self.game_troll
+            .settings_changed(config, || self.outputs_paused());
         self.poll.settings_changed(&previous, config);
         if previous.screen.trace_accepted_images != config.screen.trace_accepted_images {
             self.image_check_trace

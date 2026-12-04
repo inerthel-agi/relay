@@ -111,7 +111,7 @@ The panel shows ready-to-copy **Browser Source URLs** (Outputs → OBS Browser S
 
 | Source | URL | Suggested size | Purpose |
 |---|---|---|---|
-| **Relay Visual** | `http://localhost:4590/obs/visual` | 1920×1080 | Images, GIFs, videos, stickers, message notification cards, YouTube jukebox |
+| **Relay Visual** | `http://localhost:4590/obs/visual` | 1920×1080 | Images, GIFs, videos, stickers, message notification cards, YouTube jukebox, Game Troll screen effects |
 | **Relay Audio** | `http://127.0.0.1:4590/obs/audio` | 1920×1080 | Discord audio files |
 | **Relay Reactions** | `http://127.0.0.1:4590/reactions` | 1920×1080 | Reaction sounds with optional image or GIF |
 
@@ -146,7 +146,7 @@ The pages have a transparent background and reconnect automatically if Relay res
 
 1. Connect the bot and select the Relay channel. On **Live → Live poll**, turn on **Enable live polls**.
 2. Enter a question, two to four distinct answers and a duration from 1 to 86,400 seconds. Select **Start a poll**. A server administrator can also start one with `/relay poll`. Relay checks the question and answers with the notification filters before posting them.
-3. Members vote with the buttons in the Relay channel. A later choice replaces their earlier vote. Relay Visual shows the countdown and totals without voter names. When voting ends, the winner, tie or no-votes result stays on OBS for ten seconds and remains in Discord.
+3. Members vote with the buttons in the Relay channel. A later choice replaces their earlier vote. Relay Visual and your notification window show the countdown and totals without voter names; in the window, a message card replaces the poll while it shows. When voting ends, the winner, tie or no-votes result stays on OBS for ten seconds and remains in Discord.
 
 One poll runs at a time. Pausing incoming posts prevents a new poll from starting. Panic or switching off polls closes voting and removes the buttons.
 
@@ -154,8 +154,8 @@ One poll runs at a time. Pausing incoming posts prevents a new poll from startin
 
 1. Open **Features → Game Troll** and enable it. Under **Allowed games**, choose **Add a game**, read the account warning and select the local game executable. Some online games forbid automated input and may sanction the account. Decide separately for each game.
 2. Enter allowed Discord channel IDs and role IDs. The requester needs an allowed role and must use an allowed channel. Empty lists deny access. Pick the effects, give them Discord names, and set each game's keys, weapon digits and relative mouse distances. Set cooldowns and select **Only while OBS is live** if needed. Save the settings.
-3. On **Live → Game Troll**, select **Arm for this session**, then bring the allowed game to the foreground. An authorized member can use `/relay troll` to request a configured effect. For ink, emoji rain and the silent connection alert, use borderless windowed mode so the game's window can show the effect.
-4. Use **Stop and disarm** or **Panic** to stop. Changing Game Troll settings also disarms it. Each launch starts disarmed. Roulette is a separate opt-in. Only roulette can send Alt+F4, after a visible five-second countdown. Panic cancels it. Closing the game can lose unsaved progress or count as leaving a match.
+3. On **Live → Game Troll**, select **Arm for this session**, then bring the allowed game to the foreground. To skip this step, turn on **Stay armed** on the Game Troll page: Relay then arms it at startup and keeps it armed when you save. Panic still disarms it. Turn on **Any full-screen game** to also troll a full-screen game that is not in your list, with standard keys (W A S D, Space, Escape, 1 to 3) and starting mouse distances; roulette never closes such a game. Under **Effects**, the emoji rain can use **Standard** emojis or **Discord** emojis: show your server's emojis and click up to 20, or paste `<:name:id>` codes from any server (with Nitro, type `\:emoji:` in Discord to copy one). With nothing picked, all your server's emojis rain. The page saves itself a moment after each change. An authorized member can use `/relay troll` to request a configured effect. Discord suggests only the effects that work in the allowed game in front (with its keys and mouse distances), plus screen effects and roulette; with no allowed game in front, it suggests every effect some allowed game can run. For ink, emoji rain and the silent connection alert, use borderless windowed mode so the game's window can show the effect.
+4. Use **Stop and disarm** or **Panic** to stop. Changing Game Troll settings also disarms it. Each launch starts disarmed. Roulette is a separate opt-in. Only roulette can close the game, after a visible five-second countdown. Panic cancels it. Relay then ends the game like Task Manager's **End task**, so the game's quit confirmation cannot stop it. Closing the game loses unsaved progress and can count as leaving a match.
 
 Run **both Relay and the game with standard user permissions**. Real keyboard and relative mouse actions use Windows `SendInput`. Letters and digits follow physical US QWERTY positions. For example, choose A for the key marked Q on French AZERTY. A focus change at the instant of delivery can send input to a different window. Relay cancels when it detects the change and tries to release its keys. After a forced exit, press and release any key that stays down. Automated checks use a simulated device. Actual input reception in a game remains unverified.
 

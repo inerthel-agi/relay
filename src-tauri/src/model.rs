@@ -447,4 +447,20 @@ pub enum RelayEvent {
     Appearance(InterfacePreferences),
     /// Panic button state; outputs ignore it, the panel and tray show it.
     OutputsPaused(bool),
+    /// A Game Troll screen effect, mirrored on OBS: a game capture never shows Relay's popup.
+    GameEffect(GameEffectEvent),
+    /// Ends the mirrored Game Troll effect with this id.
+    GameEffectEnd(u64),
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameEffectEvent {
+    pub id: u64,
+    pub kind: &'static str,
+    pub seconds: u8,
+    /// Fixed localized words for the alert and the countdown (with `{seconds}`).
+    pub text: &'static str,
+    /// Discord emoji images for the emoji rain; empty draws the standard emojis.
+    pub emojis: Vec<String>,
 }
