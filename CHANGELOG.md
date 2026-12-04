@@ -24,20 +24,28 @@ This changelog is maintained in English. Interface translations are maintained i
 - **Jump** now keeps jumping for its set duration (twice a second) instead of jumping once. Raise its duration on the Game Troll page to jump longer.
 - **Game Troll durations** now go up to 30 seconds for every effect (the black screen still lasts at least 5).
 - The **emoji rain** can use **Discord** emojis: pick up to 20 from your server, or paste `<:name:id>` codes from any server. With none picked, all your server's emojis rain, on screen and on Relay Visual.
+- The **Windows media widget's anchor** now also moves its window to that corner of your screen, like the notifications, instead of leaving it where it was dragged. "Current placement" keeps it where you dragged it. New setups and **Reset** start in the top right corner; a saved anchor is kept.
 - The **Game Troll page saves itself** a moment after each change; the Save and Cancel buttons are gone. A change made elsewhere in the meantime reloads the saved values.
+- **Any server member can start a live poll** with `/relay poll`, not only administrators. Blocked members still cannot, and the question and answers still pass the notification filters. Staff and trusted members skip the AI watch's member checks, as for their messages.
+- **Stickers and small images show at once.** A Discord sticker or a still image up to 512×512 px no longer waits behind a long video or song: it shows straight away on Relay Visual, beside the media playing, for the sticker duration (8 s by default). The **Windows media widget** now shows them too: over the whole widget when nothing plays, or in its top-left corner over a media. Larger images, GIFs and a small image that carries the message text still wait their turn as media.
 - The **live poll** now also shows in your own notification window, not only on Relay Visual. A message card takes its place while it shows, then the poll comes back.
 - Alt-tabbing out of the game no longer stops a running screen effect. It keeps its full duration on OBS and stays behind your other window until you return. The close countdown still stops if the game leaves the foreground.
 
 #### Fixed
 
+- Under a narrow media, such as a phone screenshot, the sender's name was cut to a few letters. The card under it is now at least wide enough for the name, and a long name wraps instead of being cut.
 - A screen effect that ran its full time could be reported as "Game Troll unavailable" when Windows hid it a few milliseconds before Relay's own end time, or when its last check ran as it closed.
 - A shake set to 1, 3 or 5 seconds always failed at its last jolt. It now completes.
+- On Relay Visual, a Game Troll screen effect such as the black screen covered the notifications, media and stickers that arrived during it. The effect now sits under them, so viewers see both.
+- In a game that recentres a free cursor, such as Minecraft, look, U-turn, spin and shake often stopped with "An allowed game must be in the foreground." when you moved the mouse or the game had not recentred the cursor yet. Relay now waits up to 50 ms for the cursor to come back and checks again from where it is, before giving up. Every check still applies.
+- Discord showed "This command is outdated" on `/relay` after each Relay start or settings save, because Relay registered the commands again every time. It now registers them only when they change.
 - A Game Troll effect longer than 6 seconds (10 for a screen effect) was cut short and reported as cancelled. It now runs for its full duration.
 - Look, U-turn, spin and shake now run while you hold Shift, Ctrl or Alt (sprinting or crouching), because they only move the mouse. Key effects and the mouse wheel still wait until those keys are released.
 - **Mouse effects turn as far as set.** Look, U-turn and spin now move the camera smoothly over a fraction of a second instead of in one jump that games could cut short, and the distances go up to 12,500. The turn distance is a U-turn (half a turn); spin repeats it every half second. A game that holds the cursor inside its own window, as GTA V does, no longer stops a turn, look or shake when the cursor reaches the window edge: Windows keeps the cursor there while the camera keeps turning. In a test, GTA V needed about 7,200 for a U-turn, which is now its standard value. Relay does not change distances you already saved: raise them on the Game Troll page.
 
 #### Security
 
+- `/relay troll` suggestions, which follow the game you play, now show only to members allowed to troll in that channel.
 - Roulette now closes the game like Task Manager's **End task** instead of sending Alt+F4, so a game's quit confirmation can no longer keep it open. It still needs the full five-second countdown, which Panic cancels. Unsaved progress is lost. Keys held while playing no longer cancel the countdown.
 
 ## [1.6.0] - 2026-12-04

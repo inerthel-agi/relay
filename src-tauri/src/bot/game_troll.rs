@@ -38,13 +38,41 @@ fn suggestions(core: &AppCore, typed: &str, locale: &str) -> Vec<(String, &'stat
         .collect()
 }
 
+/// Suggestions follow the game in front, so only a member who may troll sees them.
+fn may_suggest(cfg: &AppConfig, user: u64, channel: &str, roles: Option<&[String]>) -> bool {
+    roles.is_some_and(|roles| cfg.game_troll.authorize(channel, roles))
+        && !cfg.moderation.blocked_user_ids.contains(&user.to_string())
+}
+
 pub(crate) async fn handle_autocomplete(
     core: &Arc<AppCore>,
     http: &Http,
     request: &CommandInteraction,
 ) {
+    let roles = request
+        .member
+        .as_deref()
+        .filter(|_| request.guild_id.is_some() && !request.user.bot)
+        .map(|member| {
+            member
+                .roles
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        });
+    let allowed = may_suggest(
+        &*core.config.read().await,
+        request.user.id.get(),
+        &request.channel_id.to_string(),
+        roles.as_deref(),
+    );
     let typed = request.data.autocomplete().map_or("", |o| o.value);
-    let response = suggestions(core, typed, &request.locale)
+    let offered = if allowed {
+        suggestions(core, typed, &request.locale)
+    } else {
+        Vec::new()
+    };
+    let response = offered
         .into_iter()
         .fold(CreateAutocompleteResponse::new(), |r, (name, id)| {
             r.add_string_choice(name, id)
@@ -200,6 +228,17 @@ mod tests {
         );
         assert_eq!(choice(&core, &typed("Jump")), None, "not offered: no key");
         assert_eq!(choice(&core, &typed("ink on")), None);
+
+        // Only a member allowed to troll sees the suggestions.
+        let mut cfg = core.config.read().await.clone();
+        let role = ["100000000000001133".to_owned()];
+        let channel = "100000000000001144";
+        assert!(may_suggest(&cfg, 5, channel, Some(&role)));
+        assert!(!may_suggest(&cfg, 5, channel, None), "not a guild member");
+        assert!(!may_suggest(&cfg, 5, "100000000000009999", Some(&role)));
+        assert!(!may_suggest(&cfg, 5, channel, Some(&[])));
+        cfg.moderation.blocked_user_ids.push("5".into());
+        assert!(!may_suggest(&cfg, 5, channel, Some(&role)), "blocked user");
     }
 
     #[test]

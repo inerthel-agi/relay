@@ -1064,6 +1064,15 @@ pub(super) fn hide_popup(popup: HWND, id: u64) {
     }
 }
 
+/// Every refused mouse check reports "trollForeground": the log says which one refused.
+#[cfg(not(test))]
+pub(super) fn noted(ok: bool, reason: impl std::fmt::Display) -> bool {
+    if !ok {
+        crate::app_log::info(format_args!("Game Troll mouse check refused: {reason}"));
+    }
+    ok
+}
+
 #[cfg(not(test))]
 fn cursor() -> Option<(i32, i32)> {
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -1072,7 +1081,7 @@ fn cursor() -> Option<(i32, i32)> {
     Some((point.x, point.y))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MotionProfile {
     Bounded(i32),
     Clip((i32, i32, i32, i32)),
@@ -1169,42 +1178,107 @@ pub(super) struct PointerProof {
 
 #[cfg(not(test))]
 impl PointerProof {
+    fn over(self, target: &Target) -> Result<(), String> {
+        let now = cursor();
+        if now != Some(self.start) {
+            return Err(format!(
+                "the cursor moved from {:?} to {now:?} between the check and the input",
+                self.start
+            ));
+        }
+        if window_at(target, self.start) != Some(self.hover) {
+            return Err("another window came under the cursor".into());
+        }
+        Ok(())
+    }
+
+    fn unchanged(self, target: &Target) -> Result<(), String> {
+        if !self
+            .profile
+            .is_none_or(|profile| bounds(target).and_then(motion_profile) == Some(profile))
+        {
+            return Err("the mouse speed or cursor clip changed".into());
+        }
+        if game_child_thread(target.hwnd, target.pid, self.hover.0) != Some(self.hover.1) {
+            return Err("the game window under the cursor changed".into());
+        }
+        self.over(target)
+    }
+
     pub(super) fn still_over(self, target: &Target) -> bool {
-        cursor() == Some(self.start) && window_at(target, self.start) == Some(self.hover)
+        self.over(target)
+            .map_err(|reason| noted(false, reason))
+            .is_ok()
     }
 
     pub(super) fn current(self, target: &Target) -> bool {
-        self.profile
-            .is_none_or(|profile| bounds(target).and_then(motion_profile) == Some(profile))
-            && game_child_thread(target.hwnd, target.pid, self.hover.0) == Some(self.hover.1)
-            && self.still_over(target)
+        self.unchanged(target)
+            .map_err(|reason| noted(false, reason))
+            .is_ok()
+    }
+}
+
+/// A free cursor, as in Minecraft, moves with the player and the game recentres it once a frame,
+/// so a pointer check can fail for a moment. Every check runs again from where the cursor is now
+/// until one passes or this time runs out.
+const RECHECK_MS: u64 = 50;
+
+/// Runs `attempt` until it passes, waiting `pause` between tries, and gives up with the last
+/// refusal once `limit` has passed.
+fn until_passes<T>(
+    limit: std::time::Duration,
+    pause: std::time::Duration,
+    mut attempt: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match attempt() {
+            Err(_) if std::time::Instant::now() < deadline => std::thread::sleep(pause),
+            done => return done,
+        }
     }
 }
 
 #[cfg(not(test))]
 pub(super) fn checked_pointer(target: &Target, dx: i32, dy: i32) -> Option<PointerProof> {
-    let rect = bounds(target)?;
-    let start = cursor()?;
-    let hover = window_at(target, start)?;
+    until_passes(
+        std::time::Duration::from_millis(RECHECK_MS),
+        std::time::Duration::from_millis(2),
+        || pointer_once(target, dx, dy),
+    )
+    .map_err(|reason| noted(false, reason))
+    .ok()
+}
+
+#[cfg(not(test))]
+fn pointer_once(target: &Target, dx: i32, dy: i32) -> Result<PointerProof, String> {
+    let rect = bounds(target).ok_or("the game window has no size")?;
+    let start = cursor().ok_or("the cursor position is unavailable")?;
+    let hover = window_at(target, start)
+        .ok_or_else(|| format!("the cursor at {start:?} is not over the game"))?;
     if game_child_thread(target.hwnd, target.pid, hover.0) != Some(hover.1) {
-        return None;
+        return Err("the cursor is over another game window".into());
     }
     let profile = if dx == 0 && dy == 0 {
         None
     } else {
-        Some(motion_profile(rect)?)
+        Some(motion_profile(rect).ok_or("the mouse speed or cursor clip is unreadable")?)
     };
     let budget = std::time::Instant::now();
     let mut previous = hover;
+    let stop = std::cell::Cell::new(None);
     let owns = |x: i32, y: i32| {
         if budget.elapsed() > std::time::Duration::from_millis(100) {
+            stop.set(Some("checking the path took over 100 ms"));
             return false;
         }
         let Some(hit) = window_at(target, (x, y)) else {
+            stop.set(Some("the path crosses another window"));
             return false;
         };
         if hit != previous {
             if game_child_thread(target.hwnd, target.pid, hit.0) != Some(hit.1) {
+                stop.set(Some("the path crosses another game window"));
                 return false;
             }
             previous = hit;
@@ -1218,12 +1292,23 @@ pub(super) fn checked_pointer(target: &Target, dx: i32, dy: i32) -> Option<Point
         profile.unwrap_or(MotionProfile::Bounded(1)),
         owns,
     );
+    if !allowed {
+        return Err(format!(
+            "{} (cursor {start:?}, move {dx},{dy}, {:?}, game {rect:?})",
+            stop.get().unwrap_or("the path leaves the game area"),
+            profile.unwrap_or(MotionProfile::Bounded(1)),
+        ));
+    }
     let proof = PointerProof {
         start,
         hover,
         profile,
     };
-    (allowed && proof.current(target) && current_window(target)).then_some(proof)
+    proof.unchanged(target)?;
+    if !current_window(target) {
+        return Err("the game window changed".into());
+    }
+    Ok(proof)
 }
 
 #[cfg(not(test))]
@@ -1728,5 +1813,27 @@ mod tests {
             motion_endpoint((0, 0, u32::MAX, 500), (i32::MAX, 20), (1, 0)),
             None
         );
+    }
+
+    #[test]
+    fn a_pointer_check_runs_again_until_the_game_recentres_the_cursor_then_gives_up() {
+        use std::time::Duration;
+        let tries = std::cell::Cell::new(0);
+        let passes_third = until_passes(Duration::from_millis(RECHECK_MS), Duration::ZERO, || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 3 {
+                Err(format!("moved {}", tries.get()))
+            } else {
+                Ok(tries.get())
+            }
+        });
+        assert_eq!(passes_third, Ok(3));
+        tries.set(0);
+        let never = until_passes(Duration::from_millis(5), Duration::from_millis(1), || {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(format!("moved {}", tries.get()))
+        });
+        assert_eq!(never, Err(format!("moved {}", tries.get())));
+        assert!(tries.get() > 1);
     }
 }

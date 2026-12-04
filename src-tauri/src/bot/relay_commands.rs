@@ -170,7 +170,25 @@ async fn publish_relay_schema(
     config: &AppConfig,
     input: bool,
 ) -> Result<()> {
-    let result = Command::set_global_commands(http, super::featured::commands(config, input)).await;
+    let commands = super::featured::commands(config, input);
+    // Each overwrite makes Discord clients reject their cached copy as "outdated",
+    // so an unchanged schema (same bot, same body) is not sent again, even after a restart.
+    // shortcut: commands deleted outside Relay come back only once the schema changes.
+    let published = format!(
+        "{}\n{}",
+        http.application_id().map_or(0, |id| id.get()),
+        sorted_keys(serde_json::to_value(&commands)?)
+    );
+    let cache = core.data_directory.join("relay-commands.json");
+    let unchanged = std::fs::read_to_string(&cache).is_ok_and(|saved| saved == published);
+    let result = if unchanged {
+        Ok(Vec::new())
+    } else {
+        Command::set_global_commands(http, commands).await
+    };
+    if result.is_ok() && !unchanged {
+        let _ = std::fs::write(&cache, &published);
+    }
     core.set_alert(
         "commandSchema",
         result
@@ -183,6 +201,25 @@ async fn publish_relay_schema(
     core.deferred_troll_schema
         .send_replace(config.game_troll.omits_input_choices(input));
     Ok(())
+}
+
+/// Localizations are hash maps: sort keys so the same schema always reads the same.
+fn sorted_keys(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<_> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k, sorted_keys(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted_keys).collect()),
+        other => other,
+    }
 }
 
 pub async fn sync_relay_command_schema(core: &Arc<AppCore>, config: &AppConfig) -> Result<()> {
@@ -1348,6 +1385,22 @@ mod input_schema_tests {
             .await
             .unwrap();
         assert!(requests.try_recv().is_err());
+
+        let latest = core.config.read().await.clone();
+        publish_relay_schema(&core, &http, &latest, true)
+            .await
+            .unwrap();
+        assert!(
+            requests.try_recv().is_err(),
+            "an unchanged schema is not registered again"
+        );
+        publish_relay_schema(&core, &http, &latest, false)
+            .await
+            .unwrap();
+        assert!(
+            requests.try_recv().is_ok(),
+            "a changed schema is registered"
+        );
         task.abort();
     }
 }

@@ -85,29 +85,29 @@ test("sticker output identifies itself and accepts isolated tests", () => {
   assert.equal(elements["#sticker"].src, "");
   socket.emit("message", JSON.stringify({
     type: "stageClock",
-    payload: { mediaBusy: true, musicBusy: false, notificationBusy: false },
+    payload: { mediaBusy: false, musicBusy: false, notificationBusy: false, stickerBusy: true },
   }));
   assert.equal(elements["#sticker"].src, "/overlay-assets/relay-radar.png");
   assert.equal(elements["#sticker"].alt, "Relay sticker test");
 });
 
-test("the skip shortcut ends the sticker on screen and releases the media stage", () => {
+test("the skip shortcut ends the sticker on screen and releases its stage place", () => {
   const { elements, socket } = createHarness();
   const sticker = (name) => ({ type: "sticker", payload: { name, format: "png", url: `/stickers/${name}.png` } });
   socket.emit("message", JSON.stringify(sticker("first")));
   socket.emit("message", JSON.stringify(sticker("second")));
-  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: true } }));
+  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { stickerBusy: true } }));
   assert.equal(elements["#sticker"].alt, "first");
   const before = socket.sent.length;
 
   socket.emit("message", JSON.stringify({ type: "skip" }));
   // The first sticker is gone and the stage is released.
   assert.equal(elements["#sticker"].src, "");
-  assert.deepEqual(socket.sent.slice(before).map((message) => message.payload), [{ lane: "media", busy: false }]);
+  assert.deepEqual(socket.sent.slice(before).map((message) => message.payload), [{ lane: "sticker", busy: false }]);
   // Once the server confirms, the page claims the stage for the next sticker.
-  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: false } }));
-  assert.deepEqual(socket.sent.at(-1).payload, { lane: "media", busy: true });
-  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: true } }));
+  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { stickerBusy: false } }));
+  assert.deepEqual(socket.sent.at(-1).payload, { lane: "sticker", busy: true });
+  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { stickerBusy: true } }));
   assert.equal(elements["#sticker"].alt, "second");
 });
 
@@ -150,11 +150,21 @@ test("only a loaded Discord sticker acknowledges display, never its fallback", (
     socket.emit("message", JSON.stringify({ type: "sticker", payload: {
       format: "png", name: "Sample", url: "/sample.png", displayTicket: 55,
     } }));
-    socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: true } }));
+    socket.emit("message", JSON.stringify({ type: "stageClock", payload: { stickerBusy: true } }));
     const acks = () => socket.sent.filter(({ type }) => type === "mediaDisplayed");
     assert.deepEqual(acks(), []);
     if (loaded) elements["#sticker"].onload();
     else elements["#sticker"].onerror();
     assert.deepEqual(acks(), loaded ? [{ type: "mediaDisplayed", payload: 55 }] : []);
   }
+});
+
+test("a sticker shows at once while media or music plays", () => {
+  const { elements, socket } = createHarness();
+  socket.emit("message", JSON.stringify({ type: "musicPlay", payload: {} }));
+  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: true, musicBusy: true } }));
+  socket.emit("message", JSON.stringify({ type: "sticker", payload: { name: "now", format: "png", url: "/now.png" } }));
+  assert.deepEqual(socket.sent.at(-1).payload, { lane: "sticker", busy: true });
+  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: true, musicBusy: true, stickerBusy: true } }));
+  assert.equal(elements["#sticker"].alt, "now");
 });

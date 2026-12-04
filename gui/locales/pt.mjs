@@ -156,7 +156,7 @@ export default {
   "pollBusy": "Já há uma enquete em andamento.",
   "pollBlocked": "Os filtros de notificações retiveram esta enquete.",
   "pollUnavailable": "O Relay não conseguiu publicar ou atualizar a enquete no Discord.",
-  "pollPermission": "Somente um administrador do servidor pode iniciar uma enquete aqui.",
+  "pollPermission": "As enquetes só podem ser iniciadas no servidor do canal do Relay.",
   "pollVoteSaved": "Seu voto foi salvo.",
   "pollClosed": "A votação foi encerrada.",
   "pollWinner": "Vencedor",

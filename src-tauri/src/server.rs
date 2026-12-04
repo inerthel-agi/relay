@@ -202,12 +202,14 @@ struct StageClockState {
     /// lagged WebSocket cannot leave notifications blocked forever.
     music_busy: bool,
     notification_busy: bool,
+    sticker_busy: bool,
 }
 
 #[derive(Default)]
 struct StageClockCounts {
     media_busy: usize,
     notification_busy: usize,
+    sticker_busy: usize,
     music_busy: bool,
 }
 
@@ -223,6 +225,7 @@ struct MusicClockState {
 enum StageLane {
     Media,
     Notification,
+    Sticker,
 }
 
 #[derive(Debug, Deserialize)]
@@ -791,7 +794,8 @@ async fn handle_socket(
                         screen_poll_enabled = config.screen.poll_enabled;
                     }
                     Ok(RelayEvent::MediaExpired(ticket)) => {
-                        let owns = claimed_ticket == Some(ticket) && reported_stage_lane == Some(StageLane::Media);
+                        let owns = claimed_ticket == Some(ticket)
+                            && matches!(reported_stage_lane, Some(StageLane::Media | StageLane::Sticker));
                         // Only the old page still claiming this ticket gets its legacy Skip.
                         let expiry = if handles_deadlines {
                             Some(RelayEvent::MediaExpired(ticket))
@@ -804,7 +808,9 @@ async fn handle_socket(
                         if media_ticket == Some(ticket) { media_ticket = None; }
                         if owns {
                             claimed_ticket = None;
-                            apply_stage_clock_report(&state, StageLane::Media, false, &mut reported_stage_lane);
+                            if let Some(lane) = reported_stage_lane {
+                                apply_stage_clock_report(&state, lane, false, &mut reported_stage_lane);
+                            }
                             if let Some(source) = tracked_clock_source {
                                 release_output_lease(&state, source, &mut reported_busy);
                             }
@@ -952,7 +958,7 @@ async fn handle_socket(
                                     report.busy,
                                     &mut reported_stage_lane,
                                 );
-                                if granted && report.lane == StageLane::Media {
+                                if granted && report.lane != StageLane::Notification {
                                     claimed_ticket = if report.busy { media_ticket } else { None };
                                 }
                                 sync_stage_scheduler(&state).await;
@@ -968,10 +974,12 @@ async fn handle_socket(
                                                 "mediaBusy": clock.media_busy,
                                                 "musicBusy": clock.music_busy,
                                                 "notificationBusy": clock.notification_busy,
+                                                "stickerBusy": clock.sticker_busy,
                                                 "granted": false,
                                                 "lane": match report.lane {
                                                     StageLane::Media => "media",
                                                     StageLane::Notification => "notification",
+                                                    StageLane::Sticker => "sticker",
                                                 },
                                             }
                                         }),
@@ -1340,6 +1348,7 @@ fn stage_clock_state(state: &RelayServerState) -> StageClockState {
         media_busy: counts.media_busy > 0,
         music_busy: counts.music_busy,
         notification_busy: counts.notification_busy > 0,
+        sticker_busy: counts.sticker_busy > 0,
     }
 }
 
@@ -1348,7 +1357,12 @@ async fn sync_stage_scheduler(state: &RelayServerState) {
     state
         .core
         .stage_scheduler
-        .stage_state(clock.media_busy, clock.music_busy, clock.notification_busy)
+        .lanes_state(
+            clock.media_busy,
+            clock.music_busy,
+            clock.notification_busy,
+            clock.sticker_busy,
+        )
         .await;
 }
 
@@ -1509,22 +1523,15 @@ fn apply_stage_clock_report(
         if *reported_lane == Some(lane) {
             return true;
         }
-        // Media and YouTube never overlap; text cards have their own place.
+        // Media and YouTube never overlap; text cards and stickers have their own place.
         if lane == StageLane::Media && counts.music_busy {
             return false;
         }
         if let Some(previous) = reported_lane.take() {
-            match previous {
-                StageLane::Media => adjust_count(&mut counts.media_busy, -1),
-                StageLane::Notification => adjust_count(&mut counts.notification_busy, -1),
-            }
+            adjust_count(lane_count(&mut counts, previous), -1);
         }
-        match lane {
-            StageLane::Media => counts.media_busy = counts.media_busy.saturating_add(1),
-            StageLane::Notification => {
-                counts.notification_busy = counts.notification_busy.saturating_add(1)
-            }
-        }
+        let count = lane_count(&mut counts, lane);
+        *count = count.saturating_add(1);
         *reported_lane = Some(lane);
     } else {
         let Some(previous) = *reported_lane else {
@@ -1533,15 +1540,20 @@ fn apply_stage_clock_report(
         if previous != lane {
             return true;
         }
-        match previous {
-            StageLane::Media => adjust_count(&mut counts.media_busy, -1),
-            StageLane::Notification => adjust_count(&mut counts.notification_busy, -1),
-        }
+        adjust_count(lane_count(&mut counts, previous), -1);
         *reported_lane = None;
     }
     drop(counts);
     broadcast_stage_clock(state);
     true
+}
+
+fn lane_count(counts: &mut StageClockCounts, lane: StageLane) -> &mut usize {
+    match lane {
+        StageLane::Media => &mut counts.media_busy,
+        StageLane::Notification => &mut counts.notification_busy,
+        StageLane::Sticker => &mut counts.sticker_busy,
+    }
 }
 
 fn output_sources(source: OutputSource) -> &'static [OutputSource] {

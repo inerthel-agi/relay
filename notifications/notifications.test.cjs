@@ -100,7 +100,7 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
     "#notification-move-label": { textContent: "" },
     ".notification-stage": { style: {} },
   };
-  for (const id of ["up-next","up-next-count","up-next-avatars","screen-poll","poll-question","poll-answers","poll-total","poll-clock","poll-result","game-effect"]) {
+  for (const id of ["up-next","up-next-count","up-next-avatars","screen-poll","poll-question","poll-answers","poll-total","poll-clock","poll-result"]) {
     elements["#" + id] = { hidden: true, textContent: "", children: [], style: { setProperty() {} },
       replaceChildren() { this.children = []; }, append(...nodes) { this.children.push(...nodes); } };
   }
@@ -1413,46 +1413,4 @@ test("an opted-in Game Troll receipt works independently of ordinary OBS notific
   assert.ok(elements["#notification"].classList.contains("is-visible"));
   send("config",{notificationsObsEnabled:true,gameTrollEnabled:false});
   assert.equal(elements["#notification"].classList.contains("is-visible"),false);
-});
-
-test("Relay Visual repeats a Game Troll screen effect, which a game capture cannot show", () => {
-  const { elements,socket }=createHarness("obs");
-  const effect=elements["#game-effect"];
-  const send=(type,payload)=>socket.emit("message",JSON.stringify({type,payload}));
-  send("config",{gameTrollEnabled:true});
-  send("gameEffect",{id:3,kind:"countdown",seconds:5,text:"Closing in {seconds}"});
-  assert.equal(effect.hidden,false);
-  assert.equal(effect.className,"game-effect game-effect--countdown");
-  assert.equal(effect.children[0].textContent,"Closing in 5");
-  send("gameEffectEnd",2);
-  assert.equal(effect.hidden,false,"another effect's end is ignored");
-  send("gameEffectEnd",3);
-  assert.equal(effect.hidden,true);
-  assert.equal(effect.children.length,0);
-  send("gameEffect",{id:4,kind:"rain",seconds:5,text:""});
-  assert.equal(effect.children.length,70);
-  assert.ok(effect.children[0].textContent,"standard emojis by default");
-  send("gameEffect",{id:10,kind:"rain",seconds:30,text:""});
-  assert.equal(effect.children.length,420,"a long rain stays as dense");
-  const pog="https://cdn.discordapp.com/emojis/123456789012345678.webp?size=128&animated=false";
-  send("gameEffect",{id:8,kind:"rain",seconds:5,text:"",emojis:[pog,"https://example.invalid/x.png"]});
-  assert.ok(effect.children.every(drop=>drop.src===pog),"only Discord emoji images rain");
-  send("gameEffect",{id:9,kind:"rain",seconds:5,text:"",emojis:["https://example.invalid/x.png"]});
-  assert.ok(effect.children.every(drop=>!drop.src&&drop.textContent),"a foreign image falls back to standard emojis");
-  send("clear");
-  assert.equal(effect.hidden,true);
-  for (const bad of [{id:5,kind:"black",seconds:31},{id:5,kind:"rain",seconds:31},{id:5,kind:"video",seconds:2},{kind:"ink",seconds:2}]) {
-    send("gameEffect",bad);
-    assert.equal(effect.hidden,true,JSON.stringify(bad));
-  }
-  send("gameEffect",{id:6,kind:"black",seconds:15,text:""});
-  assert.equal(effect.hidden,false);
-  send("config",{gameTrollEnabled:false});
-  assert.equal(effect.hidden,true);
-  send("gameEffect",{id:7,kind:"ink",seconds:2,text:""});
-  assert.equal(effect.hidden,true,"off when Game Troll is off");
-  const widget=createHarness("widget");
-  widget.socket.emit("message",JSON.stringify({type:"config",payload:{gameTrollEnabled:true}}));
-  widget.socket.emit("message",JSON.stringify({type:"gameEffect",payload:{id:8,kind:"black",seconds:5,text:""}}));
-  assert.equal(widget.elements["#game-effect"].hidden,true,"never on the Windows widget");
 });

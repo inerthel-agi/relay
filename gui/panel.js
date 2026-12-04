@@ -912,7 +912,7 @@ async function persistOutputGeometry(target) {
 
 function setOutputGeometryDefaults(target) {
   const card = outputGeometryGridElement.querySelector(`[data-geometry-target="${target}"]`);
-  card.querySelector("[data-output-anchor]").value = "legacy";
+  card.querySelector("[data-output-anchor]").value = target === "mediaWidget" ? "topRight" : "legacy";
   for (const input of $$('[data-geometry-field]', card)) {
     input.value = ({ contentScale: "100", maxSize: "100", marginX: "12", marginY: "16" })[input.dataset.geometryField] || "0";
   }

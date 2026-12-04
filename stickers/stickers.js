@@ -17,8 +17,7 @@ let currentSticker;
 let displayTimer;
 let loadWatchdog;
 let socket;
-let mediaBusy = false;
-let musicActive = false;
+let stickerBusy = false;
 let reportedMediaStageBusy = false;
 let mediaStageClaimPending = false;
 let lastStageClockPayload = {};
@@ -27,9 +26,9 @@ function queueLimit() {
   return 50;
 }
 
+// Stickers have their own place on screen: they never wait for media or music.
 function stageBlocked() {
-  return (mediaBusy && !mediaStageClaimPending && !currentSticker)
-    || musicActive;
+  return stickerBusy && !mediaStageClaimPending && !currentSticker;
 }
 
 function stickerSource(sticker) {
@@ -46,7 +45,7 @@ function syncMediaStageBusy() {
   reportedMediaStageBusy = busy;
   socket.send(JSON.stringify({
     type: "stageClock",
-    payload: { lane: "media", busy },
+    payload: { lane: "sticker", busy },
   }));
 }
 
@@ -117,15 +116,12 @@ function beginCurrentSticker() {
 
 function resolveMediaStageClaim() {
   if (!mediaStageClaimPending) return;
-  if (
-    (lastStageClockPayload.granted === false && lastStageClockPayload.lane === "media")
-    || musicActive
-  ) {
+  if (lastStageClockPayload.granted === false && lastStageClockPayload.lane === "sticker") {
     mediaStageClaimPending = false;
     reportedMediaStageBusy = false;
     return;
   }
-  if (!mediaBusy) return;
+  if (!stickerBusy) return;
   mediaStageClaimPending = false;
   beginCurrentSticker();
 }
@@ -162,10 +158,7 @@ function interruptStickerPlayback() {
 
 function applyStageClock(payload = {}) {
   lastStageClockPayload = payload && typeof payload === "object" ? payload : {};
-  mediaBusy = Boolean(payload.mediaBusy);
-  if (Object.prototype.hasOwnProperty.call(payload, "musicBusy")) {
-    musicActive = Boolean(payload.musicBusy);
-  }
+  stickerBusy = Boolean(payload.stickerBusy);
   resolveMediaStageClaim();
   if (!stageBlocked() && !currentSticker && !mediaStageClaimPending) playNext();
 }
@@ -207,13 +200,8 @@ function handleMessage(event) {
     }
   } else if (message.type === "stageClock") {
     applyStageClock(message.payload);
-  } else if (message.type === "musicPlay") {
-    musicActive = true;
-  } else if (message.type === "musicIdle") {
-    musicActive = false;
-    if (!stageBlocked()) playNext();
   } else if (message.type === "skip") {
-    // The skip shortcut also ends a sticker, which releases the media stage.
+    // The skip shortcut also ends a sticker, which releases its stage place.
     finishCurrent();
   } else if (message.type === "clear") {
     clearStickers();
@@ -231,8 +219,7 @@ function connect() {
   socket.addEventListener("message", handleMessage);
   socket.addEventListener("close", () => {
     interruptStickerPlayback();
-    mediaBusy = false;
-    musicActive = false;
+    stickerBusy = false;
     mediaStageClaimPending = false;
     reportedMediaStageBusy = false;
     reconnect.closed();

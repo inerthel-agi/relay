@@ -146,6 +146,8 @@ window.setWidgetLocked(widgetParameters.get("locked") === "1");
 const FADE_DURATION_MS = 320;
 const FALLBACK_AVATAR = "/overlay-assets/relay-radar.png";
 const VIDEO_COMPOSITOR_INSET_PX = 4;
+/** Card under a narrow (portrait) media: room for the avatar and a name. */
+const MIN_CREDIT_WIDTH_PX = 240;
 const VISUAL_MEDIA_KINDS = new Set(["image", "gif", "video"]);
 const queue = [];
 
@@ -1149,11 +1151,22 @@ function fitVisualToViewport(element, width, height, insetPx = 0) {
   element.style.height = layout.height + "px";
   element.style.top = layout.centerY + "px";
   element.style.left = (layout.left + layout.displayedWidth / 2) + "px";
-  // Glued to the media's bottom edge, at its width.
+  // Glued to the media's bottom edge, at its width. A narrow media gets a
+  // wider card so the name fits: centred under it, or flush with the media
+  // edge nearest the screen edge, and always on screen.
+  const creditWidth = Math.min(window.innerWidth / scale, Math.max(layout.displayedWidth / scale, MIN_CREDIT_WIDTH_PX));
+  const shownWidth = creditWidth * scale;
+  const fits = (left) => left >= 0 && left + shownWidth <= window.innerWidth;
+  const creditLeft = [
+    layout.left + (layout.displayedWidth - shownWidth) / 2,
+    layout.left + layout.displayedWidth - shownWidth,
+    layout.left,
+  ].find(fits) ?? Math.max(0, window.innerWidth - shownWidth);
   element.classList.toggle("has-credit", !creditElement.hidden);
-  creditElement.style.left = layout.left + "px";
+  creditElement.classList.toggle("is-wider", shownWidth > layout.displayedWidth + 0.5);
+  creditElement.style.left = creditLeft + "px";
   creditElement.style.top = layout.bottom + "px";
-  creditElement.style.width = (layout.displayedWidth / scale) + "px";
+  creditElement.style.width = creditWidth + "px";
 }
 
 // The OBS /youtube page (and its panel preview) has its own size and place.
@@ -1721,6 +1734,130 @@ function applyReactionDucking(playback) {
 }
 
 
+let outputsPaused = false;
+// Game Troll draws its screen effects in a popup over the game, which an OBS game capture
+// never shows. Relay Visual repeats them for viewers (same look as gui/game-effect.css), in
+// its lowest layer (the YouTube page), so media, stickers and notifications stay on top.
+const gameEffectLayer = relayMode === "youtube" && !isWidgetWindow && !isPreview;
+const gameEffectElement = document.querySelector("#game-effect");
+const gameEffectKinds = ["ink", "rain", "lost", "countdown", "black"];
+let gameEffectId;
+let gameEffectTimer;
+
+function endGameEffect(id) {
+  if (id !== undefined && id !== gameEffectId) return;
+  gameEffectId = undefined;
+  window.clearTimeout(gameEffectTimer);
+  if (!gameEffectElement) return;
+  gameEffectElement.hidden = true;
+  gameEffectElement.className = "game-effect";
+  gameEffectElement.replaceChildren();
+}
+
+function showGameEffect(effect) {
+  if (!gameEffectLayer || !gameEffectElement || outputsPaused || !config.gameTrollEnabled
+    || !gameEffectKinds.includes(effect?.kind) || !Number.isSafeInteger(effect.id)
+    || !Number.isInteger(effect.seconds) || effect.seconds < 1
+    || effect.seconds > 30) return;
+  endGameEffect();
+  gameEffectId = effect.id;
+  gameEffectElement.className = "game-effect game-effect--" + effect.kind;
+  const end = Date.now() + effect.seconds * 1000;
+  if (effect.kind === "rain") {
+    // Same Discord emoji images as the popup over the game; anything else falls back to the standard set.
+    const discordEmoji = /^https:\/\/cdn\.discordapp\.com\/emojis\/\d{17,20}\.webp\?size=128&animated=(true|false)$/;
+    const images = Array.isArray(effect.emojis) ? effect.emojis.filter(url => discordEmoji.test(url)).slice(0, 50) : [];
+    const emojis = ["🍀", "🌧️", "🍊", "🌻"];
+    // 14 drops a second keeps a long rain as dense as a short one.
+    for (let i = 0; i < 14 * effect.seconds; i++) {
+      const drop = document.createElement(images.length ? "img" : "span");
+      const fall = 1.4 + Math.random() * 1.2;
+      if (images.length) { drop.src = images[Math.floor(Math.random() * images.length)]; drop.alt = ""; }
+      else drop.textContent = emojis[i % emojis.length];
+      drop.style.setProperty("--x", (Math.random() * 96).toFixed(1) + "%");
+      drop.style.setProperty("--size", Math.round(40 + Math.random() * 60) + "px");
+      drop.style.setProperty("--fall", fall.toFixed(2) + "s");
+      drop.style.setProperty("--delay", (Math.random() * Math.max(0, effect.seconds - fall)).toFixed(2) + "s");
+      gameEffectElement.append(drop);
+    }
+  }
+  let label;
+  if (effect.kind === "lost" || effect.kind === "countdown") {
+    label = document.createElement("p");
+    gameEffectElement.append(label);
+  }
+  const tick = () => {
+    const left = end - Date.now();
+    if (left <= 0) return endGameEffect(effect.id);
+    if (label) {
+      const text = typeof effect.text === "string" ? effect.text : "";
+      label.textContent = effect.kind === "countdown" ? text.replace("{seconds}", String(Math.ceil(left / 1000))) : text;
+    }
+    gameEffectTimer = window.setTimeout(tick, Math.min(left, 200));
+  };
+  gameEffectElement.hidden = false;
+  tick();
+}
+
+// Windows widget: a sticker or small image shows at once, over the whole
+// widget when nothing plays, or in a corner over the media playing (CSS).
+const widgetStickerElement = isWidgetWindow && !isPreview
+  ? document.querySelector("#widget-sticker")
+  : null;
+const widgetStickerQueue = [];
+let widgetSticker;
+let widgetStickerTimer;
+
+function showNextWidgetSticker() {
+  while (!widgetSticker && widgetStickerQueue.length) {
+    const sticker = widgetStickerQueue.shift();
+    if (sticker.endsAt != null && sticker.endsAt <= Date.now()) continue;
+    widgetSticker = sticker;
+    const fallback = "/overlay-assets/relay-radar.png";
+    const still = sticker.format !== "lottie" && sticker.format !== "unknown";
+    widgetStickerElement.onerror = () => {
+      widgetStickerElement.onerror = null;
+      widgetStickerElement.src = fallback;
+    };
+    widgetStickerElement.alt = sticker.name || "";
+    widgetStickerElement.src = (still && mediaSources(sticker)[0]) || fallback;
+    widgetStickerElement.hidden = false;
+    const duration = Math.min(60000, Math.max(1000, Number(config.stickerDurationMs) || 8000));
+    widgetStickerTimer = window.setTimeout(
+      endWidgetSticker,
+      sticker.endsAt == null ? duration : Math.max(0, sticker.endsAt - Date.now()),
+    );
+  }
+}
+
+function endWidgetSticker() {
+  if (!widgetStickerElement) return;
+  window.clearTimeout(widgetStickerTimer);
+  widgetSticker = undefined;
+  widgetStickerElement.hidden = true;
+  widgetStickerElement.onerror = null;
+  widgetStickerElement.removeAttribute("src");
+  showNextWidgetSticker();
+}
+
+function queueWidgetSticker(sticker) {
+  if (!widgetStickerElement || !sticker || widgetStickerQueue.length >= 50) return;
+  widgetStickerQueue.push(sticker);
+  showNextWidgetSticker();
+}
+
+function clearWidgetStickers() {
+  widgetStickerQueue.length = 0;
+  endWidgetSticker();
+}
+
+function expireWidgetSticker(ticket) {
+  for (let index = widgetStickerQueue.length - 1; index >= 0; index--) {
+    if (widgetStickerQueue[index].displayTicket === ticket) widgetStickerQueue.splice(index, 1);
+  }
+  if (widgetSticker?.displayTicket === ticket) endWidgetSticker();
+}
+
 function handleMessage(event) {
   let message;
   try {
@@ -1739,6 +1876,7 @@ function handleMessage(event) {
     applyOutputGeometry();
     positionMediaText();
     reconnect.setPort(Number(message.payload?.port));
+    if (!config.gameTrollEnabled) endGameEffect();
     const volume = Math.min(1, Math.max(0, config.mediaVolume / 100));
     const widgetMuted = isWidgetWindow && !config.widgetSoundEnabled;
     videoElement.muted = widgetMuted || currentMedia?.kind === "gif";
@@ -1760,8 +1898,11 @@ function handleMessage(event) {
   } else if (message.type === "media") {
     if (isPreview) return;
     if (message.payload) enqueueMedia(message.payload);
+  } else if (message.type === "sticker") {
+    queueWidgetSticker(message.payload);
   } else if (message.type === "mediaExpired") {
     expireMedia(message.payload);
+    expireWidgetSticker(message.payload);
   } else if (message.type === "testOutput") {
     if (isPreview) return;
     const outputTest = message.payload;
@@ -1770,10 +1911,13 @@ function handleMessage(event) {
       && outputTest.media
     ) {
       enqueueMedia(outputTest.media);
+    } else if (outputTest?.target === "sticker") {
+      queueWidgetSticker(outputTest.sticker);
     }
   } else if (message.type === "skip") {
     if (isPreview) return;
     skipCurrentMedia();
+    endWidgetSticker();
   } else if (message.type === "audioControl") {
     if (isPreview) return;
     controlAudio(message.payload);
@@ -1797,6 +1941,15 @@ function handleMessage(event) {
   } else if (message.type === "clear") {
     if (isPreview) return;
     clearOverlay();
+    clearWidgetStickers();
+    endGameEffect();
+  } else if (message.type === "outputsPaused") {
+    outputsPaused = Boolean(message.payload);
+    if (outputsPaused) endGameEffect();
+  } else if (message.type === "gameEffect") {
+    showGameEffect(message.payload);
+  } else if (message.type === "gameEffectEnd") {
+    endGameEffect(message.payload);
   } else if (message.type === "stageClock") {
     if (isPreview) return;
     applyStageClock(message.payload);
@@ -1859,6 +2012,9 @@ function connect() {
   nextSocket.addEventListener("close", () => {
     if (socket !== nextSocket) return;
     applyReactionDucking(null);
+    outputsPaused = false;
+    endGameEffect();
+    clearWidgetStickers();
     if (isWidgetWindow && !widgetPlaybackVisible) return;
     // Stop the current playback but keep the queue: the server does not
     // rebroadcast queued media after a transient reconnect.

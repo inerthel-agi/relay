@@ -11,7 +11,7 @@ use tauri::{
 };
 
 use crate::{
-    config::{MIN_WIDGET_HEIGHT, MIN_WIDGET_WIDTH},
+    config::{MIN_WIDGET_HEIGHT, MIN_WIDGET_WIDTH, OutputAnchor},
     credentials::load_or_create_relay_secret,
     state::AppCore,
 };
@@ -330,6 +330,7 @@ async fn ensure_window(app: &AppHandle, core: Arc<AppCore>) -> Result<WebviewWin
         .build()?;
 
     place(&window, position)?;
+    snap_to_anchor(&window, config.media_widget_geometry.anchor)?;
     apply_lock(&window, config.widget_locked)?;
     apply_monitor_constraints(&window)?;
     watch_geometry(&window, core.clone());
@@ -413,6 +414,46 @@ fn remember(window: &WebviewWindow, position: PhysicalPosition<i32>) -> Option<P
 pub(crate) fn place(window: &WebviewWindow, position: PhysicalPosition<i32>) -> Result<()> {
     remember(window, position);
     window.set_position(position)?;
+    Ok(())
+}
+
+/// Top-left that puts a window of `size` in the `anchor` corner of a monitor
+/// work area; "Current placement" keeps the spot the window was dragged to.
+fn anchored_position(
+    anchor: OutputAnchor,
+    area: PhysicalPosition<i32>,
+    area_size: PhysicalSize<u32>,
+    size: PhysicalSize<u32>,
+) -> Option<PhysicalPosition<i32>> {
+    use OutputAnchor::*;
+    let free_x = (area_size.width as i32 - size.width as i32).max(0);
+    let free_y = (area_size.height as i32 - size.height as i32).max(0);
+    let (x, y) = match anchor {
+        Legacy => return None,
+        TopLeft => (0, 0),
+        TopCenter => (free_x / 2, 0),
+        TopRight => (free_x, 0),
+        Center => (free_x / 2, free_y / 2),
+        BottomLeft => (0, free_y),
+        BottomCenter => (free_x / 2, free_y),
+        BottomRight => (free_x, free_y),
+    };
+    Some(PhysicalPosition::new(area.x + x, area.y + y))
+}
+
+/// An anchored media widget sits in that corner of its screen; the media
+/// inside keeps the margins, as the notifications do.
+pub fn snap_to_anchor(window: &WebviewWindow, anchor: OutputAnchor) -> Result<()> {
+    let Some(monitor) = window.current_monitor()? else {
+        return Ok(());
+    };
+    let area = monitor.work_area();
+    if let Some(position) =
+        anchored_position(anchor, area.position, area.size, window.outer_size()?)
+        && window.outer_position()? != position
+    {
+        place(window, position)?;
+    }
     Ok(())
 }
 

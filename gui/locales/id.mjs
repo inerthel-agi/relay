@@ -156,7 +156,7 @@ export default {
   "pollBusy": "Jajak pendapat sedang berlangsung.",
   "pollBlocked": "Filter notifikasi menahan jajak pendapat ini.",
   "pollUnavailable": "Relay tidak dapat menerbitkan atau memperbarui jajak pendapat ini di Discord.",
-  "pollPermission": "Hanya administrator server yang dapat memulai jajak pendapat di sini.",
+  "pollPermission": "Jajak pendapat hanya dapat dimulai dari server kanal Relay.",
   "pollVoteSaved": "Suara Anda telah disimpan.",
   "pollClosed": "Pemungutan suara ditutup.",
   "pollWinner": "Pemenang",

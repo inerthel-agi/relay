@@ -156,7 +156,7 @@ export default {
   "pollBusy": "Eine Umfrage läuft bereits.",
   "pollBlocked": "Die Benachrichtigungsfilter haben diese Umfrage zurückgehalten.",
   "pollUnavailable": "Relay konnte die Umfrage auf Discord nicht veröffentlichen oder aktualisieren.",
-  "pollPermission": "Nur Serveradministratoren können hier eine Umfrage starten.",
+  "pollPermission": "Umfragen können nur auf dem Server des Relay-Kanals gestartet werden.",
   "pollVoteSaved": "Deine Stimme wurde gespeichert.",
   "pollClosed": "Die Abstimmung ist beendet.",
   "pollWinner": "Gewinner",

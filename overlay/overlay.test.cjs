@@ -150,7 +150,7 @@ function createHarness(search = "?secret=private", mode = "all", autoGrantStage 
     "#youtube-credit", "#youtube-credit-label",
     "#youtube-credit-channel", "#youtube-credit-source", "#youtube-credit-added",
     "#youtube-credit-time", "#youtube-credit-progress-fill",
-    "#widget-move-label",
+    "#widget-move-label", "#widget-sticker",
   ];
   const elements = Object.fromEntries(selectors.map((selector) => [selector, element()]));
   elements["#audio"].currentTime = 0;
@@ -171,6 +171,8 @@ function createHarness(search = "?secret=private", mode = "all", autoGrantStage 
     this.attributes[name] = value;
     if (name === "aria-hidden") this.ariaHidden = value;
   };
+  elements["#game-effect"] = { hidden: true, className: "game-effect", children: [],
+    replaceChildren() { this.children = []; }, append(...nodes) { this.children.push(...nodes); } };
   elements["#youtube-credit"].hidden = true;
   elements["#youtube-credit"].setAttribute = function setAttribute(name, value) {
     this.attributes = this.attributes || {};
@@ -309,6 +311,8 @@ function createHarness(search = "?secret=private", mode = "all", autoGrantStage 
         }
         return elements[selector];
       },
+      createElement: (tagName) => ({ tagName, textContent: "", src: "", alt: "",
+        style: { setProperty() {} } }),
     },
     encodeURIComponent,
     window,
@@ -483,6 +487,23 @@ test("a larger text size keeps room for three caption lines under the media", ()
   // caption at 100%, 89.6 px at 140%.
   assert.equal(heightAt(100), 360 - 24 - 88);
   assert.ok(Math.abs(heightAt(140) - (360 - 24 - 24 - 89.6)) < 0.001);
+});
+
+test("a narrow portrait media gets a card wide enough for the name, kept on screen", () => {
+  const { context, elements } = createHarness();
+  elements["#author"].hidden = false;
+  vm.runInContext("fitVisualToViewport(imageElement, 400, 1200)", context);
+  const credit = elements["#media-credit"];
+  const left = Number.parseFloat(credit.style.left);
+  assert.equal(Number.parseFloat(credit.style.width), 240);
+  assert.equal(credit.classList.contains("is-wider"), true);
+  // "Current placement" puts the media on the right: the card ends with it.
+  const image = elements["#image"].style;
+  const mediaRight = Number.parseFloat(image.left) + Number.parseFloat(image.width) / 2;
+  assert.ok(Math.abs(left + 240 - mediaRight) < 0.001, `left ${left}, media right ${mediaRight}`);
+  // A wide media keeps a card exactly as wide as itself.
+  vm.runInContext("fitVisualToViewport(imageElement, 1280, 720)", context);
+  assert.equal(credit.classList.contains("is-wider"), false);
 });
 
 test("audio attribution is inside the card and respects the author toggle", () => {
@@ -2229,4 +2250,92 @@ test("only top-level legacy OBS pages identify themselves as legacy clients", ()
   }
   for (const path of ["/obs/visual", "/obs/audio", "/reactions"]) { win.location.pathname = path; assert.equal(check(), ""); }
   win.location.pathname = "/notifications"; win.top = {}; assert.equal(check(), "");
+});
+
+test("Relay Visual repeats a Game Troll screen effect under everything else it shows", () => {
+  const { elements, socket } = createHarness("?secret=private", "youtube");
+  const effect = elements["#game-effect"];
+  const send = (type, payload) => socket.emit("message", JSON.stringify({ type, payload }));
+  send("config", { gameTrollEnabled: true });
+  send("gameEffect", { id: 3, kind: "countdown", seconds: 5, text: "Closing in {seconds}" });
+  assert.equal(effect.hidden, false);
+  assert.equal(effect.className, "game-effect game-effect--countdown");
+  assert.equal(effect.children[0].textContent, "Closing in 5");
+  send("gameEffectEnd", 2);
+  assert.equal(effect.hidden, false, "another effect's end is ignored");
+  send("gameEffectEnd", 3);
+  assert.equal(effect.hidden, true);
+  assert.equal(effect.children.length, 0);
+  send("gameEffect", { id: 4, kind: "rain", seconds: 5, text: "" });
+  assert.equal(effect.children.length, 70);
+  assert.ok(effect.children[0].textContent, "standard emojis by default");
+  send("gameEffect", { id: 10, kind: "rain", seconds: 30, text: "" });
+  assert.equal(effect.children.length, 420, "a long rain stays as dense");
+  const pog = "https://cdn.discordapp.com/emojis/123456789012345678.webp?size=128&animated=false";
+  send("gameEffect", { id: 8, kind: "rain", seconds: 5, text: "", emojis: [pog, "https://example.invalid/x.png"] });
+  assert.ok(effect.children.every((drop) => drop.src === pog), "only Discord emoji images rain");
+  send("gameEffect", { id: 9, kind: "rain", seconds: 5, text: "", emojis: ["https://example.invalid/x.png"] });
+  assert.ok(effect.children.every((drop) => !drop.src && drop.textContent), "a foreign image falls back to standard emojis");
+  send("clear");
+  assert.equal(effect.hidden, true);
+  for (const bad of [{ id: 5, kind: "black", seconds: 31 }, { id: 5, kind: "rain", seconds: 31 }, { id: 5, kind: "video", seconds: 2 }, { kind: "ink", seconds: 2 }]) {
+    send("gameEffect", bad);
+    assert.equal(effect.hidden, true, JSON.stringify(bad));
+  }
+  send("gameEffect", { id: 6, kind: "black", seconds: 15, text: "" });
+  assert.equal(effect.hidden, false);
+  send("outputsPaused", true);
+  assert.equal(effect.hidden, true, "Panic hides it");
+  send("gameEffect", { id: 11, kind: "black", seconds: 15, text: "" });
+  assert.equal(effect.hidden, true, "and keeps it hidden while paused");
+  send("outputsPaused", false);
+  send("gameEffect", { id: 12, kind: "black", seconds: 15, text: "" });
+  assert.equal(effect.hidden, false);
+  send("config", { gameTrollEnabled: false });
+  assert.equal(effect.hidden, true);
+  send("gameEffect", { id: 7, kind: "ink", seconds: 2, text: "" });
+  assert.equal(effect.hidden, true, "off when Game Troll is off");
+  for (const [search, mode] of [["?secret=private&widget=1", "all"], ["?secret=private", "visual"], ["?secret=private&preview=1", "youtube"]]) {
+    const other = createHarness(search, mode);
+    other.socket.emit("message", JSON.stringify({ type: "config", payload: { gameTrollEnabled: true } }));
+    other.socket.emit("message", JSON.stringify({ type: "gameEffect", payload: { id: 8, kind: "black", seconds: 5, text: "" } }));
+    assert.equal(other.elements["#game-effect"].hidden, true, `only the lowest Relay Visual layer draws it, not ${mode} ${search}`);
+  }
+});
+
+test("the screen effect sits under every other Relay Visual layer", () => {
+  const css = fs.readFileSync(__dirname + "/overlay.css", "utf8");
+  assert.match(css, /\.game-effect \{ position: fixed; inset: 0; z-index: -1;/);
+  const html = fs.readFileSync(__dirname + "/index.html", "utf8");
+  assert.ok(html.indexOf('id="game-effect"') < html.indexOf('id="overlay"'), "drawn before the overlay content");
+  const visual = fs.readFileSync(__dirname + "/obs-visual.html", "utf8");
+  assert.ok(visual.indexOf('src="/youtube"') < visual.indexOf('src="/medias"'), "the YouTube page is the lowest layer");
+});
+
+test("the Windows widget shows stickers at once, one after another, and OBS pages ignore them", () => {
+  const widget = createHarness("?secret=private&widget=1");
+  const sticker = widget.elements["#widget-sticker"];
+  sticker.hidden = true;
+  const send = (payload) => widget.socket.emit("message", JSON.stringify({ type: "sticker", payload }));
+  send({ name: "first", format: "png", url: "https://cdn.discordapp.com/first.png", displayTicket: 7 });
+  send({ name: "second", format: "image", cachedMediaId: "small", displayTicket: 8 });
+  assert.equal(sticker.hidden, false);
+  assert.equal(sticker.src, "https://cdn.discordapp.com/first.png");
+  assert.ok(widget.runTimerByDelay(8000));
+  assert.equal(sticker.src, "/media-cache/small?secret=private");
+  widget.socket.emit("message", JSON.stringify({ type: "mediaExpired", payload: 8 }));
+  assert.equal(sticker.hidden, true);
+  send({ name: "wave", format: "lottie", url: "https://cdn.discordapp.com/wave.json" });
+  assert.equal(sticker.src, "/overlay-assets/relay-radar.png");
+  widget.socket.emit("message", JSON.stringify({ type: "clear" }));
+  assert.equal(sticker.hidden, true);
+  assert.equal(sticker.src, "");
+
+  const obs = createHarness();
+  obs.elements["#widget-sticker"].hidden = true;
+  obs.socket.emit("message", JSON.stringify({ type: "sticker", payload: { name: "x", format: "png", url: "/x.png" } }));
+  assert.equal(obs.elements["#widget-sticker"].hidden, true);
+
+  const css = require("./test-source.cjs").styles();
+  assert.match(css, /\.overlay:has\(\.is-visible\) ~ \.widget-sticker\s*\{[^}]*width:\s*30%/);
 });

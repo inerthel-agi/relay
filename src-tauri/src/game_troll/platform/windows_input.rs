@@ -580,6 +580,7 @@ mod live {
         active: &dyn Fn() -> bool,
     ) -> Dispatch {
         let Some(context) = Desktop::capture().filter(|desktop| desktop.for_target(target)) else {
+            windows_target::noted(false, "the input desktop is not the game's");
             return Dispatch {
                 accepted: 0,
                 target_unchanged: false,
@@ -603,13 +604,17 @@ mod live {
         let mut first_full = true;
         let unchanged = || {
             let preparing = std::mem::take(&mut first_full);
-            device.foreground().as_ref() == Some(target)
-                && if preparing {
-                    origin.get().is_none_or(|proof| proof.current(target))
-                } else {
-                    pointer.is_none_or(|_| windows_target::pointer_allows(target, 0, 0))
-                }
-                && Desktop::capture() == Some(context)
+            windows_target::noted(
+                device.foreground().as_ref() == Some(target),
+                "the game left the foreground",
+            ) && if preparing {
+                origin.get().is_none_or(|proof| proof.current(target))
+            } else {
+                pointer.is_none_or(|_| windows_target::pointer_allows(target, 0, 0))
+            } && windows_target::noted(
+                Desktop::capture() == Some(context),
+                "the input desktop changed",
+            )
         };
         let mut before = true;
         guarded_send(
@@ -619,13 +624,21 @@ mod live {
             unchanged,
             || state_allows(&context, events, owned) == Some(true) && active(),
             || {
+                let window = || {
+                    windows_target::noted(
+                        windows_target::current_window(target),
+                        "the game window changed",
+                    )
+                };
+                let route =
+                    || windows_target::noted(context.route_current(), "the input route changed");
                 if std::mem::take(&mut before) {
                     origin.get().is_none_or(|proof| proof.still_over(target))
-                        && context.route_current()
+                        && route()
                         && active()
-                        && windows_target::current_window(target)
+                        && window()
                 } else {
-                    windows_target::current_window(target) && context.route_current()
+                    window() && route()
                 }
             },
             submit,

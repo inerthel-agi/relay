@@ -156,7 +156,7 @@ export default {
   "pollBusy": "Un sondage est déjà en cours.",
   "pollBlocked": "Les filtres des notifications ont retenu ce sondage.",
   "pollUnavailable": "Relay n’a pas pu publier ou mettre à jour ce sondage sur Discord.",
-  "pollPermission": "Seul un administrateur du serveur peut lancer un sondage ici.",
+  "pollPermission": "Un sondage ne peut être lancé que depuis le serveur du salon Relay.",
   "pollVoteSaved": "Ton vote a été enregistré.",
   "pollClosed": "Le vote est clos.",
   "pollWinner": "Gagnant",

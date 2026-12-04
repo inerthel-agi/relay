@@ -321,10 +321,36 @@ impl AppCore {
 
     async fn ready_media(&self, ticket: StageTicket, event: MediaEvent) -> Readiness {
         let message_id = event.message_id.clone();
-        let duration = media_duration(&*self.config.read().await, event.kind);
+        let (media_duration, sticker_duration) = {
+            let config = self.config.read().await;
+            (
+                media_duration(&config, event.kind),
+                config.sticker_duration_ms,
+            )
+        };
+        // A small image reserved as a sticker shows like one, beside media and music.
+        let (event, duration) = if matches!(event.kind, MediaKind::Image)
+            && self.stage_scheduler.lane_of(ticket).await == Some(StageLane::Sticker)
+        {
+            let sticker = StickerEvent {
+                display_ticket: event.display_ticket,
+                ends_at: None,
+                id: format!("image-{}", event.message_id),
+                name: event.filename,
+                format: "image".into(),
+                url: event.url,
+                cached_media_id: event.cached_media_id,
+                author: event.author,
+                timestamp: event.timestamp,
+                message_id: event.message_id,
+            };
+            (RelayEvent::Sticker(sticker), Some(sticker_duration))
+        } else {
+            (RelayEvent::Media(event), media_duration)
+        };
         let readiness = self
             .stage_scheduler
-            .ready_timed(ticket, RelayEvent::Media(event), duration)
+            .ready_timed(ticket, event, duration)
             .await;
         self.record_stage_drop(readiness, crate::moderation::Lane::Media, &message_id);
         readiness
@@ -630,7 +656,7 @@ impl AppCore {
                 sticker.timestamp,
                 &sticker.message_id,
                 100,
-                StageLane::Media,
+                StageLane::Sticker,
             )
             .await;
         self.submit_sticker_with_ticket_and_roles(ticket, sticker, text, bytes, report, role_ids)
@@ -1165,7 +1191,7 @@ impl AppCore {
                 sticker.timestamp,
                 &sticker.message_id,
                 100,
-                StageLane::Media,
+                StageLane::Sticker,
             )
             .await;
         self.publish_sticker_with_ticket(ticket, sticker).await;

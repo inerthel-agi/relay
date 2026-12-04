@@ -97,7 +97,7 @@ Default free quota is usually enough for personal streaming. Create a **new** ke
 
 On the **Discord** page, under **Channels**, pick the channels:
 
-- **Relay channel** — the channel viewers post into. Text messages appear as visual notifications. Images, GIFs, videos, audio files and stickers go to their outputs. A message with text and media shows the notification first, then each media once. With **Show media message** on, the text goes on the first media's card instead ([§6](#6-everyday-use)).
+- **Relay channel** — the channel viewers post into. Text messages appear as visual notifications. Images, GIFs, videos, audio files and stickers go to their outputs. A message with text and media shows the notification first, then each media once. With **Show media message** on, the text goes on the first media's card instead ([§6](#6-everyday-use)). Stickers and still images up to 512×512 px show at once, beside a playing video or song, instead of waiting their turn; on the Windows media widget they fill the widget, or sit in its top-left corner while a media plays. A small image that carries the message text shows as normal media.
 - **Music channel** *(optional)* — configured on the **Music** page with the YouTube API key ([§3](#3-youtube-data-api-key-music)).
 - **Compromised account trap** *(optional)* — a channel nobody should write in. See [§8](#8-moderation).
 
@@ -145,7 +145,7 @@ The pages have a transparent background and reconnect automatically if Relay res
 ### Live polls
 
 1. Connect the bot and select the Relay channel. On **Live → Live poll**, turn on **Enable live polls**.
-2. Enter a question, two to four distinct answers and a duration from 1 to 86,400 seconds. Select **Start a poll**. A server administrator can also start one with `/relay poll`. Relay checks the question and answers with the notification filters before posting them.
+2. Enter a question, two to four distinct answers and a duration from 1 to 86,400 seconds. Select **Start a poll**. Any member of the server can also start one with `/relay poll`, unless they are blocked. Relay checks the question and answers with the notification filters before posting them.
 3. Members vote with the buttons in the Relay channel. A later choice replaces their earlier vote. Relay Visual and your notification window show the countdown and totals without voter names; in the window, a message card replaces the poll while it shows. When voting ends, the winner, tie or no-votes result stays on OBS for ten seconds and remains in Discord.
 
 One poll runs at a time. Pausing incoming posts prevents a new poll from starting. Panic or switching off polls closes voting and removes the buttons.
@@ -232,7 +232,7 @@ Server **administrators** can manage Relay from Discord. Reactions and Game Trol
 | `/relay show` | Show the current configuration |
 | `/relay status` | Show live OBS output, queue, and Windows widget status |
 | `/relay test <media\|audio\|notification\|sticker>` | Send an isolated local test to a connected output |
-| `/relay poll` | Start a filtered live poll when enabled (server administrator) |
+| `/relay poll` | Start a filtered live poll when enabled (any member) |
 | `/relay troll` | Request an enabled effect from an allowed channel and role while Game Troll is armed |
 | `/relay reaction <name>` | Trigger an enabled reaction when the channel and member role are allowed |
 | `/relay url` | Get the overlay URL (with secret) |

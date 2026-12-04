@@ -9,7 +9,7 @@ pub mod screen;
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 pub(crate) mod live_comfort;
 #[cfg(test)]
 use live_comfort::new_shortcut;
@@ -479,6 +479,12 @@ pub async fn set_output_geometry(
         .map_err(display_error)?;
     if let Some((width, height, _)) = media_size {
         widget::apply_configured_size(&app, width, height).map_err(display_error)?;
+    }
+    if matches!(target, OutputTarget::MediaWidget)
+        && let Some(window) = app.get_webview_window(widget::WIDGET_LABEL)
+    {
+        widget::snap_to_anchor(&window, next.media_widget_geometry.anchor)
+            .map_err(display_error)?;
     }
     if let Some((width, height)) = notification_size {
         notification_widget::apply_configured_size(&app, &core, width, height, true)

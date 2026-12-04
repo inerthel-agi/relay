@@ -1210,6 +1210,24 @@ async fn relay_channel_media_alone_never_creates_an_empty_notification() {
 }
 
 #[tokio::test]
+async fn a_small_still_image_shows_like_a_sticker_and_a_large_one_as_media() {
+    let (_directory, core) = relay_core(relay_config()).await;
+    let mut message = relay_message(1_000_000_000_000_000_025, "");
+    let mut small = attachment(26, "pepe.png", "image/png");
+    (small.width, small.height) = (Some(512), Some(320));
+    let mut large = attachment(27, "screen.png", "image/png");
+    (large.width, large.height) = (Some(1920), Some(1080));
+    message.attachments = vec![small, large];
+    assert_eq!(
+        relay_outputs(&core, &message).await,
+        vec![
+            Output::Sticker("pepe.png".into()),
+            Output::Media("image", None)
+        ]
+    );
+}
+
+#[tokio::test]
 async fn relay_channel_text_with_media_is_one_notification_then_each_media_once_in_order() {
     let (_directory, core) = relay_core(relay_config()).await;
     let mut message = relay_message(1_000_000_000_000_000_030, "Look at these");

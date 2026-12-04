@@ -42,6 +42,8 @@ pub enum StageLane {
     Media,
     Notification,
     Music,
+    /// Stickers and small images: they show at once, beside media and music.
+    Sticker,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -156,12 +158,13 @@ struct SchedulerState {
     ordered: BTreeMap<StageOrderKey, StageTicket>,
     entries: HashMap<StageTicket, TicketEntry>,
     pending_displays: BTreeMap<u64, u64>,
-    /// Text cards have their own place on screen; media, stickers and music
-    /// share the other one. At most one item per place.
+    /// Text cards, stickers, and media with music each have their own place
+    /// on screen. At most one item per place.
     active: Vec<ActiveTicket>,
     media_busy: bool,
     music_busy: bool,
     notification_busy: bool,
+    sticker_busy: bool,
 }
 
 impl SchedulerState {
@@ -265,16 +268,17 @@ impl SchedulerState {
         self.entries.remove(&ticket);
     }
 
-    fn place_free(&self, text: bool) -> bool {
-        let busy = match text {
-            true => self.notification_busy,
-            false => self.media_busy || self.music_busy,
+    fn place_free(&self, place: usize) -> bool {
+        let busy = match place {
+            MEDIA_PLACE => self.media_busy || self.music_busy,
+            TEXT_PLACE => self.notification_busy,
+            _ => self.sticker_busy,
         };
         !busy
             && !self
                 .active
                 .iter()
-                .any(|active| is_text(active.lane) == text)
+                .any(|active| place_of(active.lane) == place)
     }
 
     /// The oldest ready item of each place, in Discord order. A part never
@@ -293,10 +297,10 @@ impl SchedulerState {
                 .event
                 .as_ref()
                 .and(entry.key)
-                .filter(|_| !unchecked && self.place_free(is_text(entry.lane)))
+                .filter(|_| !unchecked && self.place_free(place_of(entry.lane)))
                 .map(|key| (key, *ticket));
         }
-        let mut seen_places = [false; 2];
+        let mut seen_places = [false; 3];
         let mut unchecked_messages = HashSet::new();
         for (key, ticket) in &self.ordered {
             let Some(entry) = self.entries.get(ticket) else {
@@ -306,16 +310,16 @@ impl SchedulerState {
             if entry.event.is_none() {
                 unchecked_messages.insert(group);
             }
-            let text = is_text(entry.lane);
+            let place = place_of(entry.lane);
             // Pinned messages wait in their own bounded lane.
-            if text && self.messages_pinned {
+            if place == TEXT_PLACE && self.messages_pinned {
                 continue;
             }
-            if std::mem::replace(&mut seen_places[usize::from(text)], true) {
+            if std::mem::replace(&mut seen_places[place], true) {
                 continue;
             }
             if entry.event.is_some()
-                && self.place_free(text)
+                && self.place_free(place)
                 && !unchecked_messages.contains(&group)
             {
                 return Some((*key, *ticket));
@@ -517,9 +521,16 @@ impl StageScheduler {
         ticket
     }
 
+    /// The lane a ticket waits on, until it leaves the stage.
+    pub(crate) async fn lane_of(&self, ticket: StageTicket) -> Option<StageLane> {
+        let state = self.inner.state.lock().await;
+        state.entries.get(&ticket).map(|entry| entry.lane)
+    }
+
     /// True while media, a sticker or music is on screen.
     pub async fn media_on_screen(&self) -> bool {
-        !self.inner.state.lock().await.place_free(false)
+        let state = self.inner.state.lock().await;
+        !state.place_free(MEDIA_PLACE) || !state.place_free(STICKER_PLACE)
     }
 
     pub async fn drop_soft_for_panic(&self) {
@@ -776,6 +787,15 @@ impl StageScheduler {
                     .get_mut(&ticket)
                     .expect("checked stage ticket");
                 entry.duration_ms = duration_ms;
+                // A small image becomes a sticker when it is ready, and a
+                // sticker sent back to review may come back as media.
+                match &event {
+                    RelayEvent::Sticker(_) => entry.lane = StageLane::Sticker,
+                    RelayEvent::Media(_) if entry.lane == StageLane::Sticker => {
+                        entry.lane = StageLane::Media;
+                    }
+                    _ => {}
+                }
                 entry.event = Some(event);
                 let demoted = entry.key.is_none();
                 if demoted {
@@ -847,15 +867,33 @@ impl StageScheduler {
         displayed_at_ms.checked_sub(state.pending_displays.remove(&ticket)?)
     }
 
+    #[cfg(test)]
     pub async fn stage_state(&self, media_busy: bool, music_busy: bool, notification_busy: bool) {
+        self.lanes_state(media_busy, music_busy, notification_busy, false)
+            .await;
+    }
+
+    pub async fn lanes_state(
+        &self,
+        media_busy: bool,
+        music_busy: bool,
+        notification_busy: bool,
+        sticker_busy: bool,
+    ) {
         {
             let mut state = self.inner.state.lock().await;
             state.media_busy = media_busy;
             state.music_busy = music_busy;
             state.notification_busy = notification_busy;
+            state.sticker_busy = sticker_busy;
             let mut completed = Vec::new();
             for active in state.active.iter_mut() {
-                let busy = lane_busy(active.lane, media_busy, music_busy, notification_busy);
+                let busy = match active.lane {
+                    StageLane::Media => media_busy,
+                    StageLane::Notification => notification_busy,
+                    StageLane::Music => music_busy,
+                    StageLane::Sticker => sticker_busy,
+                };
                 if busy {
                     active.saw_busy = true;
                 } else if active.saw_busy {
@@ -1344,11 +1382,16 @@ fn is_text(lane: StageLane) -> bool {
     lane == StageLane::Notification
 }
 
-fn lane_busy(lane: StageLane, media_busy: bool, music_busy: bool, notification_busy: bool) -> bool {
+const MEDIA_PLACE: usize = 0;
+const TEXT_PLACE: usize = 1;
+const STICKER_PLACE: usize = 2;
+
+/// Media and music share a place on screen; text cards and stickers each have their own.
+fn place_of(lane: StageLane) -> usize {
     match lane {
-        StageLane::Media => media_busy,
-        StageLane::Notification => notification_busy,
-        StageLane::Music => music_busy,
+        StageLane::Media | StageLane::Music => MEDIA_PLACE,
+        StageLane::Notification => TEXT_PLACE,
+        StageLane::Sticker => STICKER_PLACE,
     }
 }
 

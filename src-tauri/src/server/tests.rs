@@ -1647,3 +1647,37 @@ async fn disabled_screen_features_add_no_legacy_hydration_frames_and_live_enable
         0
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sticker_claims_its_own_place_while_media_plays() {
+    let (_dir, core, port, secret) = start_test_server().await;
+    let claim = |lane: &str| {
+        tokio_tungstenite::tungstenite::Message::Text(
+            json!({ "type": "stageClock", "payload": { "lane": lane, "busy": true } })
+                .to_string()
+                .into(),
+        )
+    };
+    let mut overlay = connect_test_output(port, &secret, "all").await;
+    next_test_event(&mut overlay, "stageClock").await;
+    let (mut sticker, _) = tokio_tungstenite::connect_async(format!(
+        "ws://127.0.0.1:{port}/ws?role=sticker&source=sticker&client=obs&secret={secret}&deadlines=1"
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        next_test_event(&mut sticker, "stageClock").await["payload"]["stickerBusy"],
+        false
+    );
+    overlay.send(claim("media")).await.unwrap();
+    assert_eq!(
+        next_test_event(&mut sticker, "stageClock").await["payload"]["mediaBusy"],
+        true
+    );
+    sticker.send(claim("sticker")).await.unwrap();
+    let both = next_test_event(&mut sticker, "stageClock").await;
+    assert_eq!(both["payload"]["stickerBusy"], true);
+    assert_eq!(both["payload"]["mediaBusy"], true);
+    assert!(both["payload"]["granted"].is_null());
+    stop_server(&core).await;
+}

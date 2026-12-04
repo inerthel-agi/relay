@@ -803,6 +803,7 @@ impl<D: Device + 'static> Runner<D> {
             }
         }
         if self.foreground().as_ref() != Some(target) {
+            crate::app_log::info("Game Troll check refused: the game left the foreground");
             return Err("trollForeground");
         }
         Ok(())

@@ -156,7 +156,7 @@ export default {
   "pollBusy": "A poll is already in progress.",
   "pollBlocked": "The notification filters withheld this poll.",
   "pollUnavailable": "Relay could not publish or update this poll on Discord.",
-  "pollPermission": "Only a server administrator can start a poll here.",
+  "pollPermission": "Polls can only be started from the server of the Relay channel.",
   "pollVoteSaved": "Your vote was saved.",
   "pollClosed": "Voting is closed.",
   "pollWinner": "Winner",

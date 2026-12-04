@@ -156,7 +156,7 @@ export default {
   "pollBusy": "已有投票正在进行。",
   "pollBlocked": "通知过滤器已暂缓此投票。",
   "pollUnavailable": "Relay 无法在 Discord 上发布或更新此投票。",
-  "pollPermission": "只有服务器管理员可以在此发起投票。",
+  "pollPermission": "只能在 Relay 频道所在的服务器上发起投票。",
   "pollVoteSaved": "你的投票已保存。",
   "pollClosed": "投票已结束。",
   "pollWinner": "获胜选项",

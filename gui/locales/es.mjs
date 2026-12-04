@@ -156,7 +156,7 @@ export default {
   "pollBusy": "Ya hay una encuesta en curso.",
   "pollBlocked": "Los filtros de notificaciones han retenido esta encuesta.",
   "pollUnavailable": "Relay no pudo publicar o actualizar la encuesta en Discord.",
-  "pollPermission": "Solo un administrador del servidor puede iniciar una encuesta aquí.",
+  "pollPermission": "Las encuestas solo se pueden iniciar desde el servidor del canal de Relay.",
   "pollVoteSaved": "Se ha guardado tu voto.",
   "pollClosed": "La votación ha terminado.",
   "pollWinner": "Ganador",

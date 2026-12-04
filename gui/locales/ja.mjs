@@ -156,7 +156,7 @@ export default {
   "pollBusy": "すでに投票が行われています。",
   "pollBlocked": "通知フィルターがこの投票を保留しました。",
   "pollUnavailable": "Discord で投票を投稿または更新できませんでした。",
-  "pollPermission": "ここで投票を開始できるのはサーバー管理者だけです。",
+  "pollPermission": "投票は Relay チャンネルのあるサーバーからのみ開始できます。",
   "pollVoteSaved": "投票を記録しました。",
   "pollClosed": "投票は終了しました。",
   "pollWinner": "最多得票",

@@ -91,20 +91,29 @@ pub(super) async fn handle_command(
         report_action_result(core, true, "pollResponse", "pollUnavailable").await;
         return;
     }
-    let key = if default_command_authorized(
-        command.guild_id,
-        command
-            .member
-            .as_deref()
-            .and_then(|member| member.permissions),
-    ) && let Some(guild) = command.guild_id
+    // Any member may start a poll; staff and trusted members skip the AI watch's member checks.
+    let key = if let Some(guild) = command.guild_id
+        && !command.user.bot
+        && let Some(member) = command.member.as_deref()
     {
+        let trusted = {
+            let cfg = core.config.read().await;
+            member.permissions.is_some_and(|p| staff_member(false, p))
+                || cfg
+                    .moderation
+                    .trusted_user_ids
+                    .contains(&command.user.id.to_string())
+                || member
+                    .roles
+                    .iter()
+                    .any(|r| cfg.moderation.trusted_role_ids.contains(&r.to_string()))
+        };
         match draft_from(command) {
             Ok(draft) => start(
                 core.clone(),
                 http.clone(),
                 draft,
-                Some((guild, command.user.id)),
+                Some((guild, command.user.id, trusted)),
             )
             .await
             .map_or_else(|e| e, |_| "pollStarted"),
@@ -207,7 +216,7 @@ pub(crate) async fn start(
     core: Arc<AppCore>,
     http: Arc<Http>,
     draft: Draft,
-    origin: Option<(GuildId, UserId)>,
+    origin: Option<(GuildId, UserId, bool)>,
 ) -> Result<Snapshot, &'static str> {
     // Closing the panel while Discord is accepting the post must not abandon its buttons.
     tokio::spawn(async move { publish(core, http, draft, origin).await })
@@ -219,7 +228,7 @@ async fn publish(
     core: Arc<AppCore>,
     http: Arc<Http>,
     draft: Draft,
-    origin: Option<(GuildId, UserId)>,
+    origin: Option<(GuildId, UserId, bool)>,
 ) -> Result<Snapshot, &'static str> {
     let _start = core.poll.starting.try_lock().map_err(|_| "pollBusy")?;
     let generation = core.poll.generation_if_free()?;
@@ -240,7 +249,7 @@ async fn publish(
     if core.stage_scheduler.soft_state().await.paused {
         return Err("livePaused");
     }
-    let author = if let Some((guild, user)) = origin {
+    let author = if let Some((guild, user, trusted)) = origin {
         channel_in_guild(&http, channel, guild)
             .await
             .map_err(|_| "pollPermission")?;
@@ -248,7 +257,7 @@ async fn publish(
             return Err("pollBlocked");
         }
         Some(MessageVerdict {
-            trusted: true,
+            trusted,
             author_id: user.to_string(),
             channel_id: channel.to_string(),
             ..Default::default()

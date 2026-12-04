@@ -429,7 +429,10 @@ impl Default for AppConfig {
             notification_widget_visible: false,
             notification_widget_locked: false,
             media_obs_geometry: OutputGeometry::default(),
-            media_widget_geometry: OutputGeometry::default(),
+            media_widget_geometry: OutputGeometry {
+                anchor: OutputAnchor::TopRight,
+                ..OutputGeometry::default()
+            },
             notification_obs_geometry: OutputGeometry::default(),
             notification_widget_geometry: OutputGeometry::default(),
             music_obs_geometry: OutputGeometry::default(),

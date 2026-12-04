@@ -156,7 +156,7 @@ export default {
   "pollBusy": "Bir anket zaten sürüyor.",
   "pollBlocked": "Bildirim filtreleri bu anketi beklemeye aldı.",
   "pollUnavailable": "Relay anketi Discord’da yayımlayamadı veya güncelleyemedi.",
-  "pollPermission": "Burada yalnızca sunucu yöneticileri anket başlatabilir.",
+  "pollPermission": "Anketler yalnızca Relay kanalının bulunduğu sunucudan başlatılabilir.",
   "pollVoteSaved": "Oyunuz kaydedildi.",
   "pollClosed": "Oylama kapandı.",
   "pollWinner": "Kazanan",

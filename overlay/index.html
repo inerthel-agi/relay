@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/overlay-assets/audio-card.css">
   </head>
   <body>
+    <div id="game-effect" class="game-effect" hidden aria-hidden="true"></div>
     <main id="overlay" class="overlay" aria-live="polite">
       <img id="image" class="overlay__media overlay__image" alt="">
       <video id="video" class="overlay__media overlay__video" playsinline preload="auto"></video>
@@ -74,6 +75,7 @@
         </div>
       </section>
     </main>
+    <img id="widget-sticker" class="widget-sticker" alt="" hidden>
     <div id="widget-move-layer" class="widget-move-layer" data-tauri-drag-region>
       <span id="widget-move-label" class="widget-move-badge">Move overlay</span>
     </div>

@@ -375,6 +375,12 @@ html.youtube-video-sized #youtube-player {
   transition: opacity 240ms ease 80ms;
 }
 
+/* Wider than a narrow media: a whole card under it. */
+.overlay__credit.is-wider {
+  border-top: var(--out-border) solid var(--out-line);
+  border-radius: var(--out-radius);
+}
+
 /* Shown and hidden with its media. */
 .overlay__media.is-visible ~ .overlay__credit {
   opacity: 1;
@@ -453,6 +459,12 @@ html.youtube-video-sized #youtube-player {
   white-space: nowrap;
 }
 
+/* Under a media, a long name wraps instead of being cut. */
+.overlay__credit .overlay__name {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* Same as the notification card's server tag. */
 .overlay__tag {
   display: inline-flex;
@@ -529,4 +541,46 @@ html.youtube-video-sized #youtube-player {
 .youtube-credit__copy {
   -webkit-text-stroke: var(--out-stroke) var(--out-stroke-color);
   paint-order: stroke fill;
+}
+
+/* Game Troll screen effects repeated on OBS; same look as gui/game-effect.css.
+   Under everything Relay shows: media, stickers and notifications stay visible. */
+.game-effect { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.game-effect[hidden] { display: none; }
+.game-effect--ink::before, .game-effect--ink::after { content: ""; position: absolute; background: #17141e; }
+.game-effect--ink::before { top: 24%; left: 57%; width: 27%; height: 30%; border-radius: 61% 45% 60% 30% / 39% 56% 41% 63%; transform: rotate(-17deg); }
+.game-effect--ink::after { top: 22%; left: 82%; width: 3%; height: 4%; border-radius: 50%; }
+.game-effect--rain span, .game-effect--rain img { position: absolute; top: 0; left: var(--x); font-size: var(--size); animation: game-effect-fall var(--fall) linear var(--delay) both; }
+.game-effect--rain img { width: var(--size); height: var(--size); object-fit: contain; }
+@keyframes game-effect-fall { from { transform: translateY(-20vh) rotate(-8deg); } to { transform: translateY(105vh) rotate(12deg); } }
+.game-effect--black { background: #000; }
+.game-effect--lost, .game-effect--countdown { display: grid; place-items: center; }
+.game-effect--lost p, .game-effect--countdown p { max-width: 70%; margin: 0; padding: 18px 28px; font: 600 clamp(18px, 2.4vw, 42px)/1.2 system-ui, sans-serif; color: #fff; background: #25232a; border: 1px solid #76737e; border-radius: 7px; }
+@media (prefers-reduced-motion: reduce) { .game-effect--rain span, .game-effect--rain img { animation: none; } }
+
+/* Windows widget: a sticker fills the widget when nothing plays, and sits
+   small in a corner over the media playing. */
+.widget-sticker {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 4%;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 0.4rem 0.8rem rgb(0 0 0 / 45%));
+}
+
+.widget-sticker[hidden] {
+  display: none;
+}
+
+.overlay:has(.is-visible) ~ .widget-sticker {
+  inset: 0.75rem auto auto 0.75rem;
+  width: 30%;
+  height: 30%;
+  padding: 0;
+  object-position: left top;
 }

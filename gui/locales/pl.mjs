@@ -156,7 +156,7 @@ export default {
   "pollBusy": "Ankieta już trwa.",
   "pollBlocked": "Filtry powiadomień wstrzymały tę ankietę.",
   "pollUnavailable": "Relay nie mógł opublikować lub zaktualizować ankiety na Discordzie.",
-  "pollPermission": "Tylko administrator serwera może tu rozpocząć ankietę.",
+  "pollPermission": "Ankiety można rozpoczynać tylko na serwerze kanału Relay.",
   "pollVoteSaved": "Twój głos został zapisany.",
   "pollClosed": "Głosowanie zakończone.",
   "pollWinner": "Zwycięzca",

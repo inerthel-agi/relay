@@ -972,3 +972,44 @@ async fn up_next_does_not_announce_a_part_behind_its_own_unchecked_text() {
     stage.ready(text, notification(1, "71")).await;
     assert_eq!(rx.borrow_and_update().count, 1);
 }
+
+fn sticker(timestamp: u64, message_id: &str) -> RelayEvent {
+    RelayEvent::Sticker(StickerEvent {
+        display_ticket: None,
+        ends_at: None,
+        id: message_id.into(),
+        name: message_id.into(),
+        format: "png".into(),
+        url: format!("https://cdn.discordapp.com/stickers/{message_id}.png"),
+        cached_media_id: None,
+        author: AuthorIdentity {
+            username: "user".into(),
+            display_avatar_url: String::new(),
+        },
+        timestamp,
+        message_id: message_id.into(),
+    })
+}
+
+#[tokio::test]
+async fn a_sticker_shows_at_once_beside_media_and_music_and_waits_only_for_stickers() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let scheduler = StageScheduler::new(tx);
+    scheduler.enqueue(media(1, "1"), StageLane::Media).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    scheduler.lanes_state(true, true, false, false).await;
+    // Reserved as media: becoming a sticker moves it to the sticker place.
+    let first = scheduler.reserve(2, "2", 100, StageLane::Media).await;
+    scheduler.ready(first, sticker(2, "2")).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Sticker(event)) if event.id == "2"));
+    assert_eq!(scheduler.lane_of(first).await, Some(StageLane::Sticker));
+    scheduler.lanes_state(true, true, false, true).await;
+    scheduler.enqueue(sticker(3, "3"), StageLane::Sticker).await;
+    assert!(rx.try_recv().is_err());
+    // A newer media still waits for the media place, not for stickers.
+    scheduler.enqueue(media(4, "4"), StageLane::Media).await;
+    assert!(rx.try_recv().is_err());
+    scheduler.lanes_state(true, true, false, false).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Sticker(event)) if event.id == "3"));
+    assert!(rx.try_recv().is_err());
+}

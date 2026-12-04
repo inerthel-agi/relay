@@ -156,7 +156,7 @@ export default {
   "pollBusy": "이미 진행 중인 투표가 있습니다.",
   "pollBlocked": "알림 필터가 이 투표를 보류했습니다.",
   "pollUnavailable": "Discord에서 투표를 게시하거나 업데이트하지 못했습니다.",
-  "pollPermission": "서버 관리자만 이곳에서 투표를 시작할 수 있습니다.",
+  "pollPermission": "투표는 Relay 채널이 있는 서버에서만 시작할 수 있습니다.",
   "pollVoteSaved": "투표를 저장했습니다.",
   "pollClosed": "투표가 종료되었습니다.",
   "pollWinner": "최다 득표",

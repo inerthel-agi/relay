@@ -228,16 +228,29 @@ async fn relay_channel_message(
         };
         let ticket = core
             .stage_scheduler
-            .reserve_waiting(timestamp, &message_id, 100 + index as u16, StageLane::Media)
+            .reserve_waiting(
+                timestamp,
+                &message_id,
+                100 + index as u16,
+                StageLane::Sticker,
+            )
             .await;
         stage_tickets.push(ticket.ticket);
         sticker_tickets.push((sticker, url, ticket));
     }
     let mut attachment_tickets = Vec::new();
-    for index in 0..plan.attachments.len() {
+    for (index, (attachment_index, kind)) in plan.attachments.iter().copied().enumerate() {
+        // A small still image shows at once, like a sticker, unless it carries the message text.
+        let lane = if sticker_sized(&message.attachments[attachment_index], kind)
+            && (index > 0 || media_text.is_none())
+        {
+            StageLane::Sticker
+        } else {
+            StageLane::Media
+        };
         let ticket = core
             .stage_scheduler
-            .reserve_waiting(timestamp, &message_id, 200 + index as u16, StageLane::Media)
+            .reserve_waiting(timestamp, &message_id, 200 + index as u16, lane)
             .await;
         stage_tickets.push(ticket.ticket);
         attachment_tickets.push(ticket);
@@ -695,6 +708,20 @@ fn is_unicode_emoji(character: char) -> bool {
 
 pub(super) fn classify_attachment(attachment: &serenity::all::Attachment) -> Option<MediaKind> {
     classify_media(&attachment.filename, attachment.content_type.as_deref())
+}
+
+/// Largest side, in pixels, of a still image that shows like a sticker.
+const STICKER_SIZED_PX: u32 = 512;
+
+/// A still image with both sides known and at most `STICKER_SIZED_PX`.
+pub(super) fn sticker_sized(attachment: &serenity::all::Attachment, kind: MediaKind) -> bool {
+    matches!(kind, MediaKind::Image)
+        && attachment
+            .width
+            .is_some_and(|width| width <= STICKER_SIZED_PX)
+        && attachment
+            .height
+            .is_some_and(|height| height <= STICKER_SIZED_PX)
 }
 
 pub(super) fn classify_media(filename: &str, content_type: Option<&str>) -> Option<MediaKind> {

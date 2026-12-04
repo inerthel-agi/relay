@@ -438,17 +438,3 @@ html.widget-auto-grow .notification-card.measure-height {
   max-height: none;
   flex: none;
 }
-
-/* Game Troll screen effects repeated on OBS; same look as gui/game-effect.css. */
-.game-effect { position: fixed; inset: 0; z-index: 10; overflow: hidden; pointer-events: none; }
-.game-effect[hidden] { display: none; }
-.game-effect--ink::before, .game-effect--ink::after { content: ""; position: absolute; background: #17141e; }
-.game-effect--ink::before { top: 24%; left: 57%; width: 27%; height: 30%; border-radius: 61% 45% 60% 30% / 39% 56% 41% 63%; transform: rotate(-17deg); }
-.game-effect--ink::after { top: 22%; left: 82%; width: 3%; height: 4%; border-radius: 50%; }
-.game-effect--rain span, .game-effect--rain img { position: absolute; top: 0; left: var(--x); font-size: var(--size); animation: game-effect-fall var(--fall) linear var(--delay) both; }
-.game-effect--rain img { width: var(--size); height: var(--size); object-fit: contain; }
-@keyframes game-effect-fall { from { transform: translateY(-20vh) rotate(-8deg); } to { transform: translateY(105vh) rotate(12deg); } }
-.game-effect--black { background: #000; }
-.game-effect--lost, .game-effect--countdown { display: grid; place-items: center; }
-.game-effect--lost p, .game-effect--countdown p { max-width: 70%; margin: 0; padding: 18px 28px; font: 600 clamp(18px, 2.4vw, 42px)/1.2 system-ui, sans-serif; color: #fff; background: #25232a; border: 1px solid #76737e; border-radius: 7px; }
-@media (prefers-reduced-motion: reduce) { .game-effect--rain span, .game-effect--rain img { animation: none; } }

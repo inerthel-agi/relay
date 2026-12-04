@@ -109,3 +109,32 @@ fn only_a_drag_of_a_focused_unlocked_widget_of_the_same_size_is_followed() {
         size
     ));
 }
+
+#[test]
+fn an_anchored_media_widget_goes_to_that_corner_of_its_screen() {
+    let area = PhysicalPosition::new(2560, 0);
+    let area_size = PhysicalSize::new(1920, 1032);
+    let size = PhysicalSize::new(640, 360);
+    let at = |anchor| anchored_position(anchor, area, area_size, size);
+    assert_eq!(at(OutputAnchor::Legacy), None);
+    assert_eq!(
+        at(OutputAnchor::TopRight),
+        Some(PhysicalPosition::new(3840, 0))
+    );
+    assert_eq!(
+        at(OutputAnchor::Center),
+        Some(PhysicalPosition::new(3200, 336))
+    );
+    assert_eq!(
+        at(OutputAnchor::BottomLeft),
+        Some(PhysicalPosition::new(2560, 672))
+    );
+    // A window wider than the screen stays on its left edge.
+    let wide = anchored_position(
+        OutputAnchor::TopRight,
+        area,
+        area_size,
+        PhysicalSize::new(2000, 360),
+    );
+    assert_eq!(wide, Some(PhysicalPosition::new(2560, 0)));
+}
