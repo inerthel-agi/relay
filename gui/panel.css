@@ -7708,6 +7708,92 @@ label:hover .switch input:not(:disabled) + .switch__track {
   min-height: 32px;
 }
 
+/* Effect catalogue and game keys: compact rows, one per effect or action. */
+.troll-effects__group {
+  margin: 18px 0 4px;
+}
+
+:is(#troll-effect-list, #troll-binding-list) .setting-row {
+  min-height: 56px;
+}
+
+.troll-effect__text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* Names and timings of the enabled effects: one small text toggle, then one table row per effect. */
+.troll-tuning {
+  margin-top: 14px;
+}
+
+#troll-effect-tuning > summary {
+  display: inline-flex;
+  gap: 4px;
+  width: fit-content;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  background: none;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+}
+
+#troll-effect-tuning > summary:hover {
+  color: var(--ink);
+}
+
+#troll-effect-tuning > summary::after {
+  content: "▾";
+}
+
+#troll-effect-tuning[open] > summary::after {
+  content: "▴";
+}
+
+.troll-tuning__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 1.4fr) 80px 96px;
+  align-items: center;
+  gap: 10px;
+  padding-block: 6px;
+}
+
+.troll-tuning__head {
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+}
+
+@media (max-width: 560px) {
+  .troll-tuning__row {
+    grid-template-columns: minmax(0, 1fr) 72px 88px;
+  }
+
+  .troll-tuning__row > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+#troll-binding-list select {
+  flex: 0 0 140px;
+  width: 140px;
+}
+
+#troll-standard-keys {
+  margin-block: 8px;
+}
+
+/* The save status sits in the button row, next to the buttons it describes. */
+#troll-save-state {
+  flex: 1;
+  align-self: center;
+  margin: 0;
+  text-align: left;
+}
+
 /* Live page cards: an empty status takes no room, a filled one sits on the right edge. */
 :is(#live-comfort, #live-poll) > .save-state:empty {
   display: none;

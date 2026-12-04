@@ -20,6 +20,62 @@ export const gameKeys = [
 ];
 const keyCaptions = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Control: "Ctrl", Escape: "Esc" };
 
+// Default keyboard controls and display names of known games, by lowercase executable file name.
+// Only defaults the game ships with; a game without a jump or weapon keys simply leaves them out.
+const walk = { forward: "W", back: "S", strafeLeft: "A", strafeRight: "D", surprisePause: "Escape" };
+const walkJump = { ...walk, jump: "Space" };
+const known = (name, bindings, weaponDigits) => ({ name, bindings, ...(weaponDigits && { weaponDigits }) });
+const gtaV = known("Grand Theft Auto V", walkJump, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const mw3 = known("Call of Duty: Modern Warfare III", walkJump);
+const tlou1 = known("The Last of Us Part I", walkJump), tlou2 = known("The Last of Us Part II", walkJump);
+export const gamePresets = {
+  "gta5.exe": gtaV, "gta5_enhanced.exe": gtaV, "rdr2.exe": known("Red Dead Redemption 2", walkJump),
+  "bf6.exe": known("Battlefield 6", walkJump, [1, 2]), "bf2042.exe": known("Battlefield 2042", walkJump, [1, 2]),
+  "bfv.exe": known("Battlefield V", walkJump, [1, 2]), "pioneergame.exe": known("ARC Raiders", walkJump, [1, 2]),
+  "fortniteclient-win64-shipping.exe": known("Fortnite", walkJump, [1, 2, 3, 4, 5, 6]),
+  "cyberpunk2077.exe": known("Cyberpunk 2077", walkJump, [1, 2, 3]),
+  "cod.exe": known("Call of Duty", walkJump), "cod23-cod.exe": mw3, "sp23-cod.exe": mw3,
+  "blackopscoldwar.exe": known("Call of Duty: Black Ops Cold War", walkJump),
+  "blackops3.exe": known("Call of Duty: Black Ops III", walkJump),
+  "rainbowsix.exe": known("Rainbow Six Siege", walk),
+  "tombraider.exe": known("Tomb Raider", walkJump), "rottr.exe": known("Rise of the Tomb Raider", walkJump),
+  "sottr.exe": known("Shadow of the Tomb Raider", walkJump),
+  "tlou-i.exe": tlou1, "tlou-i-l.exe": tlou1, "tlou-ii.exe": tlou2, "tlou-ii-l.exe": tlou2,
+  "re2.exe": known("Resident Evil 2", walk), "re3.exe": known("Resident Evil 3", walk),
+  "re4.exe": known("Resident Evil 4", walk), "re5dx9.exe": known("Resident Evil 5", walk),
+  "bh6.exe": known("Resident Evil 6", walk), "re7.exe": known("Resident Evil 7", walk),
+  "re8.exe": known("Resident Evil Village", walk), "re9.exe": known("Resident Evil Requiem", walk),
+  "shproto-win64-shipping.exe": known("Silent Hill 2", walk), "shf-win64-shipping.exe": known("Silent Hill f", walk),
+  "ai.exe": known("Alien: Isolation", walk), "pragmata.exe": known("PRAGMATA", walk),
+  "forzahorizon5.exe": known("Forza Horizon 5", walk), "forzahorizon6.exe": known("Forza Horizon 6", walk),
+  "among us.exe": known("Among Us", walk),
+};
+
+export function presetFor(executable) {
+  const file = String(executable).split(/[\\/]/).pop().toLowerCase();
+  return Object.hasOwn(gamePresets, file) ? gamePresets[file] : null;
+}
+
+// Fills a known game's standard keys and keeps any key the owner set for another action.
+export function applyPreset(game) {
+  const preset = presetFor(game.executable);
+  if (!preset) return false;
+  game.bindings = { ...game.bindings, ...preset.bindings };
+  if (preset.weaponDigits) game.weaponDigits = [...preset.weaponDigits];
+  return true;
+}
+
+export function usable(kind, game, inputAvailable) {
+  const control = trollCatalog[kind]?.control;
+  if (!control || !game?.executable) return false;
+  if (control === "visual") return true;
+  if (!inputAvailable) return false;
+  if (control === "key") return gameKeys.includes(game.bindings?.[kind]);
+  if (control === "digits") return game.weaponDigits?.some(n => Number.isInteger(n) && n >= 0 && n <= 9) || false;
+  if (control === "turnDistance" || control === "lookDistance") return Number.isInteger(game[control]) && game[control] !== 0 && Math.abs(game[control]) <= 2000;
+  return true;
+}
+
 export function gameTrollSettings(saved) {
   return structuredClone({
     enabled: false, liveOnly: false, allowedChannelIds: [], allowedRoleIds: [],
@@ -31,20 +87,13 @@ export function gameTrollSettings(saved) {
 
 export function trollReady(settings, inputAvailable) {
   if (!settings?.enabled || !settings.allowedChannelIds?.length || !settings.allowedRoleIds?.length) return false;
-  return settings.effects?.some(effect => {
-    const control = trollCatalog[effect.kind]?.control;
-    if (!effect.enabled || !effect.name?.trim() || !control) return false;
-    return settings.games?.some(game => {
-      if (!game.executable) return false;
-      if (control === "visual") return true;
-      if (!inputAvailable) return false;
-      if (control === "key") return gameKeys.includes(game.bindings?.[effect.kind]);
-      if (control === "digits") return game.weaponDigits?.some(n => Number.isInteger(n) && n >= 0 && n <= 9);
-      if (control === "turnDistance" || control === "lookDistance") return Number.isInteger(game[control]) && game[control] !== 0 && Math.abs(game[control]) <= 2000;
-      return true;
-    });
-  }) || false;
+  return settings.effects?.some(effect => effect.enabled && effect.name?.trim()
+    && settings.games?.some(game => usable(effect.kind, game, inputAvailable))) || false;
 }
+
+// The catalogue lists effects by what they need: nothing, a key or the mouse.
+const effectGroups = [["trollGroupScreen", ["visual"]], ["trollGroupKeyboard", ["key", "digits"]],
+  ["trollGroupMouse", ["mouse", "lookDistance", "turnDistance"]]];
 
 function identity(settings) {
   return JSON.stringify(settings, (_, value) => value && typeof value === "object" && !Array.isArray(value)
@@ -65,12 +114,11 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
   const form = $("#troll-form"), save = $("#troll-save"), revert = $("#troll-revert"), saveState = $("#troll-save-state");
   const fields = $$("[data-troll-field]"), arm = $("#troll-arm"), stop = $("#troll-stop");
   const game = $("#troll-game-list"), add = $("#troll-add-game"), remove = $("#troll-remove-game");
-  const effect = $("#troll-effect"), active = $("#troll-effect-enabled"), effectName = $("#troll-effect-name");
-  const duration = $("#troll-effect-duration"), cooldown = $("#troll-effect-cooldown");
-  const binding = $("#troll-binding-kind"), key = $("#troll-binding-key"), digits = $("#troll-digits");
-  const look = $("#troll-look-distance"), turn = $("#troll-turn-distance");
+  const effectList = $("#troll-effect-list"), tuning = $("#troll-effect-tuning"), tuningList = $("#troll-effect-tuning-list");
+  const bindingList = $("#troll-binding-list"), standard = $("#troll-standard-keys");
+  const digits = $("#troll-digits"), look = $("#troll-look-distance"), turn = $("#troll-turn-distance");
   let saved = null, latest = null, draft = gameTrollSettings();
-  let selectedGame = 0, selectedEffect = "forward", selectedBinding = "forward";
+  let selectedGame = 0;
   const details = new Map();
   let describing = false;
   const focusGame = () => (game.querySelector?.("input:checked") || add).focus();
@@ -97,27 +145,101 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     stop.disabled = commanding || Boolean(status && !status.armed && !status.busy);
     save.disabled = !edited || saving || stale;
     revert.disabled = !edited || saving;
-    const unavailable = !available && trollCatalog[selectedEffect].control !== "visual";
-    $("#troll-kind-notice").hidden = !status || !unavailable;
     $("#troll-roulette-input-notice").hidden = status?.inputAvailable !== false;
-    // An unavailable saved action can still be switched off.
-    active.disabled = unavailable && !active.checked;
   }
 
-  function newEffect() {
-    const { label, seconds } = trollCatalog[selectedEffect];
-    return { kind: selectedEffect, enabled: false, name: t(label), durationSeconds: seconds, cooldownSeconds: 10 };
+  function effectFor(kind) {
+    let item = draft.effects.find(entry => entry.kind === kind);
+    if (!item) {
+      const { label, seconds } = trollCatalog[kind];
+      item = { kind, enabled: false, name: t(label), durationSeconds: seconds, cooldownSeconds: 10 };
+      draft.effects.push(item);
+    }
+    return item;
   }
 
-  function fillEffect() {
-    const item = draft.effects.find(e => e.kind === selectedEffect) || newEffect();
-    active.checked = item.enabled;
-    effectName.value = item.name;
-    duration.value = String(item.durationSeconds);
-    cooldown.value = String(item.cooldownSeconds);
-    const timed = Boolean(trollCatalog[selectedEffect].timed);
-    $("#troll-effect-duration-row").hidden = !timed; duration.disabled = !timed;
-    renderStatus();
+  // Known games keep their real name: some report their engine or launcher (Fortnite says "Unreal Engine").
+  const gameName = item => presetFor(item.executable)?.name || details.get(item.executable)?.name
+    || item.executable.split(/[\\/]/).pop().replace(/\.exe$/i, "");
+
+  function where(kind) {
+    if (trollCatalog[kind].control === "visual") return t("trollWorksEverywhere");
+    if (status?.inputAvailable === false) return t("trollInputOff");
+    const names = draft.games.filter(item => usable(kind, item, true)).map(gameName);
+    return names.length ? t("trollWorksIn").replace("{games}", names.join(", ")) : t("trollNeedsGame");
+  }
+
+  function labelled(className, text, tag, control) {
+    const label = node("label", className);
+    label.append(node(tag, "", text), control);
+    return label;
+  }
+
+  function tuningInput(props, label, set) {
+    const field = node("input", "");
+    Object.assign(field, { required: true, ...props });
+    field.ariaLabel = label;
+    field.addEventListener("input", () => { set(field.type === "number" ? field.valueAsNumber : field.value); mark(); });
+    return field;
+  }
+
+  // One table for the Discord names and timings of the enabled effects, closed by default.
+  function renderTuning() {
+    const enabled = Object.keys(trollCatalog).map(kind => draft.effects.find(e => e.kind === kind && e.enabled)).filter(Boolean);
+    tuning.hidden = !enabled.length;
+    tuningList.replaceChildren(...enabled.map(item => {
+      const { label, timed } = trollCatalog[item.kind], title = t(label), row = node("div", "troll-tuning__row");
+      row.dataset.trollEffect = item.kind;
+      const number = (value, min, max) => ({ type: "number", min: String(min), max: String(max), step: "1", value: String(value) });
+      row.append(node("strong", "", title),
+        tuningInput({ type: "text", maxLength: 80, value: item.name }, title + " · " + t("trollDiscordName"), value => { item.name = value; }),
+        timed ? tuningInput(number(item.durationSeconds, 1, 5), title + " · " + t("trollDuration"), value => { item.durationSeconds = value; })
+          : node("span", "troll-tuning__fixed"),
+        tuningInput(number(item.cooldownSeconds, 0, 86400), title + " · " + t("trollEffectCooldown"), value => { item.cooldownSeconds = value; }));
+      return row;
+    }));
+  }
+
+  // One switch per effect. `focusKind` keeps focus on a switch the owner just used.
+  function renderEffects(focusKind) {
+    let focus = null;
+    const rows = effectGroups.flatMap(([title, controls]) => [node("h4", "kicker troll-effects__group", t(title)),
+      ...Object.entries(trollCatalog).filter(([, entry]) => controls.includes(entry.control)).map(([kind, entry]) => {
+        const item = draft.effects.find(e => e.kind === kind), row = node("div", "troll-effect");
+        row.dataset.trollEffect = kind;
+        const text = node("span", "troll-effect__text"), toggle = node("span", "switch"), box = node("input", "");
+        const track = node("span", "switch__track");
+        track.ariaHidden = "true";
+        box.type = "checkbox"; box.checked = Boolean(item?.enabled);
+        // An unavailable saved action can still be switched off.
+        box.disabled = !box.checked && entry.control !== "visual" && status?.inputAvailable === false;
+        box.addEventListener("change", () => { effectFor(kind).enabled = box.checked; mark(); renderEffects(kind); renderTuning(); });
+        if (kind === focusKind) focus = box;
+        text.append(node("strong", "", t(entry.label)), node("small", "troll-effect__where", where(kind)));
+        toggle.append(box, track);
+        const head = node("label", "setting-row troll-effect__head");
+        head.append(text, toggle);
+        row.append(head);
+        return row;
+      })]);
+    effectList.replaceChildren(...rows);
+    focus?.focus();
+  }
+
+  function renderBindings(item) {
+    standard.hidden = !item || !presetFor(item.executable);
+    bindingList.replaceChildren(...Object.entries(trollCatalog).filter(([, entry]) => entry.control === "key").map(([kind, { label }]) => {
+      const select = node("select", "");
+      select.append(option("", t("liveUnassigned")), ...gameKeys.map(code => option(code, code === "Space" ? t("trollSpace") : keyCaptions[code] || code)));
+      select.value = item?.bindings?.[kind] || "";
+      select.addEventListener("change", () => {
+        const game = draft.games[selectedGame]; if (!game) return;
+        if (select.value) game.bindings[kind] = select.value;
+        else delete game.bindings[kind];
+        mark(); renderEffects();
+      });
+      return labelled("setting-row", t(label), "strong", select);
+    }));
   }
 
   function describeGames() {
@@ -138,7 +260,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
 
   function gameCard(item, index) {
     const info = details.get(item.executable), path = item.executable.replace(/^\\\\\?\\/, "");
-    const file = path.split(/[\\/]/).pop(), name = info?.name || file.replace(/\.exe$/i, "");
+    const file = path.split(/[\\/]/).pop(), name = gameName(item);
     const card = node("label", "troll-game"), radio = node("input", "troll-game__radio");
     radio.type = "radio"; radio.name = "troll-game"; radio.value = String(index); radio.checked = index === selectedGame;
     radio.addEventListener("change", () => { if (radio.checked) { selectedGame = index; fillGame(); } });
@@ -161,15 +283,16 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     game.replaceChildren(...draft.games.map(gameCard));
     if (!draft.games.length) game.append(node("p", "troll-games__empty", t("trollNoGames")));
     if (focused) focusGame();
-    $("#troll-games-summary").textContent = draft.games.map(g => details.get(g.executable)?.name || g.executable.split(/[\\/]/).pop()).join(", ");
+    $("#troll-games-summary").textContent = draft.games.map(gameName).join(", ");
     describeGames();
     const item = draft.games[selectedGame];
     remove.disabled = !item;
     $("#troll-bindings").disabled = !item;
-    key.value = item?.bindings?.[selectedBinding] || "";
+    renderBindings(item);
     look.value = String(item?.lookDistance ?? 0);
     turn.value = String(item?.turnDistance ?? 0);
     for (const box of digits.querySelectorAll("input")) box.checked = item?.weaponDigits?.includes(Number(box.value)) || false;
+    renderEffects();
   }
 
   function fillFields() {
@@ -178,24 +301,11 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       if (field.type === "checkbox") field.checked = value;
       else field.value = Array.isArray(value) ? value.join(", ") : String(value);
     }
-    fillGame(); fillEffect();
-  }
-
-  function fillEffectChoices() {
-    effect.replaceChildren(...Object.entries(trollCatalog).map(([id, item]) => {
-      const unavailable = item.control !== "visual" && status?.inputAvailable === false;
-      return option(id, t(item.label) + (unavailable ? " · " + t("trollInputOff") : ""), item.label);
-    }));
-    effect.value = selectedEffect;
+    fillGame(); renderTuning(); renderStatus();
   }
 
   function applyLanguage() {
-    const choices = Object.entries(trollCatalog);
-    fillEffectChoices();
-    binding.replaceChildren(...choices.filter(([, entry]) => entry.control === "key").map(([id, { label }]) => option(id, t(label), label)));
-    binding.value = selectedBinding;
-    key.replaceChildren(option("", t("liveUnassigned")), ...gameKeys.map(code => option(code, code === "Space" ? t("trollSpace") : keyCaptions[code] || code)));
-    fillGame(); fillEffect();
+    fillGame(); renderTuning(); renderStatus();
   }
 
   function load(value) {
@@ -230,7 +340,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     const changed = previousInput !== status?.inputAvailable;
     if (data) data.gameTrollStatus = status;
     renderStatus();
-    if (changed) { fillEffectChoices(); onConfigChanged(); }
+    if (changed) { renderEffects(); onConfigChanged(); }
   }
 
   async function refresh(force = false) {
@@ -280,18 +390,14 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     box.addEventListener("change", () => {
       const item = draft.games[selectedGame]; if (!item) return;
       item.weaponDigits = [...digits.querySelectorAll("input:checked")].map(node => Number(node.value));
-      mark();
+      mark(); renderEffects();
     });
   }
-  binding.addEventListener("change", () => { selectedBinding = binding.value; fillGame(); });
-  key.addEventListener("change", () => {
-    const item = draft.games[selectedGame]; if (!item) return;
-    if (key.value) item.bindings[selectedBinding] = key.value;
-    else delete item.bindings[selectedBinding];
-    mark();
+  standard.addEventListener("click", () => {
+    if (draft.games[selectedGame] && applyPreset(draft.games[selectedGame])) { fillGame(); mark(); }
   });
   for (const [field, prop] of [[look, "lookDistance"], [turn, "turnDistance"]]) {
-    field.addEventListener("input", () => { if (draft.games[selectedGame]) { draft.games[selectedGame][prop] = field.valueAsNumber; mark(); } });
+    field.addEventListener("input", () => { if (draft.games[selectedGame]) { draft.games[selectedGame][prop] = field.valueAsNumber; mark(); renderEffects(); } });
   }
   add.addEventListener("click", async () => {
     if (add.disabled) return;
@@ -305,7 +411,9 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       if (draft.games.some(item => normalize(item.executable) === normalize(executable))) {
         setSaveState(saveState, "error", t("trollInvalidGame")); return;
       }
-      draft.games.push({ executable, bindings: {}, weaponDigits: [], turnDistance: 0, lookDistance: 0 });
+      const item = { executable, bindings: {}, weaponDigits: [], turnDistance: 0, lookDistance: 0 };
+      applyPreset(item);
+      draft.games.push(item);
       selectedGame = draft.games.length - 1;
       fillGame(); mark(); focusGame();
     } catch (error) { setSaveState(saveState, "error", runtimeMessage(String(error), t)); }
@@ -315,16 +423,6 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     if (!draft.games[selectedGame]) return;
     draft.games.splice(selectedGame, 1); fillGame(); mark(); focusGame();
   });
-  effect.addEventListener("change", () => { selectedEffect = effect.value; fillEffect(); });
-  for (const field of [active, effectName, duration, cooldown]) {
-    field.addEventListener(field === active ? "change" : "input", () => {
-      let item = draft.effects.find(entry => entry.kind === selectedEffect);
-      if (!item) { item = newEffect(); draft.effects.push(item); }
-      item.enabled = active.checked; item.name = effectName.value;
-      item.durationSeconds = duration.valueAsNumber; item.cooldownSeconds = cooldown.valueAsNumber;
-      mark();
-    });
-  }
 
   revert.addEventListener("click", () => {
     load(latest); saveState.textContent = ""; saveState.dataset.state = "";
@@ -334,8 +432,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     if (!edited || saving || stale) return;
     const invalid = form.querySelector("input:invalid, select:invalid");
     if (invalid) {
-      const details = invalid.closest("details");
-      if (details) details.open = true;
+      for (let box = invalid.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
       invalid.focus(); invalid.reportValidity(); return;
     }
     const channels = parseDiscordIdList($("#troll-channels").value, "channel", 100);

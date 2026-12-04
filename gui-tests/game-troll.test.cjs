@@ -69,7 +69,7 @@ test("Game Troll is reachable from Live and Features; every catalogue, warning a
   for (const key of ["trollFocusGuard", "trollLayoutHelp", "trollRouletteInputUnavailable"]) {
     assert.ok(html.includes('data-i18n="' + key + '"'));
   }
-  assert.match(html, /id="troll-binding-key" aria-describedby="troll-layout-help"/);
+  assert.match(html, /id="troll-binding-list"[^>]*aria-describedby="troll-layout-help"/);
   for (const lang of Object.values(translations)) {
     for (const a of Object.values(trollCatalog)) assert.ok(lang[a.label]);
     for (const key of ["trollGameRisk", "trollCloseRisk", "trollSystemLimits", "trollVisualLimits", "trollNoInput", "trollFocusGuard", "trollRouletteInputUnavailable"]) assert.ok(lang[key]);
@@ -161,23 +161,31 @@ test("physical actions and roulette reflect the backend capability without dispa
   assert.equal($("#troll-capability").textContent, "trollStatusUnknown");
   assert.equal($("#troll-roulette-input-notice").hidden, true);
 
-  const effect = $("#troll-effect");
-  function checkChoices(blocked) {
-    for (const item of effect.children) {
-      const expected = blocked && trollCatalog[item.value].control !== "visual";
-      assert.equal(item.textContent.includes("trollInputOff"), expected, item.value);
+  const all = node => [node, ...(node.children || []).flatMap(all)];
+  const rows = () => $("#troll-effect-list").children.filter(node => node.className === "troll-effect");
+  const row = kind => rows().find(node => node.dataset.trollEffect === kind);
+  const where = kind => all(row(kind)).find(node => node.className === "troll-effect__where").textContent;
+  const toggle = kind => all(row(kind)).find(node => node.type === "checkbox");
+  function checkRows(blocked) {
+    assert.deepEqual(rows().map(node => node.dataset.trollEffect).sort(), Object.keys(trollCatalog).sort());
+    for (const node of rows()) {
+      const kind = node.dataset.trollEffect;
+      assert.equal(where(kind) === "trollInputOff", blocked && trollCatalog[kind].control !== "visual", kind);
     }
   }
 
   await ui.refresh();
   assert.equal($("#troll-arm").disabled, false);
   assert.equal($("#troll-capability").hidden, true);
-  checkChoices(false);
-  for (const kind of ["forward", "shake"]) {
-    effect.value = kind; effect.listeners.change();
-    assert.equal($("#troll-effect-enabled").disabled, false, kind);
-    assert.equal($("#troll-kind-notice").hidden, true, kind);
-  }
+  checkRows(false);
+  assert.deepEqual(["jump", "forward", "shake", "ink"].map(where), ["trollWorksIn", "trollNeedsGame", "trollWorksIn", "trollWorksEverywhere"]);
+  assert.deepEqual(["jump", "forward", "ink"].map(kind => toggle(kind).checked), [true, false, false]);
+  const tuned = () => $("#troll-effect-tuning-list").children;
+  assert.deepEqual(tuned().map(node => node.dataset.trollEffect), ["jump"], "one names-and-timings row per enabled effect");
+  assert.equal($("#troll-effect-tuning").hidden, false);
+  assert.equal(tuned()[0].children[2].className, "troll-tuning__fixed", "an instant effect has no duration");
+  assert.ok(rows().every(node => node.children.length === 1), "the catalogue itself is one line per effect");
+  for (const kind of ["forward", "shake"]) assert.equal(toggle(kind).disabled, false, kind);
   assert.equal($("#troll-roulette-input-notice").hidden, true);
 
   inputAvailable = false;
@@ -185,19 +193,28 @@ test("physical actions and roulette reflect the backend capability without dispa
   assert.equal($("#troll-arm").disabled, true);
   assert.equal($("#troll-capability").hidden, false);
   assert.equal($("#troll-capability").textContent, "trollNoInput");
-  assert.equal($("#troll-kind-notice").hidden, false);
-  assert.equal($("#troll-effect-enabled").disabled, true);
   assert.equal($("#troll-roulette-input-notice").hidden, false);
-  checkChoices(true);
-  effect.value = "ink"; effect.listeners.change();
-  assert.equal($("#troll-effect-enabled").disabled, false);
-  assert.equal($("#troll-kind-notice").hidden, true);
+  checkRows(true);
+  assert.equal(toggle("forward").disabled, true);
+  assert.equal(toggle("jump").disabled, false, "an unavailable saved action can still be switched off");
+  assert.equal(toggle("ink").disabled, false);
 
   inputAvailable = true;
   await ui.refresh();
   assert.equal($("#troll-arm").disabled, false);
   assert.equal($("#troll-roulette-input-notice").hidden, true);
-  checkChoices(false);
+  checkRows(false);
+
+  toggle("ink").checked = true; toggle("ink").listeners.change();
+  assert.equal(ui.dirty(), true);
+  assert.deepEqual(tuned().map(node => node.dataset.trollEffect), ["jump", "ink"]);
+  const name = tuned()[1].children.find(node => node.type === "text");
+  assert.equal(name.value, "trollInk", "a new effect starts with its catalogue name");
+  assert.equal(name.required, true);
+  assert.equal(name.ariaLabel, "trollInk · trollDiscordName");
+  toggle("jump").checked = false; toggle("jump").listeners.change();
+  toggle("ink").checked = false; toggle("ink").listeners.change();
+  assert.equal($("#troll-effect-tuning").hidden, true, "no table without an enabled effect");
 });
 
 test("the pre-picker warning explains online-game prohibitions, account risk and a per-game decision in every locale", () => {
@@ -244,12 +261,61 @@ test("allowed games show name, publisher, icon and detected anti-cheat, and sele
   assert.ok(!all(cards[1]).some(n => n.src), "only icon data URLs from Relay are shown");
   assert.equal(cards[1].title, other.slice(4));
   assert.equal($("#troll-games-summary").textContent, "Fixture Racer, Other");
+  const binding = kind => $("#troll-binding-list").children.find(row => row.children[0].textContent === trollCatalog[kind].label).children[1];
+  assert.equal(binding("jump").value, "");
   const radio = all(cards[1]).find(n => n.type === "radio");
   radio.checked = true; radio.listeners.change();
-  assert.equal($("#troll-binding-key").value, "");
-  $("#troll-binding-kind").value = "jump"; $("#troll-binding-kind").listeners.change();
-  assert.equal($("#troll-binding-key").value, "Space");
+  assert.deepEqual(["forward", "jump"].map(kind => binding(kind).value), ["", "Space"]);
+  assert.equal($("#troll-standard-keys").hidden, true, "no standard keys for an unknown game");
   assert.equal(ui.dirty(), false, "choosing a game to edit is not an edit");
+  binding("forward").value = "W"; binding("forward").listeners.change();
+  assert.equal(ui.dirty(), true);
+});
+
+test("a known game shows its real name, not the engine or launcher its file reports", async t => {
+  const profile = readyProfile("ink");
+  profile.games[0].executable = "C:/Epic/FortniteClient-Win64-Shipping.exe";
+  const { $, ui } = simulatedPanel(t, { config: { gameTroll: profile } }, async (name, args) => name === "describe_game_troll_games"
+    ? [{ executable: args.executables[0], name: "Unreal Engine", publisher: "Epic Games, Inc.", icon: "", antiCheats: [], available: true }]
+    : { armed: false, busy: false, inputAvailable: true });
+  ui.apply(profile);
+  await new Promise(setImmediate);
+  const name = $("#troll-game-list").children[0].children[2].children[0];
+  assert.equal(name.textContent, "Fortnite");
+  assert.equal($("#troll-games-summary").textContent, "Fortnite");
+  assert.equal($("#troll-standard-keys").hidden, false);
+});
+
+test("known games get their standard keys and an owner key for another action stays", () => {
+  const { applyPreset, gamePresets, presetFor, usable } = require("../gui/game-troll.mjs");
+  for (const exe of [String.raw`C:\Games\GTA5_Enhanced.exe`, "D:/Rockstar/GTA5.exe", String.raw`\\?\E:\RDR2\RDR2.exe`]) assert.ok(presetFor(exe), exe);
+  for (const exe of ["C:/Games/notepad.exe", "C:/Games/constructor", "C:/Games/__proto__", ""]) assert.equal(presetFor(exe), null, exe);
+  for (const [file, preset] of Object.entries(gamePresets)) {
+    assert.equal(file, file.toLowerCase(), "lookups are lowercase");
+    assert.ok(preset.name, file);
+    for (const [kind, key] of Object.entries(preset.bindings)) {
+      assert.equal(trollCatalog[kind].control, "key", kind);
+      assert.ok(gameKeys.includes(key), key);
+    }
+    for (const digit of preset.weaponDigits || []) assert.ok(Number.isInteger(digit) && digit >= 0 && digit <= 9, file);
+  }
+  assert.equal(presetFor("C:/Epic/Fortnite/FortniteClient-Win64-Shipping.exe").name, "Fortnite", "not the engine name");
+  assert.equal(presetFor("D:/Steam/Arc Raiders/PioneerGame.exe").name, "ARC Raiders", "not the launcher name");
+  assert.deepEqual(presetFor("F:/Steam/Battlefield 6/bf6.exe").weaponDigits, [1, 2]);
+  assert.equal(presetFor("E:/RE4/re4.exe").bindings.jump, undefined, "a game without a jump gets none");
+  const rdr2 = { executable: "C:/Games/RDR2.exe", bindings: { dance: "G", jump: "Shift" }, weaponDigits: [], turnDistance: 0, lookDistance: 0 };
+  assert.equal(applyPreset(rdr2), true);
+  assert.deepEqual(rdr2.bindings, { dance: "G", jump: "Space", forward: "W", back: "S", strafeLeft: "A", strafeRight: "D", surprisePause: "Escape" });
+  assert.deepEqual(rdr2.weaponDigits, []);
+  const gta = { executable: "C:/Games/GTA5_Enhanced.exe", bindings: {}, weaponDigits: [], turnDistance: 0, lookDistance: 0 };
+  applyPreset(gta);
+  assert.deepEqual(gta.weaponDigits, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  gta.bindings.forward = "Z"; gta.weaponDigits.pop();
+  assert.equal(presetFor(gta.executable).bindings.forward, "W", "editing a game never changes the preset");
+  assert.equal(presetFor(gta.executable).weaponDigits.length, 9);
+  for (const kind of ["forward", "jump", "surprisePause", "weaponSwap"]) assert.equal(usable(kind, gta, true), true, kind);
+  assert.equal(usable("forward", gta, false), false);
+  assert.equal(applyPreset({ executable: "C:/Games/notepad.exe", bindings: {} }), false);
 });
 
 test("a Protection card opens only its own section of the shared moderation page", () => {
