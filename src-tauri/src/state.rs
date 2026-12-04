@@ -113,6 +113,7 @@ pub struct AppCore {
     pub member_media_limits: Mutex<crate::bot::MemberMediaLimits>,
     pub reactions: Mutex<crate::reactions::ReactionRuntime>,
     pub(crate) poll: crate::poll::Runtime,
+    pub(crate) game_troll: crate::game_troll::Runtime,
     pub reaction_trim: Mutex<crate::reaction_trim::ReactionTrimState>,
     message_pin: Mutex<message_pin::MessagePinRuntime>,
     pub config: RwLock<AppConfig>,
@@ -227,6 +228,7 @@ impl AppCore {
             review_changed: Default::default(),
             reactions: Mutex::new(crate::reactions::ReactionRuntime::default()),
             poll: crate::poll::Runtime::new(&config),
+            game_troll: crate::game_troll::Runtime::new(&config),
             reaction_trim: Mutex::new(crate::reaction_trim::ReactionTrimState::default()),
             message_pin: Mutex::new(message_pin::MessagePinRuntime::default()),
             config: RwLock::new(config),
@@ -290,8 +292,10 @@ impl AppCore {
     pub async fn set_outputs_paused(&self, paused: bool) {
         self.stage_scheduler.set_paused(paused);
         if paused {
+            self.game_troll.disarm();
             self.poll.invalidate();
             self.stage_scheduler.drop_soft_for_panic().await;
+            self.game_troll.set_soft_paused(false);
         }
         let _ = self.relay_tx.send(RelayEvent::OutputsPaused(paused));
     }
@@ -424,6 +428,7 @@ impl AppCore {
         let to_save = config.clone();
         tokio::task::spawn_blocking(move || store.save(&to_save)).await??;
         let previous = std::mem::replace(&mut *self.config.write().await, config.clone());
+        self.game_troll.settings_changed(config);
         self.poll.settings_changed(&previous, config);
         if previous.screen.trace_accepted_images != config.screen.trace_accepted_images {
             self.image_check_trace
@@ -1198,6 +1203,7 @@ impl AppCore {
         segments: Vec<VisualSegment>,
     ) {
         let event = NotificationEvent {
+            game_troll_receipt: false,
             id,
             text,
             author,

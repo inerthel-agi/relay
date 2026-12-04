@@ -1030,6 +1030,7 @@ async fn explicit_stage_tickets_keep_delayed_text_ahead_of_newer_ready_media() {
     core.complete_notification(
         text_ticket,
         NotificationEvent {
+            game_troll_receipt: false,
             id: "text".into(),
             text: "older text".into(),
             author: crate::model::AuthorIdentity {

@@ -139,6 +139,9 @@ pub(super) fn relay_command(config: &AppConfig) -> CreateCommand {
             .add_sub_option(choice),
         );
     }
+    if let Some(troll) = super::game_troll::option(&config.game_troll) {
+        command = command.add_option(troll);
+    }
     if config.screen.poll_enabled {
         command = command.add_option(super::poll::option());
     }

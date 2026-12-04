@@ -1,0 +1,1040 @@
+use super::settings::{Effect, Game, Kind};
+use super::*;
+use futures_util::future::BoxFuture;
+use rand::Rng;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use tokio::sync::mpsc;
+
+const MEMBER: u64 = 100_000_000_000_001_122;
+const ROLE: &str = "100000000000001133";
+const CHANNEL: &str = "100000000000001144";
+
+fn game() -> Game {
+    let mut game = Game {
+        executable: "C:\\Games\\fixture-game.exe".into(),
+        weapon_digits: vec![2, 6],
+        turn_distance: -420,
+        look_distance: 99,
+        ..Default::default()
+    };
+    for kind in Kind::ALL.into_iter().filter(|k| k.uses_key()) {
+        game.bindings.insert(kind, "A".into());
+    }
+    game
+}
+fn settings(kinds: &[Kind]) -> Settings {
+    Settings {
+        enabled: true,
+        allowed_channel_ids: vec![CHANNEL.into()],
+        allowed_role_ids: vec![ROLE.into()],
+        games: vec![game()],
+        effects: kinds
+            .iter()
+            .map(|&kind| Effect {
+                kind,
+                enabled: true,
+                name: format!("Fixture {}", kind.id()),
+                duration_seconds: 2,
+                cooldown_seconds: 0,
+            })
+            .collect(),
+        roulette_enabled: true,
+        ..Default::default()
+    }
+}
+fn actor() -> Actor {
+    Actor {
+        id: MEMBER,
+        channel: CHANNEL.into(),
+        roles: vec![ROLE.into()],
+        staff: Some(false),
+        identity: AuthorIdentity {
+            username: "Test viewer".into(),
+            display_avatar_url: String::new(),
+        },
+    }
+}
+fn seed(close: bool) -> u64 {
+    (0..10_000)
+        .find(|seed| (StdRng::seed_from_u64(*seed).random::<f64>() < 0.01) == close)
+        .unwrap()
+}
+
+#[test]
+fn catalogue_has_only_fixed_actions_and_named_choices_can_never_close_a_game() {
+    let settings = settings(&Kind::ALL);
+    settings.validate().unwrap();
+    let mut book = Ledger::default();
+    let game = &settings.games[0];
+    for kind in Kind::ALL {
+        let c = Choice::parse(kind.id()).unwrap();
+        assert_eq!(c, Choice::Named(kind));
+        for seed in [0, 1, 2, 3, seed(true), seed(false)] {
+            let plan = book
+                .select(
+                    Catalogue {
+                        settings: &settings,
+                        game,
+                        input: true,
+                    },
+                    c,
+                    MEMBER,
+                    0,
+                    &mut StdRng::seed_from_u64(seed),
+                )
+                .unwrap();
+            assert_eq!(plan.kind, Some(kind));
+            assert_ne!(plan.action, Action::CloseGame);
+            assert_ne!(plan.action, Action::CloseCountdown);
+            match plan.action {
+                Action::Hold { key, seconds } => {
+                    assert_eq!(key, "A");
+                    assert_eq!(seconds, 2);
+                }
+                Action::Tap { key } if kind == Kind::WeaponSwap => {
+                    assert!(["2", "6"].contains(&key.as_str()))
+                }
+                Action::Tap { key } | Action::Dance { key, .. } => assert_eq!(key, "A"),
+                Action::Look { dy } => assert_eq!(dy, 99),
+                Action::UTurn { dx } | Action::Spin { dx, .. } => assert_eq!(dx, -420),
+                _ => {}
+            }
+        }
+    }
+    for bad in [
+        "Alt+F4",
+        "closeGame",
+        "CloseCountdown",
+        "alt+tab",
+        "A",
+        "ink;quit",
+        "",
+    ] {
+        assert!(Choice::parse(bad).is_none());
+    }
+    let mut invalid = game.clone();
+    for bad in ["Alt+Tab", "Win", "F4", "A+B", "mouseLeft"] {
+        invalid.bindings.insert(Kind::Jump, bad.into());
+        assert!(
+            book.select(
+                Catalogue {
+                    settings: &settings,
+                    game: &invalid,
+                    input: true
+                },
+                Choice::Named(Kind::Jump),
+                MEMBER,
+                0,
+                &mut StdRng::seed_from_u64(0)
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn roulette_probabilities_have_the_rolling_window_and_no_stream_cap() {
+    for (n, denominator) in [
+        (0, 100.0),
+        (1, 200.0),
+        (2, 400.0),
+        (3, 800.0),
+        (5, 3200.0),
+        (10, 102400.0),
+    ] {
+        assert_eq!(policy::close_chance(1.0, n), 1.0 / denominator);
+    }
+    assert_eq!(policy::close_chance(0.0, 0), 0.0);
+    let ten = 1.0
+        - (0..10)
+            .map(|n| 1.0 - policy::close_chance(1.0, n))
+            .product::<f64>();
+    assert!(ten > 0.019 && ten < 0.02);
+    for (seconds, expected) in [
+        (600_u64, 16.548623855),
+        (300, 16.930227573),
+        (60, 2.309694972),
+    ] {
+        let mut history = Vec::new();
+        let mut none = 1.0;
+        for at in (0..10_800_u64).step_by(seconds as usize) {
+            history.retain(|before| at - *before < policy::WINDOW_MS / 1000);
+            none *= 1.0 - policy::close_chance(1.0, history.len());
+            history.push(at);
+        }
+        assert!(((1.0 - none) * 100.0 - expected).abs() < 0.000001);
+    }
+    let mut cfg = settings(&[Kind::Ink]);
+    cfg.global_cooldown_seconds = 0;
+    cfg.member_cooldown_seconds = 0;
+    cfg.roulette_global_cooldown_seconds = 0;
+    cfg.roulette_member_cooldown_seconds = 0;
+    let mut ledger = Ledger::default();
+    for n in 0..200 {
+        let at = n * policy::WINDOW_MS;
+        let mut rng = StdRng::seed_from_u64(seed(true));
+        let p = ledger
+            .select(
+                Catalogue {
+                    settings: &cfg,
+                    game: &cfg.games[0],
+                    input: true,
+                },
+                Choice::Roulette,
+                MEMBER,
+                at,
+                &mut rng,
+            )
+            .unwrap();
+        assert_eq!(p.action, Action::CloseGame);
+        ledger.charge(
+            Catalogue {
+                settings: &cfg,
+                game: &cfg.games[0],
+                input: true,
+            },
+            Choice::Roulette,
+            p.kind,
+            MEMBER,
+            at,
+        );
+    }
+}
+
+#[test]
+fn roulette_and_regular_limits_cover_members_global_time_and_the_chosen_effect() {
+    let mut cfg = settings(&[Kind::Ink, Kind::EmojiRain]);
+    cfg.roulette_close_percent = 0.0;
+    let game = &cfg.games[0];
+    let mut book = Ledger::default();
+    let mut rng = StdRng::seed_from_u64(42);
+    for (at, next) in [(0, 120000), (120000, 360000), (360000, 840000)] {
+        let plan = book
+            .select(
+                Catalogue {
+                    settings: &cfg,
+                    game,
+                    input: true,
+                },
+                Choice::Roulette,
+                MEMBER,
+                at,
+                &mut rng,
+            )
+            .unwrap();
+        assert_eq!(
+            book.charge(
+                Catalogue {
+                    settings: &cfg,
+                    game,
+                    input: true
+                },
+                Choice::Roulette,
+                plan.kind,
+                MEMBER,
+                at
+            ),
+            next
+        );
+        assert!(
+            matches!(book.select(Catalogue{settings:&cfg,game,input:true}, Choice::Roulette, MEMBER, at+1, &mut rng),Err(Error::Cooldown(t)) if t==next)
+        );
+        assert!(
+            matches!(book.select(Catalogue{settings:&cfg,game,input:true}, Choice::Roulette, MEMBER+1, at+1, &mut rng),Err(Error::Cooldown(t)) if t==at+60000)
+        );
+    }
+    let mut game = game.clone();
+    game.bindings.remove(&Kind::Jump);
+    let mut cfg = settings(&[Kind::Ink, Kind::Jump]);
+    cfg.global_cooldown_seconds = 0;
+    cfg.member_cooldown_seconds = 0;
+    cfg.effects[0].cooldown_seconds = 80;
+    let mut book = Ledger::default();
+    book.charge(
+        Catalogue {
+            settings: &cfg,
+            game: &game,
+            input: false,
+        },
+        Choice::Named(Kind::Ink),
+        Some(Kind::Ink),
+        MEMBER,
+        0,
+    );
+    assert!(matches!(
+        book.select(
+            Catalogue {
+                settings: &cfg,
+                game: &game,
+                input: false
+            },
+            Choice::Roulette,
+            77,
+            5000,
+            &mut rng
+        ),
+        Err(Error::Cooldown(80000))
+    ));
+    cfg.effects[0].enabled = false;
+    assert!(matches!(
+        book.select(
+            Catalogue {
+                settings: &cfg,
+                game: &game,
+                input: false
+            },
+            Choice::Roulette,
+            77,
+            90000,
+            &mut rng
+        ),
+        Err(Error::Key("trollInputUnavailable"))
+    ));
+}
+
+struct Fake {
+    target: Mutex<Option<Target>>,
+    input: bool,
+    early: bool,
+    gate: Option<Arc<tokio::sync::Semaphore>>,
+    calls: mpsc::UnboundedSender<Action>,
+    stops: AtomicUsize,
+    observable: AtomicBool,
+    preparation: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    entered: tokio::sync::Notify,
+}
+impl Platform for Fake {
+    fn foreground(&self) -> Option<Target> {
+        self.target.lock().unwrap().clone()
+    }
+    fn input_available(&self) -> bool {
+        self.input
+    }
+    fn started(&self) -> bool {
+        self.observable.load(AtomicOrdering::Acquire)
+    }
+    fn stop(&self) {
+        self.observable.store(false, AtomicOrdering::Release);
+        self.stops.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+    fn run<'a>(
+        &'a self,
+        target: &'a Target,
+        action: &'a Action,
+        mut cancel: watch::Receiver<bool>,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), &'static str>> {
+        Box::pin(async move {
+            self.eligible(target, action)?;
+            self.observable.store(false, AtomicOrdering::Release);
+            let preparation = self.preparation.lock().unwrap().clone();
+            if let Some(gate) = preparation {
+                self.entered.notify_one();
+                tokio::select! { biased; _=cancel.wait_for(|b|*b)=>return Err("trollCancelled"), _=gate.acquire()=>{} }
+            }
+            self.observable.store(true, AtomicOrdering::Release);
+            self.calls.send(action.clone()).unwrap();
+            if action == &Action::CloseCountdown && !self.early {
+                tokio::select! {biased;_=cancel.wait_for(|b|*b)=>return Err("trollCancelled"),_=tokio::time::sleep(Duration::from_secs(5))=>{}}
+            }
+            if let Some(gate) = &self.gate {
+                tokio::select! {biased;_=cancel.wait_for(|b|*b)=>return Err("trollCancelled"),_=gate.acquire()=>{}}
+            }
+            self.eligible(target, action)?;
+            Ok(())
+        })
+    }
+}
+type Fixture = (
+    tempfile::TempDir,
+    Arc<AppCore>,
+    Arc<Fake>,
+    mpsc::UnboundedReceiver<Action>,
+);
+async fn fixture(
+    mut cfg: Settings,
+    input: bool,
+    early: bool,
+    gate: Option<Arc<tokio::sync::Semaphore>>,
+) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fictional-game.exe");
+    std::fs::write(&path, b"fixture").unwrap();
+    cfg.games[0].executable = path.to_string_lossy().to_string();
+    let target = Target {
+        hwnd: 10,
+        pid: 11,
+        started: 12,
+        exe: std::fs::canonicalize(path).unwrap(),
+    };
+    let (calls, rx) = mpsc::unbounded_channel();
+    let fake = Arc::new(Fake {
+        target: Mutex::new(Some(target)),
+        input,
+        early,
+        gate,
+        calls,
+        stops: AtomicUsize::new(0),
+        observable: AtomicBool::new(false),
+        preparation: Mutex::new(None),
+        entered: Default::default(),
+    });
+    let core = AppCore::load(dir.path().join("config.json")).unwrap();
+    core.update_config(|c| c.game_troll = cfg).await.unwrap();
+    core.game_troll.install(fake.clone());
+    (dir, core, fake, rx)
+}
+async fn attempt(
+    core: &Arc<AppCore>,
+    actor: &Actor,
+    choice: Choice,
+    seed: u64,
+    live: Option<bool>,
+) -> Result<Receipt, Error> {
+    run(
+        core,
+        actor,
+        choice,
+        core.game_troll.received(),
+        seed,
+        |_| std::future::ready(live),
+        &mut "unknown",
+    )
+    .await
+}
+#[tokio::test]
+async fn disarmed_wrong_roles_and_windows_offline_or_unavailable_input_never_act_or_charge() {
+    let mut cfg = settings(&[Kind::Ink, Kind::Jump]);
+    cfg.live_only = true;
+    let (dir, core, fake, mut calls) = fixture(cfg, false, false, None).await;
+    assert!(!core.game_troll.status().armed);
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollDisarmed"))
+    ));
+    core.game_troll.arm(true, || false).unwrap();
+    let mut denied = actor();
+    denied.roles.clear();
+    assert!(matches!(
+        attempt(&core, &denied, Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollAccess"))
+    ));
+    let mut denied = actor();
+    denied.channel = "999".into();
+    assert!(matches!(
+        attempt(&core, &denied, Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollAccess"))
+    ));
+    let t = fake.target.lock().unwrap().take();
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollForeground"))
+    ));
+    *fake.target.lock().unwrap() = t;
+    for offline in [None, Some(false)] {
+        assert!(matches!(
+            attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, offline).await,
+            Err(Error::Key("trollLiveRequired"))
+        ));
+    }
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Jump), 0, Some(true)).await,
+        Err(Error::Key("trollInputUnavailable"))
+    ));
+    assert!(calls.try_recv().is_err());
+    let mut cards = core.relay_tx.subscribe();
+    let ok = attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true))
+        .await
+        .unwrap();
+    assert!(ok.next >= 30000);
+    assert_eq!(calls.try_recv().unwrap(), Action::Ink { seconds: 2 });
+    let crate::model::RelayEvent::Notification(card) = cards.try_recv().unwrap() else {
+        panic!("missing completed action");
+    };
+    assert_eq!(card.author.username, "Test viewer");
+    assert!(card.text.contains("Fixture ink"));
+    assert!(!card.text.contains("Test viewer"));
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Cooldown(_))
+    ));
+    assert!(
+        !AppCore::load(dir.path().join("config.json"))
+            .unwrap()
+            .game_troll
+            .status()
+            .armed
+    );
+}
+
+#[tokio::test]
+async fn panic_or_early_countdown_cannot_execute_close_and_no_cancelled_spin_is_charged() {
+    let (_dir, core, fake, mut calls) = fixture(settings(&[Kind::Ink]), true, false, None).await;
+    core.game_troll.arm(true, || false).unwrap();
+    let mut cards = core.relay_tx.subscribe();
+    let close = tokio::spawn({
+        let core = core.clone();
+        async move { attempt(&core, &actor(), Choice::Roulette, seed(true), Some(true)).await }
+    });
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), calls.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        Action::CloseCountdown
+    );
+    assert!(cards.try_recv().is_err());
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollBusy"))
+    ));
+    core.set_outputs_paused(true).await;
+    assert!(matches!(
+        close.await.unwrap(),
+        Err(Error::Key("trollCancelled"))
+    ));
+    assert!(calls.try_recv().is_err());
+    assert!(fake.stops.load(AtomicOrdering::Relaxed) > 0);
+    assert!(!core.game_troll.status().armed);
+    core.set_outputs_paused(false).await;
+    core.game_troll.arm(true, || false).unwrap();
+    assert!(
+        attempt(&core, &actor(), Choice::Roulette, seed(false), Some(true))
+            .await
+            .is_ok()
+    );
+    let (_dir, early_core, _, mut calls) = fixture(settings(&[Kind::Ink]), true, true, None).await;
+    early_core.game_troll.arm(true, || false).unwrap();
+    assert!(matches!(
+        attempt(
+            &early_core,
+            &actor(),
+            Choice::Roulette,
+            seed(true),
+            Some(true)
+        )
+        .await,
+        Err(Error::Key("trollCancelled"))
+    ));
+    assert_eq!(calls.try_recv().unwrap(), Action::CloseCountdown);
+    assert!(calls.try_recv().is_err());
+}
+#[tokio::test]
+async fn only_a_full_countdown_and_the_same_foreground_identity_can_precede_a_fake_close() {
+    let (_dir, core, _fake, mut calls) = fixture(settings(&[Kind::Ink]), true, false, None).await;
+    core.game_troll.arm(true, || false).unwrap();
+    let started = tokio::time::Instant::now();
+    assert!(
+        attempt(&core, &actor(), Choice::Roulette, seed(true), Some(true))
+            .await
+            .is_ok()
+    );
+    assert!(started.elapsed() >= Duration::from_secs(5));
+    assert_eq!(calls.try_recv().unwrap(), Action::CloseCountdown);
+    assert_eq!(calls.try_recv().unwrap(), Action::CloseGame);
+}
+#[tokio::test]
+async fn focus_loss_disarm_and_shutdown_interrupt_work_and_leave_other_members_cooldowns_untouched()
+{
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let (_dir, core, fake, mut calls) =
+        fixture(settings(&[Kind::Ink]), true, false, Some(gate.clone())).await;
+    for exit in [false, true] {
+        core.game_troll.arm(true, || false).unwrap();
+        let action = tokio::spawn({
+            let core = core.clone();
+            async move { attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await }
+        });
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), calls.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            Action::Ink { seconds: 2 }
+        );
+        if exit {
+            core.game_troll.shutdown();
+            assert!(matches!(
+                action.await.unwrap(),
+                Err(Error::Key("trollCancelled"))
+            ));
+            assert!(core.game_troll.arm(true, || false).is_err());
+        } else {
+            let target = fake.target.lock().unwrap().take();
+            gate.add_permits(1);
+            assert!(matches!(
+                action.await.unwrap(),
+                Err(Error::Key("trollForeground"))
+            ));
+            *fake.target.lock().unwrap() = target;
+            gate.acquire().await.unwrap().forget();
+            core.game_troll.arm(false, || false).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn action_names_and_original_author_obey_notification_filters_before_any_effect() {
+    let (_dir, core, _, mut calls) = fixture(settings(&[Kind::Ink]), true, false, None).await;
+    core.config.write().await.privacy_concepts = vec![crate::privacy::ForbiddenConcept {
+        canonical: "fixture".into(),
+        aliases: vec![],
+        regexes: vec![],
+    }];
+    core.game_troll.arm(true, || false).unwrap();
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollFiltered"))
+    ));
+    assert!(calls.try_recv().is_err());
+    core.config.write().await.privacy_concepts.clear();
+    core.config.write().await.show_author = false;
+    let mut cards = core.relay_tx.subscribe();
+    attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true))
+        .await
+        .unwrap();
+    let crate::model::RelayEvent::Notification(card) = cards.try_recv().unwrap() else {
+        panic!("missing anonymous card")
+    };
+    assert_eq!(card.author.username, "Anonymous");
+    assert!(!card.text.contains("Test viewer"));
+}
+
+#[tokio::test]
+async fn soft_pause_cancels_preflight_and_rejects_new_actions_without_replay_or_disarm() {
+    let mut cfg = settings(&[Kind::Ink]);
+    cfg.live_only = true;
+    let (_dir, core, _, mut calls) = fixture(cfg, true, false, None).await;
+    core.game_troll.arm(true, || false).unwrap();
+    let (observed, mut probes) = mpsc::unbounded_channel();
+    let pending = tokio::spawn({
+        let core = core.clone();
+        async move {
+            run(
+                &core,
+                &actor(),
+                Choice::Named(Kind::Ink),
+                core.game_troll.received(),
+                0,
+                |_| {
+                    observed.send(()).unwrap();
+                    std::future::pending::<Option<bool>>()
+                },
+                &mut "unknown",
+            )
+            .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(2), probes.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    crate::reactions::change_soft_pause(&core, Some(true))
+        .await
+        .unwrap();
+    assert!(matches!(
+        pending.await.unwrap(),
+        Err(Error::Key("trollCancelled"))
+    ));
+    assert!(core.game_troll.status().armed);
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("livePaused"))
+    ));
+    crate::reactions::change_soft_pause(&core, Some(false))
+        .await
+        .unwrap();
+    assert!(calls.try_recv().is_err());
+    attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true))
+        .await
+        .unwrap();
+    assert_eq!(calls.try_recv().unwrap(), Action::Ink { seconds: 2 });
+}
+
+#[tokio::test]
+async fn soft_pause_allows_an_action_already_started_to_finish_and_filters_private_overlay_text() {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let (_dir, core, _, mut calls) = fixture(
+        settings(&[Kind::FakeAlert]),
+        true,
+        false,
+        Some(gate.clone()),
+    )
+    .await;
+    core.game_troll.arm(true, || false).unwrap();
+    core.config.write().await.privacy_concepts = vec![crate::privacy::ForbiddenConcept {
+        canonical: "connection lost".into(),
+        aliases: vec![],
+        regexes: vec![],
+    }];
+    assert!(matches!(
+        attempt(
+            &core,
+            &actor(),
+            Choice::Named(Kind::FakeAlert),
+            0,
+            Some(true)
+        )
+        .await,
+        Err(Error::Key("trollFiltered"))
+    ));
+    assert!(calls.try_recv().is_err());
+    core.config.write().await.privacy_concepts.clear();
+    let mut events = core.relay_tx.subscribe();
+    let active = tokio::spawn({
+        let core = core.clone();
+        async move {
+            attempt(
+                &core,
+                &actor(),
+                Choice::Named(Kind::FakeAlert),
+                0,
+                Some(true),
+            )
+            .await
+        }
+    });
+    assert_eq!(
+        calls.recv().await.unwrap(),
+        Action::FakeAlert { seconds: 2 }
+    );
+    crate::reactions::change_soft_pause(&core, Some(true))
+        .await
+        .unwrap();
+    gate.add_permits(1);
+    assert!(active.await.unwrap().is_ok());
+    assert!(core.game_troll.status().armed);
+    assert!(events.try_recv().is_err());
+    crate::reactions::change_soft_pause(&core, Some(false))
+        .await
+        .unwrap();
+    let crate::model::RelayEvent::Notification(card) = events.try_recv().unwrap() else {
+        panic!("expected completed receipt");
+    };
+    assert!(card.game_troll_receipt);
+    let restored: crate::model::NotificationEvent =
+        serde_json::from_value(serde_json::to_value(card).unwrap()).unwrap();
+    assert!(
+        !restored.game_troll_receipt,
+        "incoming JSON cannot grant the server-only receipt marker"
+    );
+}
+
+#[tokio::test]
+async fn soft_pause_also_discards_a_dispatched_but_unpainted_visual() {
+    let (_dir, core, fake, mut visible) = fixture(settings(&[Kind::Ink]), false, false, None).await;
+    core.game_troll.arm(true, || false).unwrap();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *fake.preparation.lock().unwrap() = Some(gate.clone());
+    let pending = tokio::spawn({
+        let core = core.clone();
+        async move { attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), fake.entered.notified())
+        .await
+        .unwrap();
+    crate::reactions::change_soft_pause(&core, Some(true))
+        .await
+        .unwrap();
+    crate::reactions::change_soft_pause(&core, Some(false))
+        .await
+        .unwrap();
+    gate.add_permits(1);
+    assert!(matches!(
+        pending.await.unwrap(),
+        Err(Error::Key("trollCancelled"))
+    ));
+    assert!(visible.try_recv().is_err());
+    assert!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true))
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn the_announcement_privacy_and_ai_checks_can_refuse_before_an_action() {
+    use crate::ai::advice::{AiAdvice, AiVerdict};
+    let (_dir, core, _, mut calls) = fixture(settings(&[Kind::Ink]), false, false, None).await;
+    core.game_troll.arm(true, || false).unwrap();
+    core.config.write().await.privacy_scan_enabled = true;
+    let mut private = actor();
+    private.identity.username = "4242 4242 4242 4242".into();
+    assert!(matches!(
+        attempt(&core, &private, Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollFiltered"))
+    ));
+    {
+        let mut cfg = core.config.write().await;
+        cfg.ai.watch_messages = true;
+        cfg.ai.provider = Some(crate::ai::AiProvider::Anthropic);
+    }
+    core.ai_watch_stub.lock().unwrap().answer = Some(AiAdvice::Done {
+        verdict: AiVerdict::ClearProblem,
+        categories: vec![],
+        reason: "Fixture".into(),
+    });
+    assert!(matches!(
+        attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+        Err(Error::Key("trollFiltered"))
+    ));
+    assert!(calls.try_recv().is_err());
+    assert_eq!(core.ai_watch_stub.lock().unwrap().sent.len(), 1);
+    let mut unknown = actor();
+    unknown.staff = None;
+    assert!(
+        attempt(&core, &unknown, Choice::Named(Kind::Ink), 0, Some(true))
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        core.ai_watch_stub.lock().unwrap().sent.len(),
+        1,
+        "unknown senders must stay off external AI providers"
+    );
+}
+
+#[test]
+fn the_strict_visual_only_pool_omits_close_before_even_a_zero_roll() {
+    struct Zero;
+    impl rand::RngCore for Zero {
+        fn next_u32(&mut self) -> u32 {
+            0
+        }
+        fn next_u64(&mut self) -> u64 {
+            0
+        }
+        fn fill_bytes(&mut self, data: &mut [u8]) {
+            data.fill(0);
+        }
+    }
+    let cfg = settings(&[Kind::Jump, Kind::Ink]);
+    let mut book = Ledger::default();
+    let result = book
+        .select(
+            Catalogue {
+                settings: &cfg,
+                game: &cfg.games[0],
+                input: false,
+            },
+            Choice::Roulette,
+            MEMBER,
+            0,
+            &mut Zero,
+        )
+        .unwrap();
+    assert_eq!(cfg.roulette_close_percent, 1.0);
+    assert_eq!(result.kind, Some(Kind::Ink));
+    assert_eq!(result.action, Action::Ink { seconds: 2 });
+    assert_eq!(
+        book.select(
+            Catalogue {
+                settings: &cfg,
+                game: &cfg.games[0],
+                input: true
+            },
+            Choice::Roulette,
+            MEMBER,
+            0,
+            &mut Zero
+        )
+        .unwrap()
+        .action,
+        Action::CloseGame
+    );
+}
+
+#[tokio::test]
+async fn closing_roulette_rechecks_live_after_the_countdown_without_charging_a_refusal() {
+    let mut cfg = settings(&[Kind::Ink]);
+    cfg.live_only = true;
+    let (_dir, core, _, mut calls) = fixture(cfg, true, false, None).await;
+    core.game_troll.arm(true, || false).unwrap();
+    let probes = AtomicUsize::new(0);
+    core.startup_obs_port.send_replace(Some(14455));
+    let result = run(
+        &core,
+        &actor(),
+        Choice::Roulette,
+        core.game_troll.received(),
+        seed(true),
+        |port| {
+            assert_eq!(port, 14455);
+            std::future::ready(Some(probes.fetch_add(1, AtomicOrdering::Relaxed) == 0))
+        },
+        &mut "unknown",
+    )
+    .await;
+    assert!(matches!(result, Err(Error::Key("trollLiveRequired"))));
+    assert_eq!(probes.load(AtomicOrdering::Relaxed), 2);
+    assert_eq!(calls.try_recv().unwrap(), Action::CloseCountdown);
+    assert!(calls.try_recv().is_err());
+    assert!(
+        attempt(&core, &actor(), Choice::Roulette, seed(false), Some(true))
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn live_only_queries_the_configured_obs_setup_port_and_uses_the_moderation_port_as_fallback()
+{
+    let mut cfg = settings(&[Kind::Ink]);
+    cfg.live_only = true;
+    let (_dir, core, _, mut calls) = fixture(cfg, false, false, None).await;
+    core.config.write().await.moderation.live_obs_port = 14460;
+    core.game_troll.arm(true, || false).unwrap();
+    for (saved, expected) in [(None, 14460), (Some(0), 14460), (Some(14455), 14455)] {
+        core.startup_obs_port.send_replace(saved);
+        let refused = run(
+            &core,
+            &actor(),
+            Choice::Named(Kind::Ink),
+            core.game_troll.received(),
+            0,
+            |port| {
+                assert_eq!(port, expected);
+                std::future::ready(None)
+            },
+            &mut "unknown",
+        )
+        .await;
+        assert!(matches!(refused, Err(Error::Key("trollLiveRequired"))));
+    }
+    assert!(calls.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn discord_ack_from_a_previous_arm_or_pause_generation_cannot_run_after_resume() {
+    use axum::{
+        Json, Router,
+        http::{Method, StatusCode, Uri},
+        response::IntoResponse,
+    };
+    use serde_json::{Value, json};
+    use serenity::all::{ApplicationId, CommandInteraction, Member, Message, RoleId, UserId};
+
+    let (_dir, core, _, mut calls) = fixture(settings(&[Kind::Ink]), false, false, None).await;
+    core.game_troll.arm(true, || false).unwrap();
+    let ack_gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let (observed, mut requests) = mpsc::unbounded_channel();
+    let gate = ack_gate.clone();
+    let app = Router::new().fallback(move |method: Method, uri: Uri, Json(body): Json<Value>| {
+        let gate = gate.clone();
+        let observed = observed.clone();
+        async move {
+            let ack = uri.path().ends_with("/callback");
+            observed.send((method, ack, body)).unwrap();
+            if ack {
+                gate.acquire().await.unwrap().forget();
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                Json(Message::default()).into_response()
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let http = Arc::new(
+        serenity::http::HttpBuilder::new("offline-troll-ack")
+            .application_id(ApplicationId::new(72))
+            .proxy(format!("http://{address}"))
+            .ratelimiter_disabled(true)
+            .build(),
+    );
+    let mut member = Member::default();
+    member.user.id = UserId::new(MEMBER);
+    member.user.name = "Test viewer".into();
+    member.roles.push(RoleId::new(ROLE.parse().unwrap()));
+    let command = || {
+        serde_json::from_value::<CommandInteraction>(json!({"id":"71","application_id":"72","guild_id":"59","member":member,
+        "channel_id":CHANNEL,"token":"fixture","version":1,"locale":"en-US","entitlements":[],"attachment_size_limit":1024,
+        "data":{"id":"73","name":"relay","type":1,"options":[{"name":"troll","type":1,"options":[{"name":"choice","type":3,"value":"ink"}]}]}})).unwrap()
+    };
+
+    for barrier in [
+        "panic",
+        "disarm",
+        "pause",
+        "initially-disarmed",
+        "initially-paused",
+        "fresh",
+    ] {
+        if barrier == "initially-disarmed" {
+            core.game_troll.disarm();
+        }
+        if barrier == "initially-paused" {
+            crate::reactions::change_soft_pause(&core, Some(true))
+                .await
+                .unwrap();
+        }
+        let handler = tokio::spawn({
+            let core = core.clone();
+            let http = http.clone();
+            let cmd = command();
+            async move {
+                crate::bot::game_troll::handle_command(&core, &http, &cmd).await;
+            }
+        });
+        let (method, is_callback, body) =
+            tokio::time::timeout(Duration::from_secs(2), requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(method, Method::POST);
+        assert!(is_callback);
+        assert_eq!(body["type"], 5);
+        assert!(calls.try_recv().is_err());
+        match barrier {
+            "panic" => {
+                core.set_outputs_paused(true).await;
+                core.set_outputs_paused(false).await;
+                core.game_troll.arm(true, || false).unwrap();
+            }
+            "disarm" => {
+                core.game_troll.disarm();
+                core.game_troll.arm(true, || false).unwrap();
+            }
+            "pause" => {
+                crate::reactions::change_soft_pause(&core, Some(true))
+                    .await
+                    .unwrap();
+                crate::reactions::change_soft_pause(&core, Some(false))
+                    .await
+                    .unwrap();
+            }
+            "initially-disarmed" => {
+                core.game_troll.arm(true, || false).unwrap();
+            }
+            "initially-paused" => {
+                crate::reactions::change_soft_pause(&core, Some(false))
+                    .await
+                    .unwrap();
+            }
+            _ => {}
+        }
+        ack_gate.add_permits(1);
+        let (method, is_callback, body) =
+            tokio::time::timeout(Duration::from_secs(2), requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(method, Method::PATCH);
+        assert!(!is_callback);
+        assert_eq!(body["allowed_mentions"]["parse"], json!([]));
+        handler.await.unwrap();
+        if barrier == "fresh" {
+            assert_eq!(calls.try_recv().unwrap(), Action::Ink { seconds: 2 });
+            assert!(body["content"].as_str().unwrap().contains("<t:"));
+        } else {
+            assert_eq!(
+                body["content"],
+                crate::poll::label("en", "trollCancelled"),
+                "{barrier}"
+            );
+            assert!(calls.try_recv().is_err(), "{barrier}");
+        }
+    }
+    server.abort();
+}

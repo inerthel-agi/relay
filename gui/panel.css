@@ -1019,6 +1019,8 @@ h3 {
   gap: 10px;
 }
 
+.troll-actions { flex-wrap: wrap; }
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

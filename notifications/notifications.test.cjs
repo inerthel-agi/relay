@@ -1386,3 +1386,19 @@ test("small OBS caps clip outside the scaled padding and borders; default cards 
   const clip=css.match(/\.obs-card-limit #notification-limit\s*\{([^}]+)\}/)[1];
   for (const rule of ["max-height: min(100vh, var(--obs-card-max-height))","overflow: hidden","min-height: 0","padding: 0","border: 0"]) assert.ok(clip.includes(rule),rule);
 });
+
+test("an opted-in Game Troll receipt works independently of ordinary OBS notifications", () => {
+  const { elements,socket }=createHarness("obs");
+  const send=(type,payload)=>socket.emit("message",JSON.stringify({type,payload}));
+  send("config",{notificationsObsEnabled:false,gameTrollEnabled:true});
+  send("messagePin",{pinned:false});
+  send("notification",visualNotification("ordinary"));
+  assert.notEqual(elements["#notification-author"].textContent,"User ordinary");
+  send("notification",{...visualNotification("receipt"),gameTrollReceipt:true});
+  send("stageClock",{mediaBusy:false,musicBusy:false,notificationBusy:true});
+  assert.equal(elements["#notification-author"].textContent,"User receipt");
+  send("config",{notificationsObsEnabled:false,gameTrollEnabled:true});
+  assert.ok(elements["#notification"].classList.contains("is-visible"));
+  send("config",{notificationsObsEnabled:true,gameTrollEnabled:false});
+  assert.equal(elements["#notification"].classList.contains("is-visible"),false);
+});

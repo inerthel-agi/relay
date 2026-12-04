@@ -165,6 +165,7 @@ function renderPoll() {
 }
 
 function isEnabled(notification) {
+  if (notification?.gameTrollReceipt === true) return Boolean(config.gameTrollEnabled);
   return target === "widget"
     || Boolean(config.notificationsObsEnabled)
     || Boolean(notification?.relayTest);
@@ -637,8 +638,14 @@ function handleMessage(event) {
 
     reconnect.setPort(Number(message.payload?.port));
     queue.length = Math.min(queue.length, queueLimit());
-    if (!isEnabled()) {
+    if (!isEnabled() && !config.gameTrollEnabled) {
       clearNotifications();
+    } else {
+      for (let i = queue.length - 1; i >= 0; i--) {
+        if (!isEnabled(queue[i])) queue.splice(i, 1);
+      }
+      if (pinnedNotification && !isEnabled(pinnedNotification)) pinnedNotification = undefined;
+      if (currentNotification && !isEnabled(currentNotification)) finishCurrent();
     }
     if (isPreview) showPreview();
     else if (currentNotification) setCardIdentity(currentNotification);

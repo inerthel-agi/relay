@@ -45,6 +45,20 @@ async fn bounded_probe<F: Future<Output = anyhow::Result<bool>>>(
     tokio::time::timeout(limit, probe).await.ok()?.ok()
 }
 
+/// A fresh, bounded OBS check also used immediately before an armed game effect.
+pub(crate) async fn streaming_now(port: u16) -> Option<bool> {
+    let probe = async {
+        let permit = PASSWORD_READ.try_acquire()?;
+        let password = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            crate::credentials::load_obs_password().ok().flatten()
+        })
+        .await?;
+        crate::obs::stream_active(port, password.as_deref()).await
+    };
+    bounded_probe(LIVE_CHECK_TIMEOUT, probe).await
+}
+
 /// Applies the live preset when OBS starts streaming and restores the
 /// previous settings when it stops. An unreachable OBS changes nothing.
 async fn check_live(core: &AppCore) {
@@ -64,16 +78,7 @@ async fn check_live(core: &AppCore) {
         }
         return;
     };
-    let probe = async {
-        let permit = PASSWORD_READ.try_acquire()?;
-        let password = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            crate::credentials::load_obs_password().ok().flatten()
-        })
-        .await?;
-        crate::obs::stream_active(settings.live_obs_port, password.as_deref()).await
-    };
-    let Some(streaming) = bounded_probe(LIVE_CHECK_TIMEOUT, probe).await else {
+    let Some(streaming) = streaming_now(settings.live_obs_port).await else {
         return;
     };
     let current = core.config.read().await.moderation.clone();

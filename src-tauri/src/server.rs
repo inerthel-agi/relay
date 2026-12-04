@@ -41,6 +41,7 @@ use crate::{
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OverlayConfig {
+    game_troll_enabled: bool,
     up_next_enabled: bool,
     poll_enabled: bool,
     notification_widget_max_height: u32,
@@ -82,6 +83,7 @@ static RELAY_SESSION: std::sync::LazyLock<String> =
 impl From<&AppConfig> for OverlayConfig {
     fn from(config: &AppConfig) -> Self {
         Self {
+            game_troll_enabled: config.game_troll.enabled,
             up_next_enabled: config.screen.up_next_enabled,
             poll_enabled: config.screen.poll_enabled,
             notification_widget_max_height: u32::from(config.screen.notification_widget_max_height),

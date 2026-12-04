@@ -429,6 +429,12 @@
                   <span class="card-copy" data-i18n="pollCopy"></span>
                   <span class="card-foot"><span class="card-state" data-card-state="poll" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
                 </button>
+                <button class="shell-card" type="button" data-go-to-page="gameTroll">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-features"></use></svg></span>
+                  <strong data-i18n="trollTitle"></strong>
+                  <span class="card-copy" data-i18n="trollCopy"></span>
+                  <span class="card-foot"><span class="card-state" data-card-state="gameTroll" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
                 <button class="shell-card" type="button" data-go-to-page="media">
                   <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-media"></use></svg></span>
                   <strong data-i18n="navMedia">Media</strong>
@@ -623,6 +629,16 @@
               <button type="button" class="button button--quiet" data-go-to-page="shortcuts" data-go-to-target="keyboard-settings" data-i18n="controlsGroup"></button>
               <p id="live-comfort-state" class="save-state" role="status"></p>
             </section>
+            <section class="panel-section panel-section--wide" id="game-troll-live" data-setting-route="trollLive">
+              <h3 data-i18n="trollTitle"></h3>
+              <p id="troll-live-state" role="status"></p>
+              <p id="troll-live-error" class="save-state" role="alert"></p>
+              <div class="section-actions troll-actions">
+                <button id="troll-arm" type="button" class="button button--primary" disabled data-i18n="trollArm"></button>
+                <button id="troll-stop" type="button" class="button button--quiet" disabled data-i18n="trollStop"></button>
+                <button type="button" class="button button--quiet" data-go-to-page="gameTroll" data-i18n="trollSettings"></button>
+              </div>
+            </section>
             <section class="panel-section panel-section--wide" id="live-poll" data-setting-route="poll" data-screen-section>
               <h3 data-i18n="pollTitle"></h3>
               <label class="setting-row"><span><strong data-i18n="pollEnable"></strong><small data-i18n="pollCopy"></small></span><input id="screen-poll-enabled" type="checkbox" data-screen="pollEnabled"></label>
@@ -652,6 +668,74 @@
               <ol id="moderation-list" class="history-list moderation-list" tabindex="0" aria-describedby="moderation-shortcuts-help"></ol>
               <span id="moderation-shortcuts-help" class="visually-hidden" data-i18n="moderationShortcuts">Keyboard: A approve, R reject, arrows to move.</span>
             </section>
+          </section>
+
+          <section class="page" data-page="gameTroll" hidden>
+            <form id="troll-form" class="panel-section panel-section--wide settings-list" novalidate>
+              <label class="setting-row"><span><strong data-i18n="trollEnable"></strong><small data-i18n="trollCopy"></small></span><input type="checkbox" id="troll-enabled" data-troll-field="enabled"></label>
+              <label class="setting-row"><strong data-i18n="trollLiveOnly"></strong><input type="checkbox" id="troll-live-only" data-troll-field="liveOnly"></label>
+              <p class="section-copy" id="troll-capability" role="status"></p>
+              <details id="troll-access-settings" class="settings-disclosure" data-setting-route="trollAccessSettings">
+                <summary><span><strong data-i18n="trollAccessSettings"></strong></span><i aria-hidden="true"></i></summary>
+                <div class="settings-disclosure__content">
+                  <label class="field"><span data-i18n="customAllowedChannels"></span><input type="text" id="troll-channels" data-troll-field="allowedChannelIds" autocomplete="off"></label>
+                  <label class="field"><span data-i18n="customAllowedRoles"></span><input type="text" id="troll-roles" data-troll-field="allowedRoleIds" autocomplete="off"></label>
+                  <p class="section-copy" data-i18n="trollAccessHelp"></p>
+                  <label class="setting-row"><strong data-i18n="modGlobalCooldown"></strong><input id="troll-global" type="number" min="0" max="86400" step="1" required data-troll-field="globalCooldownSeconds"></label>
+                  <label class="setting-row"><strong data-i18n="modMemberCooldown"></strong><input id="troll-member" type="number" min="0" max="86400" step="1" required data-troll-field="memberCooldownSeconds"></label>
+                </div>
+              </details>
+              <details id="troll-game-settings" class="settings-disclosure" data-setting-route="trollGames">
+                <summary><span><strong data-i18n="trollGames"></strong></span><i aria-hidden="true"></i></summary>
+                <div class="settings-disclosure__content">
+                  <label class="field"><span data-i18n="trollGames"></span><select id="troll-game"></select></label>
+                  <div class="section-actions troll-actions"><button id="troll-add-game" class="button button--quiet" type="button" data-i18n="trollAddGame"></button>
+                    <button id="troll-remove-game" class="button button--quiet" type="button" disabled data-i18n="modRemove"></button></div>
+                  <div id="troll-game-confirmation"></div>
+                  <fieldset id="troll-bindings" disabled>
+                    <legend data-i18n="trollBindings"></legend>
+                    <label class="field"><span data-i18n="trollChoice"></span><select id="troll-binding-kind"></select></label>
+                    <label class="field"><span data-i18n="trollKey"></span><select id="troll-binding-key"></select></label>
+                    <fieldset><legend data-i18n="trollWeaponDigits"></legend><div class="section-actions troll-actions" id="troll-digits"></div></fieldset>
+                    <p class="section-copy" data-i18n="trollDistanceHelp"></p>
+                    <label class="setting-row"><strong data-i18n="trollLookDistance"></strong><input id="troll-look-distance" type="number" min="-2000" max="2000" step="1" required></label>
+                    <label class="setting-row"><strong data-i18n="trollTurnDistance"></strong><input id="troll-turn-distance" type="number" min="-2000" max="2000" step="1" required></label>
+                  </fieldset>
+                </div>
+              </details>
+              <details id="troll-effect-settings" class="settings-disclosure" data-setting-route="trollEffects">
+                <summary><span><strong data-i18n="trollEffects"></strong></span><i aria-hidden="true"></i></summary>
+                <div class="settings-disclosure__content">
+                  <label class="field"><span data-i18n="trollChoice"></span><select id="troll-effect"></select></label>
+                  <p id="troll-kind-notice" role="status" hidden data-i18n="trollInputUnavailable"></p>
+                  <label class="setting-row"><strong data-i18n="modEnabled"></strong><input id="troll-effect-enabled" type="checkbox"></label>
+                  <label class="field"><span data-i18n="trollDiscordName"></span><input id="troll-effect-name" type="text" maxlength="80"></label>
+                  <label class="setting-row" id="troll-effect-duration-row"><strong data-i18n="trollDuration"></strong><input id="troll-effect-duration" type="number" min="1" max="5" step="1"></label>
+                  <label class="setting-row"><strong data-i18n="trollEffectCooldown"></strong><input id="troll-effect-cooldown" type="number" min="0" max="86400" step="1" required></label>
+                </div>
+              </details>
+              <details id="troll-roulette-settings" class="settings-disclosure" data-setting-route="trollRouletteSettings">
+                <summary><span><strong data-i18n="trollRoulette"></strong></span><i aria-hidden="true"></i></summary>
+                <div class="settings-disclosure__content">
+                  <label class="setting-row"><strong data-i18n="trollEnableRoulette"></strong><input id="troll-roulette-enabled" type="checkbox" data-troll-field="rouletteEnabled"></label>
+                  <label class="field"><span data-i18n="trollDiscordName"></span><input id="troll-roulette-name" type="text" maxlength="80" data-troll-field="rouletteName" data-i18n-placeholder="trollRoulette"></label>
+                  <label class="setting-row"><strong data-i18n="modGlobalCooldown"></strong><input id="troll-roulette-global" type="number" min="0" max="86400" step="1" required data-troll-field="rouletteGlobalCooldownSeconds"></label>
+                  <label class="setting-row"><strong data-i18n="modMemberCooldown"></strong><input id="troll-roulette-member" type="number" min="0" max="86400" step="1" required data-troll-field="rouletteMemberCooldownSeconds"></label>
+                  <label class="setting-row"><strong data-i18n="trollCloseChance"></strong><input id="troll-close-chance" type="number" min="0" max="1" step="any" required data-troll-field="rouletteClosePercent"></label>
+                  <p class="section-copy" data-i18n="trollRouletteRules"></p>
+                  <p class="section-copy" data-i18n="trollCloseRisk"></p>
+                  <p id="troll-roulette-visual-only" class="section-copy" data-i18n="trollRouletteVisualOnly" hidden></p>
+                </div>
+              </details>
+              <p class="section-copy" data-i18n="trollSystemLimits"></p>
+              <p class="section-copy" data-i18n="trollVisualLimits"></p>
+              <div class="section-actions troll-actions">
+                <button type="submit" class="button button--primary" id="troll-save" disabled data-i18n="trollSave"></button>
+                <button type="button" class="button button--quiet" id="troll-revert" disabled data-i18n="cancel"></button>
+                <button type="button" class="button button--quiet" data-go-to-page="trollLive" data-i18n="navGroupLive"></button>
+              </div>
+              <p id="troll-save-state" class="save-state" role="status"></p>
+            </form>
           </section>
 
           <section class="page" data-page="discord" hidden>

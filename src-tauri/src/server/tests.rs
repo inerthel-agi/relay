@@ -137,6 +137,20 @@ fn obs_visual_loopback_ip_redirects_to_localhost() {
 #[test]
 fn output_config_never_serializes_private_scanner_values() {
     let config = AppConfig {
+        game_troll: crate::game_troll::settings::Settings {
+            enabled: true,
+            allowed_role_ids: vec!["123456789012345679".into()],
+            allowed_channel_ids: vec!["923456789012345670".into()],
+            games: vec![crate::game_troll::settings::Game {
+                executable: "C:\\SecretGames\\owner-only.exe".into(),
+                bindings: std::collections::BTreeMap::from([(
+                    crate::game_troll::settings::Kind::Jump,
+                    "F".into(),
+                )]),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
         privacy_custom_patterns: vec!["private-value-marker".into()],
         privacy_allowlist: vec!["allowlist-value-marker".into()],
         ..AppConfig::default()
@@ -147,6 +161,23 @@ fn output_config_never_serializes_private_scanner_values() {
     assert!(!serialized.contains("allowlist-value-marker"));
     assert!(!serialized.contains("privacyCustomPatterns"));
     assert!(!serialized.contains("privacyAllowlist"));
+    let projection: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(projection["gameTrollEnabled"], true);
+    for marker in [
+        "SecretGames",
+        "owner-only.exe",
+        "123456789012345679",
+        "923456789012345670",
+        "bindings",
+        "rouletteClosePercent",
+        "weaponDigits",
+        "allowedRoleIds",
+    ] {
+        assert!(
+            !serialized.contains(marker),
+            "private Game Troll settings reached a public output"
+        );
+    }
 }
 
 #[test]
@@ -1118,6 +1149,7 @@ fn http_response_with_host(port: u16, path: &str, hostname: &str) -> String {
 #[test]
 fn notifications_use_the_notification_protocol_names() {
     let event = RelayEvent::Notification(crate::model::NotificationEvent {
+        game_troll_receipt: false,
         id: "1".into(),
         text: "Hello".into(),
         author: AuthorIdentity {
@@ -1305,6 +1337,7 @@ async fn soak_the_stage_with_reconnecting_and_frozen_pages() {
         let now = crate::clock::now_ms();
         let event = if sent.is_multiple_of(3) {
             RelayEvent::Notification(crate::model::NotificationEvent {
+                game_troll_receipt: false,
                 id,
                 text: "soak".into(),
                 author: AuthorIdentity {

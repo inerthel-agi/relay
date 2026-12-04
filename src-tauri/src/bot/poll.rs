@@ -1,3 +1,4 @@
+use super::locales::localized_option;
 use super::*;
 use crate::{
     moderation::MessageVerdict,
@@ -7,14 +8,6 @@ use serenity::all::{CreateEmbed, Nonce};
 use std::time::Duration;
 
 pub(super) const VOTE_PREFIX: &str = "relay:poll:";
-
-fn localized_option(kind: CommandOptionType, name: &str, key: &'static str) -> CreateCommandOption {
-    let mut option = CreateCommandOption::new(kind, name, label("en", key));
-    for locale in super::locales::tags() {
-        option = option.description_localized(locale, label(locale, key));
-    }
-    option
-}
 
 pub(super) fn option() -> CreateCommandOption {
     let answer = |n, required| {

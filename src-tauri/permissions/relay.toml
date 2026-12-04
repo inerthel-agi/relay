@@ -114,3 +114,13 @@ permissions = [
   "allow-check-for-updates",
   "allow-download-and-install-update",
 ]
+
+[[set]]
+identifier = "allow-game-troll-owner"
+description = "Only the local owner panel configures and arms Game Troll"
+permissions = [
+  "allow-pick-game-troll-game",
+  "allow-save-game-troll-settings",
+  "allow-get-game-troll-status",
+  "allow-set-game-troll-armed",
+]

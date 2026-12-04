@@ -9,6 +9,7 @@ fn creates_and_round_trips_default_config() {
     assert_eq!(config, AppConfig::default());
 
     let updated = AppConfig {
+        game_troll: Default::default(),
         screen: ScreenSettings::default(),
         live_comfort: LiveComfortSettings::default(),
         music_max_pending_per_user: 3,
@@ -1428,4 +1429,69 @@ fn a_new_poll_never_shadows_or_drops_a_custom_command() {
     assert!(cfg.validate().is_ok());
     cfg.reactions.enabled = true;
     assert_eq!(cfg.validate().unwrap_err().to_string(), "pollCommandLimit");
+}
+
+#[test]
+fn old_profiles_keep_their_contents_and_game_troll_has_no_enabled_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let store = ConfigStore::new(path.clone());
+    let mut previous = AppConfig {
+        watched_channel_id: MEDIA_CHANNEL.into(),
+        ..Default::default()
+    };
+    previous.custom_commands.push(CustomCommandDefinition {
+        name: "troll".into(),
+        ..Default::default()
+    });
+    store.save(&previous).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(wire.get("gameTroll").is_none());
+    let mut cfg = store.load().unwrap();
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(cfg, previous);
+    assert!(cfg.game_troll.is_default());
+    assert!(
+        !cfg.game_troll.enabled && !cfg.game_troll.roulette_enabled && !cfg.game_troll.live_only
+    );
+    assert!(
+        cfg.game_troll.games.is_empty()
+            && cfg.game_troll.effects.is_empty()
+            && cfg.game_troll.allowed_channel_ids.is_empty()
+            && cfg.game_troll.allowed_role_ids.is_empty()
+    );
+    assert_eq!(
+        (
+            cfg.game_troll.global_cooldown_seconds,
+            cfg.game_troll.member_cooldown_seconds,
+            cfg.game_troll.roulette_global_cooldown_seconds,
+            cfg.game_troll.roulette_member_cooldown_seconds
+        ),
+        (10, 30, 60, 120)
+    );
+    assert_eq!(cfg.game_troll.roulette_close_percent, 1.0);
+    cfg.game_troll.enabled = true;
+    assert_eq!(cfg.validate().unwrap_err().to_string(), "trollNameConflict");
+}
+
+#[test]
+fn game_troll_shares_discords_subcommand_slots_with_polls_reactions_and_custom_commands() {
+    let mut cfg = AppConfig::default();
+    cfg.game_troll.enabled = true;
+    cfg.custom_commands = (0..14)
+        .map(|i| CustomCommandDefinition {
+            name: format!("cmd{i}"),
+            ..Default::default()
+        })
+        .collect();
+    cfg.validate().unwrap();
+    cfg.screen.poll_enabled = true;
+    assert_eq!(cfg.validate().unwrap_err().to_string(), "trollCommandLimit");
+    cfg.custom_commands.pop();
+    cfg.validate().unwrap();
+    cfg.reactions.enabled = true;
+    assert_eq!(cfg.validate().unwrap_err().to_string(), "trollCommandLimit");
+    cfg.custom_commands.pop();
+    cfg.validate().unwrap();
 }

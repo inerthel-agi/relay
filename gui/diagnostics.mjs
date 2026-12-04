@@ -34,6 +34,11 @@ export function translatedError(error, t) {
 }
 
 const runtimeMessages = new Set([
+  "trollUnavailable", "trollDisarmed", "trollAccess", "trollForeground", "trollInputUnavailable",
+  "trollLiveRequired", "trollBusy", "trollCancelled", "trollFiltered", "trollReplyFailed",
+  "trollInvalidGame", "trollInvalidKey", "trollInvalidDigits", "trollInvalidDistance",
+  "trollInvalidAccess", "trollInvalidSettings", "trollInvalidEffect", "trollNameConflict",
+  "trollCommandLimit", "trollSettingsChanged",
   "pollInvalid", "pollBusy", "pollBlocked", "pollUnavailable", "pollPermission", "pollClosed",
   "pollNameConflict", "pollCommandLimit", "screenHeightInvalid",
   "liveFeatureReplyFailed", "liveReactionFailed", "liveReviewUnavailable", "livePanicActive",

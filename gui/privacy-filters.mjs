@@ -22,7 +22,7 @@ export function filterRoleIdsToInput(roleIds) {
     .join(", ");
 }
 
-const ID_MENTIONS = { user: /^<@!?(\d+)>$/, role: /^<@&(\d+)>$/ };
+const ID_MENTIONS = { channel: /^<#(\d+)>$/, user: /^<@!?(\d+)>$/, role: /^<@&(\d+)>$/ };
 
 /**
  * A list of Discord IDs typed by the user: raw IDs or mentions of the list's

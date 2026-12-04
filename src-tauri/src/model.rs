@@ -244,6 +244,12 @@ pub struct VisualSegment {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationEvent {
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) game_troll_receipt: bool,
     pub id: String,
     pub text: String,
     pub author: AuthorIdentity,

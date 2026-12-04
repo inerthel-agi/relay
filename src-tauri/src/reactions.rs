@@ -367,6 +367,7 @@ pub(crate) async fn change_soft_pause(
     let mut runtime = core.reactions.lock().await;
     core.stage_scheduler.change_soft_pause(requested).await?;
     let paused = core.stage_scheduler.soft_state().await.paused;
+    core.game_troll.set_soft_paused(paused);
     if paused {
         core.poll.invalidate_pending();
     }

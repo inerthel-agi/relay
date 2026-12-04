@@ -49,7 +49,7 @@ function fixture() {
     renderAccessMenu(root, options) { root.menu = options; },
     renderVoiceScanStatus() {},
     applyNotificationSoundConfig() {}, updateBotActivityAvailability() {},
-    customCommandsUi: undefined, liveComfortUi: undefined, screenUi: undefined, updateLiveShortcutDisplay() {},
+    customCommandsUi: undefined, liveComfortUi: undefined, screenUi: undefined, gameTrollUi: undefined, updateLiveShortcutDisplay() {},
     applyOutputGeometryConfig() {}, updateSkipShortcutDisplay() {}, updatePanicShortcutDisplay() {}, moderationUi: { applyAdvancedEdits: (concepts) => concepts, readDraft: (settings) => settings, readAiDraft: (settings) => settings, fillForm() {}, pendingTextCount: () => 0, decorateQueueItem() {}, renderTexts() {} }, obsSetup: undefined,
   };
   for (const match of source.matchAll(/const (\w+) = \$\("#([^"]+)"\);/g)) {

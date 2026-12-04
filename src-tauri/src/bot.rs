@@ -453,6 +453,17 @@ impl EventHandler for Handler {
             .data
             .options
             .first()
+            .is_some_and(|o| o.name == "troll")
+            && self.core.game_troll.handles_name()
+        {
+            game_troll::handle_command(&self.core, &context.http, &command).await;
+            return;
+        }
+
+        if command
+            .data
+            .options
+            .first()
             .is_some_and(|option| option.name == "poll")
             && self.core.poll.handles_name()
         {
@@ -524,6 +535,7 @@ impl EventHandler for Handler {
 mod deferred_embeds;
 mod featured;
 mod former_channel;
+pub(crate) mod game_troll;
 pub(crate) mod locales;
 mod media_limits;
 mod moderation_gate;

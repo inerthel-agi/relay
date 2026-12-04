@@ -25,3 +25,15 @@ pub(crate) fn label(locale: &str, key: &'static str) -> &'static str {
         .or_else(|| LABELS["en-US"].get(key))
         .map_or(key, String::as_str)
 }
+
+pub(super) fn localized_option(
+    kind: serenity::all::CommandOptionType,
+    name: &str,
+    key: &'static str,
+) -> serenity::all::CreateCommandOption {
+    let mut option = serenity::all::CreateCommandOption::new(kind, name, label("en", key));
+    for locale in tags() {
+        option = option.description_localized(locale, label(locale, key));
+    }
+    option
+}

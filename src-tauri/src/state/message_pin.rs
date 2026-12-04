@@ -255,6 +255,7 @@ mod tests {
 
     fn notification(id: &str) -> NotificationEvent {
         NotificationEvent {
+            game_troll_receipt: false,
             id: id.into(),
             text: format!("Message {id}"),
             author: AuthorIdentity {

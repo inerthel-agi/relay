@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const read = file => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 test("every module action is registered and permitted only in the bundled control panel", () => {
-  const sources = ["modules.mjs", "reaction-trim.mjs", "live-comfort.mjs", "screen-settings.mjs", "panic.mjs", "discord-check.mjs", "obs-setup.mjs", "moderation-ui.mjs", "stream-style.mjs", "autosave.mjs", "overview.mjs", "panel.js", "tray.js"]
+  const sources = ["modules.mjs", "reaction-trim.mjs", "live-comfort.mjs", "screen-settings.mjs", "game-troll.mjs", "panic.mjs", "discord-check.mjs", "obs-setup.mjs", "moderation-ui.mjs", "stream-style.mjs", "autosave.mjs", "overview.mjs", "panel.js", "tray.js"]
     .map((file) => read(`gui/${file}`)).join("\n");
   const commands = new Set([...sources.matchAll(/invoke\("([a-z_]+)"/g)].map(match => match[1]));
   const handlers = read("src-tauri/src/lib.rs");
@@ -41,4 +41,22 @@ test("the private review window can read the preview and decide only on held med
     ["allow-approve-pending-media", "allow-get-review-overlay", "allow-reject-pending-media"]);
   assert.match(read("src-tauri/build.rs"), /"get_review_overlay"/);
   assert.match(read("src-tauri/src/lib.rs"), /review_overlay::get_review_overlay,/);
+});
+
+test("Game Troll arming, configuration and game selection belong only to the owner's main window", () => {
+  const grant=JSON.parse(read("src-tauri/capabilities/game-troll-owner.json"));
+  assert.deepEqual(grant.windows,["main"]);
+  assert.deepEqual(grant.permissions,["allow-game-troll-owner"]);
+  const caps = path.join(__dirname, "..", "src-tauri", "capabilities");
+  for (const file of fs.readdirSync(caps).filter(name => name.endsWith(".json") && name !== "game-troll-owner.json")) {
+    const other = JSON.parse(read("src-tauri/capabilities/" + file));
+    assert.ok(!other.permissions.some(permission => typeof permission === "string" && /game-troll-owner|(?:allow-get-game-troll-status|allow-set-game-troll-armed|allow-save-game-troll-settings|allow-pick-game-troll-game)/.test(permission)));
+  }
+  const permissions=read("src-tauri/permissions/relay.toml");
+  const ordinary=permissions.split('identifier = "allow-game-troll-owner"')[0];
+  const isolated=permissions.split('identifier = "allow-game-troll-owner"')[1];
+  for (const name of ["pick-game-troll-game","save-game-troll-settings","set-game-troll-armed","get-game-troll-status"]) {
+    assert.ok(isolated.includes('"allow-' + name + '"'));
+    assert.ok(!ordinary.includes('"allow-' + name + '"'));
+  }
 });

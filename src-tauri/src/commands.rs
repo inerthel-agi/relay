@@ -1,4 +1,5 @@
 use std::{path::Path, sync::Arc};
+pub mod game_troll;
 pub mod media_library;
 pub mod message_pin;
 pub mod moderation;
@@ -260,17 +261,17 @@ fn remember_obs_password(password: Option<&str>, typed: bool) -> Result<(), Stri
 
 #[tauri::command]
 pub async fn obs_list_scenes(
+    core: State<'_, Arc<AppCore>>,
     port: Option<u16>,
     password: Option<String>,
 ) -> Result<crate::obs::ObsScenes, String> {
+    let port = port.unwrap_or(crate::obs::DEFAULT_OBS_PORT);
     let (password, typed) = obs_password(password)?;
-    let scenes = crate::obs::list_scenes(
-        port.unwrap_or(crate::obs::DEFAULT_OBS_PORT),
-        password.as_deref(),
-    )
-    .await
-    .map_err(|error| format!("{error:#}"))?;
+    let scenes = crate::obs::list_scenes(port, password.as_deref())
+        .await
+        .map_err(|error| format!("{error:#}"))?;
     remember_obs_password(password.as_deref(), typed)?;
+    core.startup_obs_port.send_replace(Some(port));
     Ok(scenes)
 }
 
@@ -286,18 +287,15 @@ pub async fn obs_install_sources(
     if scene.is_empty() || scene.chars().count() > 256 {
         return Err("Choose an OBS scene.".into());
     }
+    let port = port.unwrap_or(crate::obs::DEFAULT_OBS_PORT);
     let (password, typed) = obs_password(password)?;
     let relay_port = core.config.read().await.port;
     let sources = crate::obs::relay_sources(relay_port, include_reactions);
-    let installed = crate::obs::install_sources(
-        port.unwrap_or(crate::obs::DEFAULT_OBS_PORT),
-        password.as_deref(),
-        scene,
-        &sources,
-    )
-    .await
-    .map_err(|error| format!("{error:#}"))?;
+    let installed = crate::obs::install_sources(port, password.as_deref(), scene, &sources)
+        .await
+        .map_err(|error| format!("{error:#}"))?;
     remember_obs_password(password.as_deref(), typed)?;
+    core.startup_obs_port.send_replace(Some(port));
     Ok(installed)
 }
 
@@ -1206,6 +1204,7 @@ pub(crate) async fn emit_output_test(
             target: OutputTestTarget::Notification,
             media: None,
             notification: Some(NotificationEvent {
+                game_troll_receipt: false,
                 id: "relay-test-notification".into(),
                 text: "Relay notification test".into(),
                 author,

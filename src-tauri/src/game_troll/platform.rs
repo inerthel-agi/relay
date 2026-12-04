@@ -1,0 +1,514 @@
+//! Game Troll operates only on the owner's selected foreground process instance.
+use super::Action;
+use futures_util::future::BoxFuture;
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use tauri::AppHandle;
+use tokio::sync::watch;
+
+mod executor;
+pub(crate) mod visual;
+#[cfg(windows)]
+mod windows_target;
+
+pub(crate) const INPUT_AVAILABLE: bool = false;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Target {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub started: u64,
+    pub exe: PathBuf,
+}
+
+pub(crate) trait Platform: Send + Sync {
+    fn foreground(&self) -> Option<Target>;
+    fn input_available(&self) -> bool;
+    fn started(&self) -> bool {
+        false
+    }
+    fn eligible(&self, target: &Target, action: &Action) -> Result<(), &'static str> {
+        if self.foreground().as_ref() != Some(target) {
+            return Err("trollForeground");
+        }
+        if (action.is_input() || matches!(action, Action::CloseCountdown))
+            && !self.input_available()
+        {
+            return Err("trollInputUnavailable");
+        }
+        Ok(())
+    }
+    fn run<'a>(
+        &'a self,
+        target: &'a Target,
+        action: &'a Action,
+        cancel: watch::Receiver<bool>,
+        language: &'a str,
+    ) -> BoxFuture<'a, Result<(), &'static str>>;
+    fn stop(&self);
+}
+
+fn browser_host(value: &str) -> bool {
+    let identity: String = value
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    [
+        "browser",
+        "webview",
+        "webengine",
+        "webkit",
+        "chromium",
+        "firefox",
+        "geckoview",
+        "electron",
+    ]
+    .iter()
+    .any(|token| identity.contains(token))
+}
+
+fn forbidden_name(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    let n = n.strip_suffix(".exe").unwrap_or(&n);
+    browser_host(n)
+        || matches!(
+            n,
+            "relay"
+                | "obs"
+                | "obs32"
+                | "obs64"
+                | "chrome"
+                | "chromium"
+                | "firefox"
+                | "waterfox"
+                | "librewolf"
+                | "floorp"
+                | "zen"
+                | "msedge"
+                | "msedgewebview2"
+                | "iexplore"
+                | "opera"
+                | "opera_gx"
+                | "brave"
+                | "vivaldi"
+                | "thorium"
+                | "duckduckgo"
+                | "browser"
+                | "arc"
+                | "whale"
+                | "yandex"
+                | "palemoon"
+                | "tor"
+                | "torbrowser"
+                | "safari"
+                | "cmd"
+                | "powershell"
+                | "powershell_ise"
+                | "pwsh"
+                | "wt"
+                | "windowsterminal"
+                | "openconsole"
+                | "conhost"
+                | "terminal"
+                | "bash"
+                | "sh"
+                | "wsl"
+                | "wscript"
+                | "cscript"
+                | "mshta"
+                | "rundll32"
+                | "regsvr32"
+                | "regedit"
+                | "reg"
+                | "mmc"
+                | "taskmgr"
+                | "explorer"
+                | "applicationframehost"
+                | "shellexperiencehost"
+                | "startmenuexperiencehost"
+                | "searchhost"
+                | "searchapp"
+                | "svchost"
+                | "dwm"
+                | "csrss"
+                | "winlogon"
+                | "services"
+                | "lsass"
+                | "logonui"
+                | "systemsettings"
+                | "runtimebroker"
+                | "dllhost"
+                | "notepad"
+                | "wordpad"
+                | "mspaint"
+                | "calculatorapp"
+                | "winword"
+                | "excel"
+                | "powerpnt"
+                | "outlook"
+                | "devenv"
+                | "code"
+                | "codex"
+                | "slack"
+                | "teams"
+                | "ms-teams"
+                | "steam"
+                | "steamwebhelper"
+                | "epicgameslauncher"
+                | "epicwebhelper"
+                | "battle.net"
+                | "ubisoftconnect"
+                | "launcher"
+                | "java"
+                | "javaw"
+                | "node"
+                | "electron"
+                | "python"
+                | "pythonw"
+                | "autohotkey"
+                | "mstsc"
+        )
+        || n.starts_with("discord")
+        || n.starts_with("obs-")
+        || n.starts_with("relay_lib-")
+}
+
+fn forbidden_product(value: &str) -> bool {
+    let name = value.trim().to_ascii_lowercase();
+    forbidden_name(&name)
+        || [
+            "discord",
+            "google chrome",
+            "microsoft edge",
+            "microsoft-edge",
+            "mozilla firefox",
+            "tor browser",
+            "brave browser",
+            "opera browser",
+            "opera gx",
+            "vivaldi",
+            "chromium",
+            "webview2",
+            "obs studio",
+            "obs-studio",
+            "open broadcaster software",
+            "windows terminal",
+            "windows powershell",
+            "command processor",
+            "windows explorer",
+            "microsoft office",
+            "visual studio code",
+            "electron",
+            "relay stream",
+            "remote desktop connection",
+        ]
+        .iter()
+        .any(|product| name.contains(product))
+}
+
+fn forbidden_class(class: &str) -> bool {
+    let name = class.to_ascii_lowercase();
+    browser_host(&name)
+        || name.starts_with("chrome_widgetwin")
+        || name.starts_with("mozilla")
+        || name.starts_with("cef-")
+        || matches!(
+            name.as_str(),
+            "cabinetwclass"
+                | "explorewclass"
+                | "progman"
+                | "workerw"
+                | "shell_traywnd"
+                | "shell_secondarytraywnd"
+                | "consolewindowclass"
+                | "cascadia_hosting_window_class"
+                | "applicationframewindow"
+                | "taskmanagerwindow"
+                | "#32770"
+                | "#32768"
+                | "tooltips_class32"
+        )
+}
+
+fn local_path(path: &Path) -> bool {
+    if !path.is_absolute()
+        || !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+    {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        {
+            return false;
+        }
+    }
+    path.components().all(|c| match c {
+        std::path::Component::Normal(name) => name
+            .to_str()
+            .is_some_and(|s| !s.contains(':') && !s.contains('\0')),
+        std::path::Component::ParentDir => false,
+        _ => true,
+    })
+}
+
+fn executable_path(path: &Path) -> Option<PathBuf> {
+    if !local_path(path) || forbidden_name(path.file_name()?.to_str()?) {
+        return None;
+    }
+    let path = std::fs::canonicalize(path).ok()?;
+    if !local_path(&path) || !path.is_file() || forbidden_name(path.file_name()?.to_str()?) {
+        return None;
+    }
+    if path
+        .ancestors()
+        .skip(1)
+        .filter_map(Path::file_name)
+        .filter_map(|s| s.to_str())
+        .any(|component| {
+            let c = component.to_ascii_lowercase();
+            c.starts_with("discord")
+                || matches!(
+                    c.as_str(),
+                    "obs-studio"
+                        | "obs studio"
+                        | "chromium"
+                        | "bravesoftware"
+                        | "googlechrome"
+                        | "firefox"
+                        | "mozilla firefox"
+                        | "microsoftedge"
+                        | "microsoft edge"
+                        | "edgewebview"
+                        | "vivaldi"
+                        | "opera gx"
+                )
+        })
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    if windows_target::system_image(&path) {
+        return None;
+    }
+    Some(path)
+}
+
+pub(crate) fn canonical_game(path: &Path) -> Option<PathBuf> {
+    let path = executable_path(path)?;
+    #[cfg(windows)]
+    if !windows_target::product_allowed(&path) {
+        return None;
+    }
+    Some(path)
+}
+
+pub(crate) fn matches_game(target: &Target, executable: &str) -> bool {
+    target.hwnd != 0
+        && target.pid != 0
+        && target.started != 0
+        && executable_path(Path::new(executable)).as_ref() == Some(&target.exe)
+}
+
+pub(crate) struct NativePlatform(executor::Runner<NativeDevice>);
+
+impl NativePlatform {
+    pub(crate) fn new(app: AppHandle) -> Self {
+        visual::install(&app);
+        Self(executor::Runner::new(NativeDevice {
+            app,
+            last_product: Mutex::new(None),
+        }))
+    }
+}
+
+impl Platform for NativePlatform {
+    fn foreground(&self) -> Option<Target> {
+        self.0.foreground()
+    }
+    fn input_available(&self) -> bool {
+        INPUT_AVAILABLE
+    }
+    fn started(&self) -> bool {
+        self.0.started()
+    }
+    fn eligible(&self, target: &Target, action: &Action) -> Result<(), &'static str> {
+        self.0.eligible(target, action)
+    }
+    fn run<'a>(
+        &'a self,
+        target: &'a Target,
+        action: &'a Action,
+        cancel: watch::Receiver<bool>,
+        language: &'a str,
+    ) -> BoxFuture<'a, Result<(), &'static str>> {
+        self.0.run(target, action, cancel, language)
+    }
+    fn stop(&self) {
+        self.0.stop();
+    }
+}
+
+struct NativeDevice {
+    app: AppHandle,
+    #[allow(dead_code)]
+    last_product: Mutex<Option<(Target, bool)>>,
+}
+impl executor::Device for NativeDevice {
+    fn foreground(&self) -> Option<Target> {
+        #[cfg(windows)]
+        {
+            let target = windows_target::foreground()?;
+            let allowed = {
+                let mut last = self.last_product.lock().ok()?;
+                if let Some((old, ok)) = &*last
+                    && *old == target
+                {
+                    *ok
+                } else {
+                    let ok = windows_target::product_allowed(&target.exe);
+                    *last = Some((target.clone(), ok));
+                    ok
+                }
+            };
+            allowed.then_some(target)
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+    fn input_available(&self) -> bool {
+        INPUT_AVAILABLE
+    }
+    fn down(&self, _: executor::Key) -> Option<bool> {
+        None
+    }
+    fn other_key_down(&self, _: &[executor::Key]) -> Option<bool> {
+        None
+    }
+    fn send(&self, _: &[executor::Input]) -> usize {
+        0
+    }
+    fn pointer_allows(&self, target: &Target, dx: i32, dy: i32) -> bool {
+        #[cfg(windows)]
+        {
+            windows_target::pointer_allows(target, dx, dy)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (target, dx, dy);
+            false
+        }
+    }
+    fn present<'a>(
+        &'a self,
+        id: u64,
+        target: &'a Target,
+        kind: visual::Kind,
+        seconds: u8,
+        language: &'a str,
+        reveal: executor::Reveal,
+    ) -> BoxFuture<'a, Result<tokio::time::Instant, &'static str>> {
+        Box::pin(visual::present(
+            &self.app, id, target, kind, seconds, language, reveal,
+        ))
+    }
+    fn still_showing(&self, id: u64, target: &Target) -> bool {
+        visual::still_showing(&self.app, id, target)
+    }
+    fn dismiss(&self, id: u64) {
+        visual::dismiss(&self.app, id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn protected_apps_remain_forbidden_if_selected_or_known_only_by_class_or_version_strings() {
+        assert!(forbidden_name("otter-browser.exe"));
+        assert!(forbidden_product("Otter Browser"));
+        assert!(forbidden_product("Qt WebEngine Process"));
+        assert!(forbidden_name("QtWebEngineProcess.exe"));
+        assert!(forbidden_class("WebViewHost"));
+        // Qt itself is also used by ordinary custom games.
+        assert!(!forbidden_class("Qt5QWindowIcon"));
+
+        for name in [
+            "DISCORD.EXE",
+            "DiscordCanary.exe",
+            "msedgewebview2.exe",
+            "chrome.exe",
+            "firefox.exe",
+            "obs64.exe",
+            "obs-browser-page.exe",
+            "powershell.exe",
+            "WindowsTerminal.exe",
+            "cmd.exe",
+            "ApplicationFrameHost.exe",
+            "Relay.exe",
+            "javaw.exe",
+            "mshta.exe",
+        ] {
+            assert!(forbidden_name(name), "{name}");
+        }
+        for metadata in [
+            "Google Chrome",
+            "Discord Inc.",
+            "OBS Studio",
+            "Microsoft Edge WebView2",
+            "Open Broadcaster Software",
+            "Windows Command Processor",
+        ] {
+            assert!(forbidden_product(metadata), "{metadata}");
+        }
+        for class in [
+            "Chrome_WidgetWin_1",
+            "MozillaWindowClass",
+            "Shell_TrayWnd",
+            "ConsoleWindowClass",
+            "CASCADIA_HOSTING_WINDOW_CLASS",
+        ] {
+            assert!(forbidden_class(class), "{class}");
+        }
+        assert!(!forbidden_class("Fictional_Custom_Render_Window"));
+        assert!(!forbidden_product("Fictional Space Adventure"));
+    }
+
+    #[test]
+    fn matches_only_the_selected_existing_canonical_executable_and_a_complete_instance_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let a = temp.path().join("Fictional Adventure.exe");
+        let b = temp.path().join("Fictional Editor.exe");
+        std::fs::write(&a, []).unwrap();
+        std::fs::write(&b, []).unwrap();
+        let mut target = Target {
+            hwnd: 1,
+            pid: 2,
+            started: 3,
+            exe: std::fs::canonicalize(&a).unwrap(),
+        };
+        assert!(matches_game(&target, a.to_str().unwrap()));
+        assert!(!matches_game(&target, b.to_str().unwrap()));
+        target.started = 0;
+        assert!(!matches_game(&target, a.to_str().unwrap()));
+        assert!(canonical_game(&temp.path().join("missing.exe")).is_none());
+        let forbidden = temp.path().join("chrome.exe");
+        std::fs::write(&forbidden, []).unwrap();
+        assert!(canonical_game(&forbidden).is_none());
+        assert!(!local_path(Path::new("relative.exe")));
+        #[cfg(windows)]
+        {
+            assert!(!local_path(Path::new(r"\\server\share\game.exe")));
+            assert!(!local_path(Path::new(r"\\.\C:\game.exe")));
+            assert!(!local_path(Path::new(r"C:\game.exe:alternate.exe")));
+        }
+    }
+}

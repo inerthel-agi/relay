@@ -1,3 +1,5 @@
+import { trollReady } from "./game-troll.mjs";
+
 // Bookmarks, the tray and setting links also use these route names.
 export const pageMetadata = {
   overview: { title: "shellHome" }, live: { title: "navGroupLive" },
@@ -6,6 +8,12 @@ export const pageMetadata = {
   softPause: { parent: "live", page: "live", title: "livePause", target: "soft-pause-settings" },
   reviewOverlay: { parent: "live", page: "live", title: "liveReviewOverlay", target: "review-overlay-settings" },
   memberMedia: { parent: "live", page: "live", title: "liveMediaLimits", target: "member-media-settings" },
+  gameTroll: { parent: "features", title: "trollTitle" },
+  trollLive: { parent: "live", page: "live", title: "trollTitle", target: "game-troll-live" },
+  trollGames: { parent: "gameTroll", page: "gameTroll", title: "trollGames", target: "troll-game-settings" },
+  trollAccessSettings: { parent: "gameTroll", page: "gameTroll", title: "trollAccessSettings", target: "troll-access-settings" },
+  trollEffects: { parent: "gameTroll", page: "gameTroll", title: "trollEffects", target: "troll-effect-settings" },
+  trollRouletteSettings: { parent: "gameTroll", page: "gameTroll", title: "trollRoulette", target: "troll-roulette-settings" },
   poll: { parent: "features", title: "pollTitle", page: "live", target: "live-poll" },
   onScreen: { parent: "overlay", title: "screenOutputSettings", page: "overlay", target: "screen-output-settings" },
   featured: { parent: "features", title: "liveFeatured", page: "live", target: "featured-settings" },
@@ -79,6 +87,7 @@ export function cardStates(bootstrap, appearance, version) {
     || config.customCommands?.some((cmd) => cmd.enabled);
   return {
     messages: enabled(creds.configured && (config.formerMessageChannelId || mediaChannel)),
+    gameTroll: config.gameTroll?.enabled ? enabled(creds.configured && trollReady(config.gameTroll, Boolean(bootstrap.gameTrollStatus?.inputAvailable))) : "stateOff",
     poll: config.screen?.pollEnabled ? enabled(creds.configured && config.watchedChannelId && (!config.formerMessageChannelId || config.formerMessageChannelId === config.watchedChannelId)) : "stateOff",
     featured: config.liveComfort?.featuredMessageEnabled ? enabled(creds.configured && config.watchedChannelId) : "stateOff",
     media: enabled(creds.configured && mediaChannel),

@@ -222,6 +222,8 @@ impl ScreenSettings {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppConfig {
+    #[serde(skip_serializing_if = "crate::game_troll::settings::Settings::is_default")]
+    pub game_troll: crate::game_troll::settings::Settings,
     #[serde(skip_serializing_if = "ScreenSettings::is_default")]
     pub screen: ScreenSettings,
     pub live_comfort: LiveComfortSettings,
@@ -343,6 +345,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            game_troll: Default::default(),
             screen: ScreenSettings::default(),
             live_comfort: LiveComfortSettings::default(),
             music_max_pending_per_user: 3,
@@ -442,6 +445,25 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
         self.live_comfort.validate()?;
+        self.game_troll.validate()?;
+        if self.game_troll.enabled {
+            if self
+                .custom_commands
+                .iter()
+                .any(|command| command.name == "troll")
+            {
+                bail!("trollNameConflict");
+            }
+            if self
+                .custom_commands
+                .iter()
+                .filter(|command| command.enabled)
+                .count()
+                > 14 - usize::from(self.reactions.enabled) - usize::from(self.screen.poll_enabled)
+            {
+                bail!("trollCommandLimit");
+            }
+        }
         let widget_height = f64::from(self.screen.notification_widget_max_height);
         if (widget_height > 0.0
             && !(MIN_WIDGET_HEIGHT..=MAX_WIDGET_DIMENSION).contains(&widget_height))

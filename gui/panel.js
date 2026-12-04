@@ -7,6 +7,7 @@ import { initializeCustomCommands } from "./custom-commands.mjs";
 import { initializeOverview, readStorage } from "./overview.mjs";
 import { initializeSettingsSearch } from "./settings-search.mjs";
 import { initializeAutosave, initializeStartWithWindows } from "./autosave.mjs";
+import { initializeGameTroll } from "./game-troll.mjs";
 import { initializeScreenSettings } from "./screen-settings.mjs";
 import { initializeLiveComfort } from "./live-comfort.mjs";
 import { initializePanic } from "./panic.mjs";
@@ -509,6 +510,7 @@ function applyLanguage() {
   panicUi?.applyLanguage();
   liveComfortUi?.render();
   screenUi?.render();
+  gameTrollUi?.applyLanguage();
   updateLiveShortcutDisplay(bootstrap?.config?.liveComfort);
   discordCheck?.render();
   obsSetup?.applyLanguage();
@@ -1063,6 +1065,7 @@ function showPage(page, { recordHistory = true, moveFocus = false, target = null
     navigationHistoryIndex = navigationHistory.length - 1;
   }
   currentPage = page;
+  void gameTrollUi?.refresh();
   for (const element of $$("[data-page]")) {
     const active = element.dataset.page === (route.page || page);
     element.hidden = !active;
@@ -1424,6 +1427,7 @@ function applyConfig(config) {
   updatePanicShortcutDisplay(config.panicShortcut);
   liveComfortUi?.apply(config.liveComfort);
   screenUi?.apply(config);
+  gameTrollUi?.apply(config.gameTroll);
   updateLiveShortcutDisplay(config.liveComfort);
   drafts.forEach(restoreFormDraft);
   mediaVolumeValueElement.value = `${mediaVolumeElement.value}%`;
@@ -1992,6 +1996,7 @@ function handleServerMessage(event) {
     screenUi.setPoll(message.payload);
   } else if (message.type === "outputsPaused") {
     bootstrap.outputsPaused = message.payload;
+    if (message.payload) gameTrollUi.panic();
     if (message.payload) bootstrap.softPause = { paused: false, waiting: 0 };
     liveComfortUi.render();
     screenUi.render();
@@ -2043,6 +2048,7 @@ function applyBootstrap(nextBootstrap, reconnect = false) {
   setNotificationWidgetState(bootstrap.notificationWidget);
   applyConfig(bootstrap.config);
   setBotStatus(bootstrap.bot);
+  if (bootstrap.config?.gameTroll?.enabled) void gameTrollUi.refresh(true);
   liveComfortUi.render();
   if (bootstrap.unavailableShortcuts?.length) {
     const names = bootstrap.unavailableShortcuts.map((key) => t(key)).join(", ");
@@ -2307,6 +2313,7 @@ async function refreshRuntimeStatus() {
     bootstrap.softPause = status.softPause;
     bootstrap.outputsPaused = status.outputsPaused;
     bootstrap.unavailableShortcuts = status.unavailableShortcuts;
+    void gameTrollUi.refresh();
     screenUi.render();
     liveComfortUi.render();
     panicUi?.setPaused(status.outputsPaused);
@@ -2751,6 +2758,10 @@ commandsForm.addEventListener("submit", async (event) => {
 });
 
 // Page modules: each owns its DOM and receives the shared panel helpers it needs.
+const gameTrollUi = initializeGameTroll({
+  $, $$, t, invoke, setSaveState, queueConfigSave, getBootstrap: () => bootstrap, onConfigChanged: updateOverview,
+  visible: () => ["gameTroll", "live", "features"].includes(pageMetadata[currentPage]?.page || currentPage),
+});
 const screenUi = initializeScreenSettings({
   $, $$, t, invoke, getLocale: () => locale, getBootstrap: () => bootstrap,
   setSaveState, queueConfigSave, onConfigChanged: updateOverview,
@@ -2870,7 +2881,7 @@ window.__TAURI__.event?.listen("relay-open-page", ({ payload }) => {
 // Relay frees the closed panel's memory, but not while something typed here
 // is unsaved: an invalid value, a draft, or a key or password not yet stored.
 window.__TAURI__.event?.listen("relay-panel-release", () => {
-  const unsaved = dirtyForms.size > 0
+  const unsaved = dirtyForms.size > 0 || gameTrollUi.dirty()
     || document.querySelector('[data-state="unsaved"]') !== null
     || [...document.querySelectorAll('input[type="password"]')].some((input) => input.value !== "");
   if (!unsaved) void invoke("release_main_window");

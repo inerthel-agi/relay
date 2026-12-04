@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pick-game-troll-game"
+description = "Enables the pick_game_troll_game command without any pre-configured scope."
+commands.allow = ["pick_game_troll_game"]
+
+[[permission]]
+identifier = "deny-pick-game-troll-game"
+description = "Denies the pick_game_troll_game command without any pre-configured scope."
+commands.deny = ["pick_game_troll_game"]

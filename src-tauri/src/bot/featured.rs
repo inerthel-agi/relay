@@ -161,6 +161,7 @@ async fn select(
         return Ok(Outcome::Refused);
     };
     let event = NotificationEvent {
+        game_troll_receipt: false,
         id,
         text: text.clone(),
         author: message_author(&source, &config),

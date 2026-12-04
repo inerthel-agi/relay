@@ -15,6 +15,7 @@ mod config;
 mod credentials;
 mod custom_commands;
 mod discord_check;
+mod game_troll;
 mod hidden_process;
 mod media_compat;
 mod media_library;
@@ -164,6 +165,10 @@ pub fn run() {
                     .try_write()?
                     .set_alert("session", Some("previousUncleanExit".into()));
             }
+            core.game_troll
+                .install(Arc::new(game_troll::platform::NativePlatform::new(
+                    app.handle().clone(),
+                )));
             app.manage(core.clone());
             voice_scan::remove_old_models(&core.data_directory);
             updater::remove_old_installers();
@@ -244,9 +249,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             review_overlay::get_review_overlay,
+            game_troll::platform::visual::game_effect_ack,
             poll::start_live_poll,
+            game_troll::get_game_troll_status,
+            game_troll::set_game_troll_armed,
             commands::live_comfort::save_live_comfort,
             commands::screen::save_screen_settings,
+            commands::game_troll::pick_game_troll_game,
+            commands::game_troll::save_game_troll_settings,
             commands::live_comfort::set_live_shortcut,
             commands::live_comfort::set_soft_pause,
             channel_cleanup::clean_channel_now,
@@ -363,6 +373,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event
                 && let Some(core) = app.try_state::<Arc<AppCore>>()
             {
+                core.game_troll.shutdown();
                 if let Some(saved) = core.poll.shutdown() {
                     let _ = tauri::async_runtime::block_on(async {
                         tokio::time::timeout(std::time::Duration::from_secs(2), saved).await
