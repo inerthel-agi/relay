@@ -17,10 +17,10 @@ Download the installer or portable executable from [Releases](https://github.com
 Run the downloaded installer:
 
 ```powershell
-.\Relay_1.5.8_x64-setup.exe
+.\Relay_1.6.0_x64-setup.exe
 ```
 
-Or run `Relay_1.5.8_x64-portable.exe` directly.
+Or run `Relay_1.6.0_x64-portable.exe` directly.
 
 To build from source with the prerequisites installed:
 
@@ -39,7 +39,11 @@ The executable is written to `src-tauri/target/release/relay.exe`.
 3. On OBS & widgets, add the sources to OBS or copy their URLs into Browser Sources.
 4. Keep Relay running and post media in the selected channel.
 
-The Panic button clears outputs and pauses new playback. Resume restores playback admission.
+On **Live**, enable a poll and enter a question and two to four answers. Members vote in the Relay channel. Relay Visual shows the anonymous totals. **Settings → Outputs → On-screen cards** controls the optional **Up next** queue indicator and separate height limits for OBS notification cards and the Windows notification widget. Both limits default to zero, which keeps the current layout.
+
+Under **Features → Game Troll**, choose permitted game executables, Discord roles and channels, then configure the effects and bindings. Arm it on **Live** for each session. Authorized members can request an effect with `/relay troll` while an allowed game is in front. Game Troll and its roulette option start off.
+
+The Panic button disarms Game Troll, clears outputs and pauses new playback. Resume restores playback admission. To let the current item finish and keep incoming posts for later, use **Pause incoming posts** on Live.
 
 Relay writes errors and crashes to `relay.log` in `%APPDATA%\eu.inerthel.relay`. The file holds 1 MB, and the previous one is kept as `relay.log.1`. To open the folder, go to Help, Still stuck?, then Open log folder. The log never contains tokens, message text or user names.
 
@@ -65,11 +69,12 @@ Edit settings in Relay. Configuration is stored in the application configuration
 ## Limitations
 
 - Windows only. OBS must run on the same computer.
+- Game Troll uses Windows `SendInput`. Run Relay and the game with standard user permissions. Letters and digits use physical US QWERTY positions. A focus change at delivery can send input to another window. Some online games prohibit automated input and may sanction the account. Automated checks use a simulated device and have never sent input to a real game.
 - One bot runs per instance. Extra channels must be in servers where that bot was added. Cleanup, welcome messages, lock, AutoMod and `/relay` commands only apply to the main channels and the Relay channel's server.
 - History is limited to 50 entries and is lost on exit.
 - OCR is limited to available French and English Windows language packs. Animated images are scanned on three frames spread over the animation (FFmpeg needed), so text shown only on other frames can be missed; without FFmpeg, or when the frames cannot be read, they require review. GIFs from Tenor, Giphy and Klipy are scanned on their first frame. Videos are not fully frame-scanned.
 - The voice check needs FFmpeg 8 built with Whisper (for example `winget install Gyan.FFmpeg`; the essentials build lacks it) and a 60 MB model. It uses the graphics card when available, otherwise the processor. Sounds that take more than about two minutes to transcribe are held for review, except from server staff (see below).
-- Server staff (the server owner and members with Administrator, Manage Server or Manage Messages) and the trusted roles and members never wait for manual review: a privacy review or a hold publishes their message. Personal data that reaches the block threshold still blocks it.
+- Server staff (the server owner and members with Administrator, Manage Server or Manage Messages) and the trusted roles and members normally bypass manual review. The optional sexual-content image check can hold or block their media. Personal data that reaches the block threshold still blocks it.
 - The trap channel never sanctions the server owner or administrators: it only deletes their message. Relay recognizes them from the bot's cache, so until the bot has loaded the server, it attempts the sanction. Its warning needs Send Messages in the channel. Removing a trap channel leaves the warning there.
 - Short OBS pages open without authentication and include the output secret in their HTML. Other programs on the same PC can read it. Relay talks to whatever program listens on the OBS WebSocket port. OBS pages use `localhost` because YouTube refuses `127.0.0.1`, while Relay listens on `127.0.0.1` only. Both limits matter only if a hostile program already runs on the PC.
 - YouTube export may download external helpers. These use provider checksums; Relay installers use a separate pinned update signature.

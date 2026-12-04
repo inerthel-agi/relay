@@ -13,13 +13,49 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-04
+
 ### English
+
+#### Added
+
+- **Private media review.** On Live, open a separate window to see the next held item. Hover to reveal its blurred preview. Approve with Ctrl+Alt+A or reject with Ctrl+Alt+R. Both shortcuts are editable. Check the window's capture privacy in your OBS setup.
+- **Pause incoming posts** lets the current item finish. Filters still run on arrival. Relay holds up to 50 new items, drops further arrivals while full and plays the held items in arrival order on resume. Closing the panel keeps the pause active. Panic clears the buffer. Pause has no default shortcut because Ctrl+Alt+P is already Panic.
+- **Media limits per member** can set a minimum delay between posts and a maximum number of waiting media. Both limits start off. Staff and trusted members are exempt. An extra post gets only an hourglass reaction.
+- **Show on stream** is an optional Discord message action for the server owner and authorized moderators or roles. It shows approved text as a larger card for 20 seconds by default. A new selection replaces the last one, including during soft pause. Skip removes a featured card before it skips a reaction, music or media.
+- **Up next** can show the number of approved media and stickers waiting on OBS, with up to three upcoming senders' avatars. Hiding authors hides the avatars. The item already playing and items awaiting review are excluded.
+- **Live polls** accept a question and two to four answers from Live or an administrator's `/relay poll` command. The notification filters check the wording before Relay posts voting buttons in the Relay channel. Members can change their vote. OBS shows anonymous totals and keeps the final result for ten seconds. The result remains in Discord. Soft pause prevents new polls. Panic ends an active poll.
+- **Game Troll** lets members with an allowed role use `/relay troll` in an allowed channel while a game selected by the owner is in the foreground. It starts off and must be armed on Live each session. Choose movement, weapon keys, mouse turns or scrolling, or visual effects such as ink and emoji rain. Each game has its own bindings. You can require OBS to be live and set cooldowns. OBS can show who triggered an effect, and Relay logs the requester's Discord ID and the outcome locally. Enabling polls or Game Troll requires a free Discord command slot and a name that does not conflict with an existing custom command.
+
+#### Changed
+
+- The panel has five destinations: Home, Live, Features, Protection and Settings. Home shows the next setup step and active alerts. Feature cards show what is on, off or still needs setup. Advanced settings expand in place, replacing the Simple/Advanced switch. Settings search opens the matching control. Media history is under Features → Media.
+- A text notification can appear as soon as its word, personal-data and AI checks pass, while Relay is still checking the attachments. Text configured as a media caption stays with the first media on that output. Held or rejected text stays off screen.
+- Relay sets the end time when it sends a timed image, GIF or sticker, or audio or video with a configured time limit. Opening or reconnecting an output does not restart the item's full display time. Audio and video without a time limit still play to the end. Waiting for a processing slot no longer uses up a queued item's preparation time. The 20-second wait before other ready media can pass it and the five-minute abandonment timer now start when processing begins.
+- The panel opens before Relay finishes loading, and Discord connects alongside widget restoration. The panel loads the selected language with English fallback. Language changes still apply immediately in the panel, tray and review window.
+- **Settings → Outputs → On-screen cards** has separate height limits for OBS notification cards and the Windows notification widget. Zero keeps the existing layout. A positive OBS limit can clip long text. The widget can resize to its content up to its limit, then return to its saved height.
 
 #### Fixed
 
 - **Nude or sexual GIFs and images no longer pass the AI image check.** When OpenAI's free filter flags nudity or sexual content, the paid model can no longer clear it: the media waits for review at least, and is blocked when either check is sure. The paid model is now told that implied or partly covered nudity, sexualized poses and slurs written in the image (captions included) are clear problems on a public stream, whatever the cosplay, art or meme context. An answer that calls an image a clear problem without naming a category now holds it instead of showing it.
 - **Text notifications in the Windows widget are readable again.** With an anchor other than "Current layout", the vertical margin took 32 px of a 90 px widget window, and a long message shrank to about 8 px to fit what was left. The widget now ignores the vertical margin (its window is placed by hand), so the same message shows at about 12 px; a taller widget shows it larger.
 - Text notifications show the whole message instead of three lines ending in "…": OBS cards grow with the text, and the Windows widget shrinks it to fit its window. "Message character limit" still shortens long messages when set.
+- When 24-hour cleanup is enabled, the first pass runs 30 seconds after Discord connects and repeats every five minutes while connected. Pin messages in Discord to keep them. Previously configured welcome messages remain protected even when unpinned. A missing welcome message, a message already deleted or a refused deletion no longer blocks the rest of the sweep. Protection shows the last result, the next pass and **Clean now**.
+- A Discord disconnect now shows as reconnecting. The panel lists failures separately, so a recovered feature clears its own alert. After an unclean exit, the warning can be dismissed for the session. `relay.log` records startup to window and bot connection, Discord media to first display, and cleanup durations. Saving unchanged settings avoids a repeat write and refresh.
+- Relay refreshes its own OBS browser sources on startup when it can reach OBS. An unresponsive page is disconnected after 90 seconds of unanswered heartbeat checks. Automatic live-status checks no longer overlap when OBS is slow.
+- A stalled local image decoder or text scan can now be stopped in its own process. FFmpeg frame extraction keeps its processing slot until it exits. Discord music buttons and custom clip submissions acknowledge the interaction before starting work, avoiding a spurious failure while a track is being prepared.
+- A widget on a disconnected monitor returns to the primary display. Widgets on connected monitors keep their position, and older saved notification-widget sizes are respected at startup.
+
+#### Security
+
+- Protection can optionally apply the AI sexual-content check to media from staff and trusted members too. It requires the image check and its sexual-content category to be enabled. Such media can be held or blocked. The image-check settings also indicate when the word filter is off for media. A separate opt-in local trace records the time, accepted decision and available scores for 24 hours, without images or member identities. The panel shows the latest 100. Turning recording off hides the history and lets existing entries expire.
+- Game Troll sends real keyboard and relative mouse input through Windows `SendInput`. Both Relay and the game must run with standard user permissions. Letters and digits use physical US QWERTY positions. Some online games forbid automated input and may sanction the account. The owner decides separately for each game. Automated checks have never exercised this input in a real game.
+- Relay checks focus immediately before and after sending. Input can still reach another window if focus changes at the instant of delivery. On detected focus loss it cancels without charging a cooldown and tries to release the keys it pressed. Panic or changing Game Troll settings disarms it. After a forced exit, a stuck key may need to be pressed and released manually.
+- Only optional roulette can close the game with Alt+F4, after a full five-second visible countdown that Panic can cancel. Closing can lose unsaved progress. The base chance is configurable from 0% to 1%. In the preceding ten minutes, each spin by the same member doubles their roulette cooldown and each spin by anyone halves the close chance.
+
+#### Release and documentation
+
+- The README and user guide cover Game Troll permissions and risks, starting and voting in a poll, the OBS queue indicator and notification height limits. Optional panel warnings identify a former messages channel or an OBS source still using an older Relay address.
 
 ## [1.5.8] - 2026-12-02
 

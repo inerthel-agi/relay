@@ -133,14 +133,31 @@ The pages have a transparent background and reconnect automatically if Relay res
 ## 6. Everyday use
 
 - **Post media** in the watched channel: up to **3 attachments per message** are relayed. Supported: images (PNG/JPG/WebP), **GIFs** (attachments *and* Tenor/Giphy/KLIPY links), videos, and audio files.
-- **Display timing**: static images stay for the *Image duration*, GIFs loop for the *GIF duration*, videos and audio play to the end at the configured *Media volume*.
+- **Display timing**: static images stay for the *Image duration*, GIFs loop for the *GIF duration*, videos and audio play to the end at the configured *Media volume* unless a maximum media duration is set.
 - **Queue**: media arriving while another is displayed waits in a FIFO queue.
 - **Now playing**: audio files with embedded tags show a card with cover art, title and artist.
 - **Sender card**: a card glued under the image, GIF or video, at its width, shows the sender as Discord does: profile picture, name, server tag and the time sent, then the message. Audio files and voice messages show the same identity inside their card. YouTube videos have no sender card. Turn it off with *Show author*.
 - **Media message**: optionally show up to **180 characters** from the Discord message in OBS (*Show media message in OBS*), the Windows widget, or both. The text appears under the first media of the message only, and replaces its separate notification. Standalone links are omitted.
 - **Time format**: Media → *Time on media and notifications* shows the time sent in 24-hour (14:30, the default) or 12-hour (2:30 PM) format, on media cards and on notifications.
 - **History**: the panel lists the last **50** media with **Replay**, and global **Skip** / **Clear overlay** buttons.
-- **Skip anywhere**: press **`Ctrl+Alt+S`** even when Relay is not focused. An active reaction is skipped first and its next queued reaction can start; media and music playback stays untouched. When no reaction is active, the shortcut skips the current media item as usual.
+- **Skip anywhere**: press **`Ctrl+Alt+S`** even when Relay is not focused. Skip removes the featured card first, then gives priority to the active reaction, followed by music and the current media. Skipping a reaction lets its next queued reaction start.
+
+### Live polls
+
+1. Connect the bot and select the Relay channel. On **Live → Live poll**, turn on **Enable live polls**.
+2. Enter a question, two to four distinct answers and a duration from 1 to 86,400 seconds. Select **Start a poll**. A server administrator can also start one with `/relay poll`. Relay checks the question and answers with the notification filters before posting them.
+3. Members vote with the buttons in the Relay channel. A later choice replaces their earlier vote. Relay Visual shows the countdown and totals without voter names. When voting ends, the winner, tie or no-votes result stays on OBS for ten seconds and remains in Discord.
+
+One poll runs at a time. Pausing incoming posts prevents a new poll from starting. Panic or switching off polls closes voting and removes the buttons.
+
+### Game Troll
+
+1. Open **Features → Game Troll** and enable it. Under **Allowed games**, choose **Add a game**, read the account warning and select the local game executable. Some online games forbid automated input and may sanction the account. Decide separately for each game.
+2. Enter allowed Discord channel IDs and role IDs. The requester needs an allowed role and must use an allowed channel. Empty lists deny access. Pick the effects, give them Discord names, and set each game's keys, weapon digits and relative mouse distances. Set cooldowns and select **Only while OBS is live** if needed. Save the settings.
+3. On **Live → Game Troll**, select **Arm for this session**, then bring the allowed game to the foreground. An authorized member can use `/relay troll` to request a configured effect. For ink, emoji rain and the silent connection alert, use borderless windowed mode so the game's window can show the effect.
+4. Use **Stop and disarm** or **Panic** to stop. Changing Game Troll settings also disarms it. Each launch starts disarmed. Roulette is a separate opt-in. Only roulette can send Alt+F4, after a visible five-second countdown. Panic cancels it. Closing the game can lose unsaved progress or count as leaving a match.
+
+Run **both Relay and the game with standard user permissions**. Real keyboard and relative mouse actions use Windows `SendInput`. Letters and digits follow physical US QWERTY positions. For example, choose A for the key marked Q on French AZERTY. A focus change at the instant of delivery can send input to a different window. Relay cancels when it detects the change and tries to release its keys. After a forced exit, press and release any key that stays down. Automated checks use a simulated device. Actual input reception in a game remains unverified.
 
 ### v1.3.6 modules
 
@@ -161,6 +178,14 @@ Human text messages and emojis posted in the Relay channel appear as visual noti
 - **Queue limit**: 1–50 pending messages.
 - **Notification card**: enable the OBS notification overlay to show the author's avatar, name, server tag, the time sent and the message in Relay Visual for the configured duration. The same card can appear in the Windows notification widget.
 - **Notification sound**: optional, for the Windows widget and, if turned on, OBS. On Outputs → Messages, pick **Soft chime** or **Chat ping** (built into Relay) or **My audio file** (up to 10 seconds; Relay keeps its own copy), then use **Listen** to hear it.
+
+### Upcoming media and card height
+
+Open **Settings → Outputs → On-screen cards**.
+
+- Turn on **Show upcoming media on OBS** to show the waiting count on Relay Visual. It counts ready media and stickers. The current item and posts awaiting review do not count. Up to three upcoming senders' avatars appear when authors are visible. The chip disappears when the queue is empty.
+- Set **Maximum OBS notification card height** to 1–16,384 px to cap the visible card. Text beyond the cap can be clipped.
+- Set **Maximum notification widget height** to 90–16,384 px to let the Windows notification widget fit its contents up to that height. When the card closes the widget returns to its saved size. Set either limit to **0** to keep that output's existing layout.
 
 ## 8. Moderation
 
@@ -184,7 +209,7 @@ Recommended for public channels — nothing goes on stream without your click.
 
 Widgets are transparent, borderless, **always-on-top** windows that show the overlay or the message notifications directly on your desktop — no OBS required (handy for previews or single-PC setups where OBS captures the screen).
 
-- **Media widget** (640×360) and **Notification widget** (640×176), toggled from the panel or the tray. Reactions play through both the OBS source and an invisible Windows audio receiver. The reaction volume controls both outputs.
+- **Media widget** (640×360) and **Notification widget** (400×104 by default), toggled from the panel or the tray. Reactions play through both the OBS source and an invisible Windows audio receiver. The reaction volume controls both outputs.
 - **Drag** them anywhere; their position is remembered.
 - **Lock** makes a widget click-through (mouse events pass to the window below) — unlock from the panel or tray to move it again.
 - Widgets are muted; sound comes from the OBS sources.
@@ -199,7 +224,7 @@ Widgets are transparent, borderless, **always-on-top** windows that show the ove
 
 ## 11. The /relay command
 
-Server **administrators** can manage Relay from Discord (replies are ephemeral):
+Server **administrators** can manage Relay from Discord. Reactions and Game Troll use their own allowed channels and roles. Command replies are ephemeral.
 
 | Command | Effect |
 |---|---|
@@ -207,6 +232,8 @@ Server **administrators** can manage Relay from Discord (replies are ephemeral):
 | `/relay show` | Show the current configuration |
 | `/relay status` | Show live OBS output, queue, and Windows widget status |
 | `/relay test <media\|audio\|notification\|sticker>` | Send an isolated local test to a connected output |
+| `/relay poll` | Start a filtered live poll when enabled (server administrator) |
+| `/relay troll` | Request an enabled effect from an allowed channel and role while Game Troll is armed |
 | `/relay reaction <name>` | Trigger an enabled reaction when the channel and member role are allowed |
 | `/relay url` | Get the overlay URL (with secret) |
 | `/relay regenerate` | Reconnect the local outputs; the overlay URL stays the same |
