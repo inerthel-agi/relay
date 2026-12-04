@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod countdown;
 use super::Target;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -29,12 +31,14 @@ struct Presentation {
     ready: Option<oneshot::Sender<()>>,
     painted: Option<oneshot::Sender<()>>,
     shown: bool,
+    warning: Option<[f64; 4]>,
 }
 impl Display {
     fn acknowledge(
         &self,
         window_label: &str,
         phase: &str,
+        bounds: Option<[f64; 4]>,
     ) -> Result<oneshot::Sender<()>, &'static str> {
         let mut slot = self.0.lock().map_err(|_| "trollUnavailable")?;
         let state = slot
@@ -43,7 +47,10 @@ impl Display {
             .ok_or("trollCancelled")?;
         match phase {
             "ready" if !state.shown => state.ready.take(),
-            "painted" if state.shown => state.painted.take(),
+            "painted" if state.shown && state.painted.is_some() => {
+                state.warning = bounds;
+                state.painted.take()
+            }
             _ => None,
         }
         .ok_or("trollCancelled")
@@ -100,7 +107,12 @@ fn bundled_page(url: &tauri::Url) -> bool {
 }
 
 #[tauri::command]
-pub(crate) fn game_effect_ack(window: WebviewWindow, phase: String) -> Result<(), String> {
+pub(crate) fn game_effect_ack(
+    window: WebviewWindow,
+    phase: String,
+    bounds: Option<[f64; 4]>,
+    second: Option<u8>,
+) -> Result<(), String> {
     if !window.url().is_ok_and(|url| bundled_page(&url)) {
         return Err("trollUnavailable".into());
     }
@@ -108,7 +120,15 @@ pub(crate) fn game_effect_ack(window: WebviewWindow, phase: String) -> Result<()
         .app_handle()
         .try_state::<Display>()
         .ok_or("trollCancelled")?;
-    let ack = display.acknowledge(window.label(), &phase)?;
+    #[cfg(windows)]
+    if phase == "tick" {
+        return countdown::tick(window.label(), second)
+            .then_some(())
+            .ok_or_else(|| "trollCancelled".into());
+    }
+    #[cfg(not(windows))]
+    let _ = second;
+    let ack = display.acknowledge(window.label(), &phase, bounds)?;
     ack.send(()).map_err(|_| "trollCancelled".into())
 }
 
@@ -130,6 +150,70 @@ pub(super) fn dismiss(app: &AppHandle, id: u64) {
 }
 
 #[cfg(windows)]
+async fn on_popup_thread(
+    window: &WebviewWindow,
+    work: impl FnOnce(&WebviewWindow, windows::Win32::Foundation::HWND) -> Result<(), &'static str>
+    + Send
+    + 'static,
+) -> Result<(), &'static str> {
+    let (done, result) = oneshot::channel();
+    let popup = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let outcome = popup
+                .hwnd()
+                .map_err(|_| "trollUnavailable")
+                .and_then(|hwnd| work(&popup, hwnd));
+            let _ = done.send(outcome);
+        })
+        .map_err(|_| "trollUnavailable")?;
+    result.await.map_err(|_| "trollCancelled")?
+}
+
+// DWM continues composing the cloaked popup. Only remove Relay's own cloak;
+// a window hidden by the shell or inherited from a hidden owner cannot prove visibility.
+#[cfg(windows)]
+fn mask_countdown(
+    hwnd: windows::Win32::Foundation::HWND,
+    target: &Target,
+    masked: bool,
+) -> Result<(), &'static str> {
+    use windows::Win32::{
+        Graphics::Dwm::{
+            DWM_CLOAKED_APP, DWMWA_CLOAK, DWMWA_CLOAKED, DwmGetWindowAttribute,
+            DwmSetWindowAttribute,
+        },
+        UI::WindowsAndMessaging::{GW_OWNER, GetWindow, GetWindowThreadProcessId},
+    };
+    let get_mask = || {
+        let mut flags = 0u32;
+        // The size and type match the documented DWORD cloak-reason attribute.
+        unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut flags as *mut u32).cast(), 4) }
+            .ok()?;
+        Some(flags)
+    };
+    let mut pid = 0;
+    let (before, after) = if masked {
+        (0, DWM_CLOAKED_APP)
+    } else {
+        (DWM_CLOAKED_APP, 0)
+    };
+    if unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) } == 0
+        || pid != std::process::id()
+        || unsafe { GetWindow(hwnd, GW_OWNER) }.ok() != Some(super::windows_target::hwnd(target))
+        || get_mask() != Some(before)
+    {
+        return Err("trollUnavailable");
+    }
+    let value = u32::from(masked);
+    unsafe { DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, (&value as *const u32).cast(), 4) }
+        .map_err(|_| "trollUnavailable")?;
+    (get_mask() == Some(after))
+        .then_some(())
+        .ok_or("trollUnavailable")
+}
+
+#[cfg(windows)]
 pub(super) async fn present(
     app: &AppHandle,
     id: u64,
@@ -148,7 +232,7 @@ pub(super) async fn present(
     }
     let display = app.state::<Display>();
     let (ready, loaded) = oneshot::channel();
-    let (painted, frame) = oneshot::channel();
+    let (painted, mut frame) = oneshot::channel();
     {
         let mut slot = display.0.lock().map_err(|_| "trollUnavailable")?;
         if slot.is_some() {
@@ -159,6 +243,7 @@ pub(super) async fn present(
             ready: Some(ready),
             painted: Some(painted),
             shown: false,
+            warning: None,
         });
     }
     struct PendingWindow<'a> {
@@ -200,37 +285,87 @@ pub(super) async fn present(
         .set_ignore_cursor_events(true)
         .map_err(|_| "trollUnavailable")?;
     loaded.await.map_err(|_| "trollCancelled")?;
-    let (shown, revealed) = oneshot::channel();
-    let popup = window.clone();
-    let expected = target.clone();
-    app.run_on_main_thread(move || {
-        let result = (|| {
-            let hwnd = popup.hwnd().map_err(|_| "trollUnavailable")?;
+    let countdown = kind == Kind::Countdown;
+    let warning = if countdown {
+        let expected = target.clone();
+        on_popup_thread(&window, move |popup, hwnd| {
             let display = popup.app_handle().state::<Display>();
             display.reveal(id, || {
                 if windows_target::foreground().as_ref() != Some(&expected)
                     || !windows_target::visual_possible(&expected)
                     || !windows_target::show_owned(hwnd, &expected)
                 {
-                    return Err("trollUnavailable");
+                    return Err("trollForeground");
                 }
-                Ok(())
+                mask_countdown(hwnd, &expected, true)
             })?;
-            // Arm the OS timer before the evaluation that first makes any content visible.
-            if !windows_target::arm_hard_hide(hwnd, &expected, id, seconds) {
+            popup
+                .eval("window.prepareRelayCountdown()")
+                .map_err(|_| "trollUnavailable")
+        })
+        .await?;
+        (&mut frame).await.map_err(|_| "trollUnavailable")?;
+        let slot = display.0.lock().map_err(|_| "trollUnavailable")?;
+        Some(
+            slot.as_ref()
+                .filter(|p| p.id == id)
+                .and_then(|p| p.warning)
+                .ok_or("trollUnavailable")?,
+        )
+    } else {
+        None
+    };
+
+    let expected = target.clone();
+    let (visible, visibility) = oneshot::channel();
+    on_popup_thread(&window, move |popup, hwnd| {
+        let display = popup.app_handle().state::<Display>();
+        display.reveal(id, || {
+            if windows_target::foreground().as_ref() != Some(&expected)
+                || !windows_target::visual_possible(&expected)
+            {
+                return Err("trollForeground");
+            }
+            if warning.is_none() && !windows_target::show_owned(hwnd, &expected) {
                 return Err("trollUnavailable");
             }
-            reveal.begin()?;
-            popup
-                .eval("window.beginRelayGameEffect()")
-                .map_err(|_| "trollUnavailable")
-        })();
-        let _ = shown.send(result);
+            let duration = std::time::Duration::from_secs(u64::from(seconds));
+            // Protect a stalled transition as well as ordinary effects whose first paint may never arrive.
+            let watchdog = tokio::time::Instant::now() + duration;
+            if !windows_target::arm_hard_hide(hwnd, &expected, id, watchdog) {
+                return Err("trollUnavailable");
+            }
+            let start = if let Some(bounds) = warning {
+                let area = countdown::region(hwnd, bounds).ok_or("trollUnavailable")?;
+                let transition = tokio::time::Instant::now();
+                mask_countdown(hwnd, &expected, false)?;
+                let start = countdown::start(id, hwnd, &expected, area, reveal, seconds)?;
+                // Never grant extra display time for a slow or uncertain reveal. A prepared frame
+                // gets a single deadline shared by Win32 and the executor once it is visibly confirmed.
+                if start.duration_since(transition) > super::executor::CHECK_EVERY
+                    || !windows_target::arm_hard_hide(hwnd, &expected, id, start + duration)
+                {
+                    windows_target::hide_popup(hwnd, id);
+                    return Err("trollUnavailable");
+                }
+                start
+            } else {
+                reveal.begin()?
+            };
+            let _ = visible.send(start);
+            Ok(())
+        })?;
+        popup
+            .eval("window.beginRelayGameEffect()")
+            .map_err(|_| "trollUnavailable")
     })
-    .map_err(|_| "trollUnavailable")?;
-    revealed.await.map_err(|_| "trollCancelled")??;
-    frame.await.map_err(|_| "trollUnavailable")?;
-    let confirmed = tokio::time::Instant::now();
+    .await?;
+    let confirmed = if countdown {
+        visibility.await.map_err(|_| "trollCancelled")?
+    } else {
+        frame.await.map_err(|_| "trollUnavailable")?;
+        tokio::time::Instant::now()
+    };
     if !still_showing(app, id, target) {
         return Err("trollUnavailable");
     }
@@ -239,10 +374,34 @@ pub(super) async fn present(
 }
 
 #[cfg(windows)]
+pub(super) fn record_countdown_hide(hwnd: windows::Win32::Foundation::HWND, id: u64) {
+    countdown::record_hide(hwnd, id);
+}
+
+pub(super) fn countdown_complete(
+    id: u64,
+    target: &Target,
+    start: tokio::time::Instant,
+    duration: std::time::Duration,
+) -> bool {
+    #[cfg(windows)]
+    {
+        countdown::complete(id, target, start, duration)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (id, target, start, duration);
+        false
+    }
+}
+
+#[cfg(windows)]
 pub(super) fn still_showing(app: &AppHandle, id: u64, target: &Target) -> bool {
     app.get_webview_window(&label(id))
         .and_then(|w| w.hwnd().ok())
-        .is_some_and(|w| super::windows_target::track_owned(w, target))
+        .is_some_and(|w| {
+            super::windows_target::track_owned(w, target) && countdown::uninterrupted(w, id)
+        })
 }
 
 #[cfg(not(windows))]
@@ -275,6 +434,7 @@ mod tests {
             ready: Some(ready),
             painted: Some(painted),
             shown: false,
+            warning: None,
         });
         assert_eq!(
             display.reveal(42, || {
@@ -284,7 +444,11 @@ mod tests {
             }),
             Err("trollCancelled")
         );
-        assert!(display.acknowledge("game-effect-42", "painted").is_err());
+        assert!(
+            display
+                .acknowledge("game-effect-42", "painted", None)
+                .is_err()
+        );
     }
     #[test]
     fn only_the_bundled_private_effect_document_can_acknowledge() {

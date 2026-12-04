@@ -165,10 +165,16 @@ pub fn run() {
                     .try_write()?
                     .set_alert("session", Some("previousUncleanExit".into()));
             }
-            core.game_troll
-                .install(Arc::new(game_troll::platform::NativePlatform::new(
+            if !core
+                .game_troll
+                .install_native(Arc::new(game_troll::platform::NativePlatform::new(
                     app.handle().clone(),
-                )));
+                )))
+            {
+                app_log::warn(
+                    "Game Troll unavailable: could not register process-exit key release.",
+                );
+            }
             app.manage(core.clone());
             voice_scan::remove_old_models(&core.data_directory);
             updater::remove_old_installers();
@@ -370,9 +376,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to build Relay")
         .run(|app, event| {
-            if let tauri::RunEvent::Exit = event
-                && let Some(core) = app.try_state::<Arc<AppCore>>()
-            {
+            if let tauri::RunEvent::Exit = event {
+                game_troll::release_process_input();
+                let Some(core) = app.try_state::<Arc<AppCore>>() else {
+                    return;
+                };
                 core.game_troll.shutdown();
                 if let Some(saved) = core.poll.shutdown() {
                     let _ = tauri::async_runtime::block_on(async {
@@ -1371,7 +1379,12 @@ async fn tray_toggle_notification_widget_lock(
 
 #[tauri::command]
 fn tray_quit(app: AppHandle) {
-    app.exit(0);
+    exit_application(|| app.exit(0));
+}
+
+pub(crate) fn exit_application(quit: impl FnOnce()) {
+    game_troll::release_process_input();
+    quit();
 }
 
 /// WebView2 opens its profile before `setup` runs, so the panel preferences of

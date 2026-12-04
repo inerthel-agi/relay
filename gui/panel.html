@@ -694,9 +694,10 @@
                   <div id="troll-game-confirmation"></div>
                   <fieldset id="troll-bindings" disabled>
                     <legend data-i18n="trollBindings"></legend>
+                    <p class="section-copy" id="troll-layout-help" data-i18n="trollLayoutHelp"></p>
                     <label class="field"><span data-i18n="trollChoice"></span><select id="troll-binding-kind"></select></label>
-                    <label class="field"><span data-i18n="trollKey"></span><select id="troll-binding-key"></select></label>
-                    <fieldset><legend data-i18n="trollWeaponDigits"></legend><div class="section-actions troll-actions" id="troll-digits"></div></fieldset>
+                    <label class="field"><span data-i18n="trollKey"></span><select id="troll-binding-key" aria-describedby="troll-layout-help"></select></label>
+                    <fieldset aria-describedby="troll-layout-help"><legend data-i18n="trollWeaponDigits"></legend><div class="section-actions troll-actions" id="troll-digits"></div></fieldset>
                     <p class="section-copy" data-i18n="trollDistanceHelp"></p>
                     <label class="setting-row"><strong data-i18n="trollLookDistance"></strong><input id="troll-look-distance" type="number" min="-2000" max="2000" step="1" required></label>
                     <label class="setting-row"><strong data-i18n="trollTurnDistance"></strong><input id="troll-turn-distance" type="number" min="-2000" max="2000" step="1" required></label>
@@ -724,9 +725,10 @@
                   <label class="setting-row"><strong data-i18n="trollCloseChance"></strong><input id="troll-close-chance" type="number" min="0" max="1" step="any" required data-troll-field="rouletteClosePercent"></label>
                   <p class="section-copy" data-i18n="trollRouletteRules"></p>
                   <p class="section-copy" data-i18n="trollCloseRisk"></p>
-                  <p id="troll-roulette-visual-only" class="section-copy" data-i18n="trollRouletteVisualOnly" hidden></p>
+                  <p id="troll-roulette-input-notice" class="section-copy" data-i18n="trollRouletteInputUnavailable" hidden></p>
                 </div>
               </details>
+              <p class="section-copy" data-i18n="trollFocusGuard"></p>
               <p class="section-copy" data-i18n="trollSystemLimits"></p>
               <p class="section-copy" data-i18n="trollVisualLimits"></p>
               <div class="section-actions troll-actions">

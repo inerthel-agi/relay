@@ -1038,3 +1038,70 @@ async fn discord_ack_from_a_previous_arm_or_pause_generation_cannot_run_after_re
     }
     server.abort();
 }
+
+#[cfg(windows)]
+#[test]
+fn process_exit_probe_child() {
+    let Some(marker) = std::env::var_os("RELAY_UNIT_TROLL_EXIT_MARKER") else {
+        return;
+    };
+    struct ExitProbe(std::path::PathBuf);
+    impl Platform for ExitProbe {
+        fn foreground(&self) -> Option<Target> {
+            panic!("exit release should never request a window")
+        }
+        fn input_available(&self) -> bool {
+            panic!("exit release must not query an input desktop")
+        }
+        fn run<'a>(
+            &'a self,
+            _: &'a Target,
+            _: &'a Action,
+            _: watch::Receiver<bool>,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<(), &'static str>> {
+            panic!("exit release should never start an action")
+        }
+        fn stop(&self) {
+            panic!("the CRT callback must not touch the visual/event-loop shutdown path");
+        }
+        fn release_input(&self) {
+            std::fs::write(&self.0, b"released").unwrap();
+        }
+    }
+    assert!(register_exit_release(Arc::new(ExitProbe(marker.into()))));
+    if std::env::var_os("RELAY_UNIT_TROLL_EXPLICIT_EXIT").is_some() {
+        // This is the same exit entry point used by the tray and the updater.
+        crate::exit_application(|| std::process::exit(0));
+    }
+    // Return through the test harness and the CRT. Bare ExitProcess/forced
+    // termination bypasses CRT handlers on Windows.
+}
+
+#[cfg(windows)]
+#[test]
+fn ordinary_process_exit_runs_key_only_cleanup_without_tauri_or_tokio() {
+    let dir = tempfile::tempdir().unwrap();
+    for explicit in [false, true] {
+        let marker = dir
+            .path()
+            .join(if explicit { "explicit" } else { "returned" });
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "game_troll::tests::process_exit_probe_child",
+                "--nocapture",
+            ])
+            .env("RELAY_UNIT_TROLL_EXIT_MARKER", &marker)
+            .current_dir(dir.path());
+        if explicit {
+            child.env("RELAY_UNIT_TROLL_EXPLICIT_EXIT", "yes");
+        } else {
+            child.env_remove("RELAY_UNIT_TROLL_EXPLICIT_EXIT");
+        }
+        let result = child.output().unwrap();
+        assert!(result.status.success(), "{:?}", result.status);
+        assert_eq!(std::fs::read(marker).unwrap(), b"released");
+    }
+}

@@ -279,7 +279,7 @@ async fn soft_pause_invalidates_new_starts_while_panic_or_disabling_closes_disco
 fn guild_only_start_and_slash_choices_are_scoped_without_displacing_a_users_custom_command() {
     let mut cfg = AppConfig::default();
     let schema = |cfg: &AppConfig| {
-        serde_json::to_value(relay_command(cfg)).unwrap()["options"]
+        serde_json::to_value(relay_command(cfg, false)).unwrap()["options"]
             .as_array()
             .unwrap()
             .clone()

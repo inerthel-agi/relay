@@ -6,20 +6,20 @@ const test = require("node:test");
 const gui = name => fs.readFileSync(path.join(__dirname, "../gui", name), "utf8");
 
 async function fixture(kind, seconds, hidden = false) {
-  const calls = [], frames = [];
-  const surface = { hidden: true, className: "", children: [], append(node) { this.children.push(node); } };
+  const calls = [], frames = [], payloads = [];
+  const surface = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), hidden: true, className: "", children: [], append(node) { this.children.push(node); } };
   let now = 0;
   const window = {
     __RELAY_GAME_EFFECT__: {kind, seconds, language: "fr-FR"},
-    __TAURI__: {core: {invoke: async (name, args) => { calls.push([name, args.phase]); }}},
+    __TAURI__: {core: {invoke: async (name, args) => { calls.push([name, args.phase]); payloads.push(args); }}},
   };
-  const doc = {hidden, documentElement: {}, getElementById: () => surface, createElement: () => ({textContent: ""})};
+  const doc = {hidden, documentElement: {}, getElementById: () => surface, createElement: () => ({textContent: "", getBoundingClientRect: () => ({ left: 200, top: 240, right: 600, bottom: 360 })})};
   const source = gui("game-effect.mjs").replace(/^import .*?;\s*/, "");
   const context = vm.createContext({ window, document:doc, performance:{now:()=>now}, requestAnimationFrame:cb=>frames.push(cb),
     loadLanguage:async language=>{assert.equal(language,"fr");return {trollCountdown:"Fermeture dans {seconds} s",trollConnectionLost:"Connexion perdue"};}
   });
   await vm.runInContext("(async()=>{" + source + "})()", context);
-  return {window, surface, calls, frame(time) {now=time;for(const cb of frames.splice(0)) cb();}};
+  return {window, surface, calls, payloads, frame(time) {now=time;for(const cb of frames.splice(0)) cb();}};
 }
 
 test("the private countdown acknowledges a painted foreground frame, counts down and disappears by five seconds",async()=>{
@@ -51,4 +51,26 @@ test("ink, gentle emoji rain, and a silent localized connection alert stay insid
   assert.doesNotMatch(gui("game-effect.html")+gui("game-effect.mjs"),/<audio|new Audio|startDragging|SetForegroundWindow/i);
   const cap=JSON.parse(fs.readFileSync(path.join(__dirname,"../src-tauri/capabilities/game-effect.json"),"utf8"));
   assert.deepEqual(cap.windows,["game-effect-*"]);assert.deepEqual(cap.permissions,["allow-game-effect-ack"]);assert.equal(cap.remote,undefined);
+});
+
+test("a prepared countdown paints five before reveal, then grants five fresh seconds", async () => {
+  const page = await fixture("countdown", 5);
+  page.window.prepareRelayCountdown();
+  page.window.prepareRelayCountdown();
+  page.frame(16);
+  page.frame(32);
+  assert.deepEqual(page.calls, [["game_effect_ack", "ready"], ["game_effect_ack", "painted"]]);
+  assert.deepEqual(Array.from(page.payloads[1].bounds), [0.25, 0.4, 0.75, 0.6]);
+  page.frame(1500);
+  assert.equal(page.surface.children[0].textContent, "Fermeture dans 5 s");
+  page.window.beginRelayGameEffect();
+  page.frame(2501);
+  assert.equal(page.surface.children[0].textContent, "Fermeture dans 4 s");
+  for (const time of [2517, 2533, 3501, 3517, 3533, 4501, 4517, 4533, 5501, 5517, 5533]) page.frame(time);
+  assert.deepEqual(page.payloads.filter(p => p.phase === "tick").map(p => p.second), [4, 3, 2, 1]);
+  page.frame(6499);
+  assert.equal(page.surface.children[0].textContent, "Fermeture dans 1 s");
+  page.frame(6500);
+  assert.equal(page.surface.hidden, true);
+  assert.equal(page.payloads.filter(p => p.phase === "painted").length, 1, "one prepared frame belongs to this popup");
 });

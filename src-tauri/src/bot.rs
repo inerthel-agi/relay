@@ -344,19 +344,9 @@ impl EventHandler for Handler {
         warn_if_watched_channel_missing(&self.core).await;
         spawn_honeypot_notices(self.core.clone(), context.http.clone());
 
-        let result = {
-            let _sync = self.core.custom_command_sync.lock().await;
-            let latest = self.core.config.read().await.clone();
-            Command::set_global_commands(&context.http, featured::commands(&latest)).await
-        };
-        self.core
-            .set_alert(
-                "commandSchema",
-                result
-                    .err()
-                    .map(|error| format!("Command registration failed: {error}")),
-            )
-            .await;
+        let _sync = self.core.custom_command_sync.lock().await;
+        let latest = self.core.config.read().await.clone();
+        let _ = relay_commands::register_relay_commands(&self.core, &context.http, &latest).await;
     }
 
     async fn message(&self, context: Context, message: Message) {
@@ -604,6 +594,7 @@ pub async fn start_bot(core: Arc<AppCore>) -> Result<bool> {
                 }
             }
             _ = crate::channel_cleanup::run(status_core.clone(), cleanup_http, connected, requested) => {}
+            _ = relay_commands::restore_input_choices(&status_core, &monitor_http) => {}
             // Serenity can restart a runner after a missed heartbeat without dispatching a stage event.
             _ = async {
                 loop {

@@ -150,6 +150,34 @@ fn owns_name(cfg: &AppConfig) -> bool {
             .any(|c| c.enabled && c.name == "troll")
 }
 
+// Keep the ledger alive beyond Tauri's managed state. Both normal CRT return
+// and Relay's explicit GUI exits can release keys without an event loop.
+#[cfg(windows)]
+static EXIT_PLATFORM: OnceLock<Arc<dyn Platform>> = OnceLock::new();
+
+pub(crate) fn release_process_input() {
+    #[cfg(windows)]
+    if let Some(platform) = EXIT_PLATFORM.get() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| platform.release_input()));
+    }
+}
+
+#[cfg(windows)]
+fn register_exit_release(platform: Arc<dyn Platform>) -> bool {
+    extern "C" fn release() {
+        release_process_input();
+    }
+    unsafe extern "C" {
+        fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
+    }
+    if EXIT_PLATFORM.set(platform).is_err() {
+        return false;
+    }
+    // SAFETY: release has the CRT ABI, lives for the process lifetime, contains
+    // unwinds, and serializes cleanup against dispatch on the same ledger.
+    unsafe { atexit(release) == 0 }
+}
+
 impl Runtime {
     pub fn new(cfg: &AppConfig) -> Self {
         Self {
@@ -168,6 +196,14 @@ impl Runtime {
             platform: OnceLock::new(),
             clock: Instant::now(),
         }
+    }
+    pub fn install_native(&self, platform: Arc<dyn Platform>) -> bool {
+        #[cfg(windows)]
+        if !register_exit_release(platform.clone()) {
+            return false;
+        }
+        self.install(platform);
+        true
     }
     pub fn install(&self, platform: Arc<dyn Platform>) {
         let _ = self.platform.set(platform);
@@ -197,29 +233,25 @@ impl Runtime {
         self.native_name.load(Ordering::Acquire)
     }
 
-    fn status_locked(&self, s: &Session) -> Status {
+    fn status_locked(s: &Session, input_available: bool) -> Status {
         Status {
             armed: s.armed,
             busy: s.active.is_some() || s.stopping != 0,
-            input_available: self
-                .platform
-                .get()
-                .map_or(platform::INPUT_AVAILABLE, |p| p.input_available()),
+            input_available,
         }
     }
     pub fn status(&self) -> Status {
-        self.status_locked(&self.lock())
+        let input = self.platform.get().is_some_and(|p| p.input_available());
+        Self::status_locked(&self.lock(), input)
     }
 
-    fn cancel_locked(s: &mut Session) -> bool {
+    fn cancel_locked(s: &mut Session) {
         s.armed = false;
-        if let Some(active) = &s.active
-            && !active.cancel.send_replace(true)
-        {
-            s.stopping += 1;
-            return true;
+        if let Some(active) = &s.active {
+            active.cancel.send_replace(true);
         }
-        false
+        // A previous refused key-up can still be on the platform ledger after its lease ends.
+        s.stopping += 1;
     }
     fn stop_platform(&self) {
         // Window/key cleanup may run on another thread. Keep admission closed
@@ -230,14 +262,12 @@ impl Runtime {
         self.lock().stopping -= 1;
     }
     pub fn disarm(&self) {
-        let stop = {
+        {
             let mut s = self.lock();
             self.invalidate_admission();
-            Self::cancel_locked(&mut s)
-        };
-        if stop {
-            self.stop_platform();
+            Self::cancel_locked(&mut s);
         }
+        self.stop_platform();
     }
     pub fn set_soft_paused(&self, paused: bool) {
         let stop = {
@@ -273,37 +303,40 @@ impl Runtime {
         }
         // Repeat idempotent release even if another cancellation is still unwinding.
         if let Some(platform) = self.platform.get() {
+            platform.release_input();
             platform.stop();
         }
     }
     pub fn settings_changed(&self, cfg: &AppConfig) {
         self.native_name.store(owns_name(cfg), Ordering::Release);
-        let stop = {
+        {
             let mut s = self.lock();
             if s.settings == cfg.game_troll {
                 return;
             }
             self.invalidate_admission();
             s.settings.clone_from(&cfg.game_troll);
-            Self::cancel_locked(&mut s)
-        };
-        if stop {
-            self.stop_platform();
+            Self::cancel_locked(&mut s);
         }
+        self.stop_platform();
     }
     fn arm(&self, armed: bool, panic: impl FnOnce() -> bool) -> Result<Status, Error> {
         if !armed {
             self.disarm();
             return Ok(self.status());
         }
+        let capability = self
+            .platform
+            .get()
+            .map(|platform| platform.input_available());
         let mut s = self.lock();
         if s.closed || panic() {
             return Err("trollDisarmed".into());
         }
         let settings = &s.settings;
-        let platform = self.platform.get().ok_or("trollUnavailable")?;
-        if command_effects(settings, platform.input_available()).is_empty() {
-            if !platform.input_available()
+        let input = capability.ok_or("trollUnavailable")?;
+        if command_effects(settings, input).is_empty() {
+            if !input
                 && settings
                     .effects
                     .iter()
@@ -317,7 +350,7 @@ impl Runtime {
             self.invalidate_admission();
         }
         s.armed = true;
-        Ok(self.status_locked(&s))
+        Ok(Self::status_locked(&s, input))
     }
     fn reserve(
         &self,

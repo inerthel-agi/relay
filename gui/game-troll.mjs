@@ -95,8 +95,8 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     save.disabled = !edited || saving || stale;
     revert.disabled = !edited || saving;
     const unavailable = !available && trollCatalog[selectedEffect].control !== "visual";
-    $("#troll-kind-notice").hidden = !unavailable;
-    $("#troll-roulette-visual-only").hidden = available;
+    $("#troll-kind-notice").hidden = !status || !unavailable;
+    $("#troll-roulette-input-notice").hidden = status?.inputAvailable !== false;
     // An unavailable saved action can still be switched off.
     active.disabled = unavailable && !active.checked;
   }
@@ -142,7 +142,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
 
   function fillEffectChoices() {
     effect.replaceChildren(...Object.entries(trollCatalog).map(([id, item]) => {
-      const unavailable = item.control !== "visual" && status?.inputAvailable !== true;
+      const unavailable = item.control !== "visual" && status?.inputAvailable === false;
       return option(id, t(item.label) + (unavailable ? " · " + t("trollInputOff") : ""), item.label);
     }));
     effect.value = selectedEffect;
@@ -183,9 +183,10 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
   }
 
   function useStatus(value) {
+    const previousInput = status?.inputAvailable;
     status = typeof value?.armed === "boolean" && typeof value?.busy === "boolean" && typeof value?.inputAvailable === "boolean" ? value : null;
     const data = getBootstrap();
-    const changed = Boolean(data?.gameTrollStatus?.inputAvailable) !== Boolean(status?.inputAvailable);
+    const changed = previousInput !== status?.inputAvailable;
     if (data) data.gameTrollStatus = status;
     renderStatus();
     if (changed) { fillEffectChoices(); onConfigChanged(); }

@@ -366,7 +366,7 @@ fn formats_live_status_for_obs_and_windows_outputs() {
 
 #[test]
 fn clear_command_requires_a_bounded_message_count() {
-    let command = serde_json::to_value(relay_command(&AppConfig::default())).unwrap();
+    let command = serde_json::to_value(relay_command(&AppConfig::default(), false)).unwrap();
     let clear = command["options"]
         .as_array()
         .unwrap()
@@ -385,7 +385,7 @@ fn clear_command_requires_a_bounded_message_count() {
 
 #[test]
 fn nuke_command_requires_a_text_or_announcement_channel() {
-    let command = serde_json::to_value(relay_command(&AppConfig::default())).unwrap();
+    let command = serde_json::to_value(relay_command(&AppConfig::default(), false)).unwrap();
     let nuke = command["options"]
         .as_array()
         .unwrap()
@@ -486,7 +486,7 @@ fn custom_commands_share_the_relay_schema_without_a_global_admin_gate() {
         }],
         ..AppConfig::default()
     };
-    let command = serde_json::to_value(relay_command(&config)).unwrap();
+    let command = serde_json::to_value(relay_command(&config, false)).unwrap();
     assert!(command.get("default_member_permissions").is_none());
     assert!(
         command["options"]
@@ -499,7 +499,7 @@ fn custom_commands_share_the_relay_schema_without_a_global_admin_gate() {
 
 #[test]
 fn test_command_exposes_every_local_output() {
-    let command = serde_json::to_value(relay_command(&AppConfig::default())).unwrap();
+    let command = serde_json::to_value(relay_command(&AppConfig::default(), false)).unwrap();
     let test = command["options"]
         .as_array()
         .unwrap()

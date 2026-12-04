@@ -16,6 +16,11 @@ fn game() -> Target {
 }
 struct Fake {
     target: Mutex<Option<Target>>,
+    after_send: Mutex<Option<Option<Target>>>,
+    cancel_after_send: Mutex<Option<watch::Sender<bool>>>,
+    panic_on_check: AtomicBool,
+    panic_before_send: AtomicBool,
+    preflight: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     physically_down: Mutex<HashSet<Key>>,
     synthetic: Mutex<HashSet<Key>>,
     events: Mutex<Vec<Input>>,
@@ -27,6 +32,7 @@ struct Fake {
     cursor_y: AtomicI32,
     visual_open: AtomicBool,
     may_paint: AtomicBool,
+    countdown_attested: AtomicBool,
     paint_delay_ms: AtomicU64,
     dismissals: Mutex<Vec<u64>>,
 }
@@ -34,6 +40,11 @@ impl Fake {
     fn new() -> Self {
         Self {
             target: Mutex::new(Some(game())),
+            after_send: Mutex::new(None),
+            cancel_after_send: Mutex::new(None),
+            panic_on_check: AtomicBool::new(false),
+            panic_before_send: AtomicBool::new(false),
+            preflight: Mutex::new(None),
             physically_down: Mutex::new(HashSet::new()),
             synthetic: Mutex::new(HashSet::new()),
             events: Mutex::new(vec![]),
@@ -45,35 +56,14 @@ impl Fake {
             cursor_y: AtomicI32::new(3000),
             visual_open: AtomicBool::new(false),
             may_paint: AtomicBool::new(true),
+            countdown_attested: AtomicBool::new(true),
             paint_delay_ms: AtomicU64::new(0),
             dismissals: Mutex::new(vec![]),
         }
     }
 }
-impl Device for Fake {
-    fn foreground(&self) -> Option<Target> {
-        self.target.lock().unwrap().clone()
-    }
-    fn input_available(&self) -> bool {
-        self.available.load(Ordering::SeqCst)
-    }
-    fn down(&self, key: Key) -> Option<bool> {
-        self.readable.load(Ordering::SeqCst).then(|| {
-            self.physically_down.lock().unwrap().contains(&key)
-                || self.synthetic.lock().unwrap().contains(&key)
-        })
-    }
-    fn other_key_down(&self, owned: &[Key]) -> Option<bool> {
-        self.readable.load(Ordering::SeqCst).then(|| {
-            self.physically_down
-                .lock()
-                .unwrap()
-                .iter()
-                .chain(self.synthetic.lock().unwrap().iter())
-                .any(|key| !owned.contains(key))
-        })
-    }
-    fn send(&self, events: &[Input]) -> usize {
+impl Fake {
+    fn accept(&self, events: &[Input]) -> usize {
         let accepted = self
             .acceptance
             .lock()
@@ -98,6 +88,76 @@ impl Device for Fake {
             }
         }
         accepted
+    }
+}
+impl Device for Fake {
+    fn foreground(&self) -> Option<Target> {
+        self.target.lock().unwrap().clone()
+    }
+    fn input_available(&self) -> bool {
+        self.available.load(Ordering::SeqCst)
+    }
+    fn down(&self, key: Key) -> Option<bool> {
+        assert!(
+            !self.panic_on_check.swap(false, Ordering::SeqCst),
+            "simulated key-state panic"
+        );
+        self.readable.load(Ordering::SeqCst).then(|| {
+            self.physically_down.lock().unwrap().contains(&key)
+                || self.synthetic.lock().unwrap().contains(&key)
+        })
+    }
+    fn other_key_down(&self, owned: &[Key]) -> Option<bool> {
+        self.readable.load(Ordering::SeqCst).then(|| {
+            self.physically_down
+                .lock()
+                .unwrap()
+                .iter()
+                .chain(self.synthetic.lock().unwrap().iter())
+                .any(|key| !owned.contains(key))
+        })
+    }
+    fn send(
+        &self,
+        target: &Target,
+        events: &[Input],
+        _owned: &[Key],
+        active: &dyn Fn() -> bool,
+    ) -> Dispatch {
+        if self.foreground().as_ref() != Some(target) {
+            return Dispatch {
+                accepted: 0,
+                target_unchanged: false,
+            };
+        }
+        let preflight = self.preflight.lock().unwrap().take();
+        if let Some(preflight) = preflight {
+            preflight();
+        }
+        if !active() {
+            return Dispatch {
+                accepted: 0,
+                target_unchanged: true,
+            };
+        }
+        assert!(
+            !self.panic_before_send.swap(false, Ordering::SeqCst),
+            "simulated panic in pre-send validation"
+        );
+        let accepted = self.accept(events);
+        if let Some(cancel) = self.cancel_after_send.lock().unwrap().take() {
+            cancel.send_replace(true);
+        }
+        if let Some(next) = self.after_send.lock().unwrap().take() {
+            *self.target.lock().unwrap() = next;
+        }
+        Dispatch {
+            accepted,
+            target_unchanged: self.foreground().as_ref() == Some(target),
+        }
+    }
+    fn release(&self, keys: &[Key]) -> usize {
+        self.accept(&keys.iter().copied().map(Input::Up).collect::<Vec<_>>())
     }
     fn pointer_allows(&self, target: &Target, x: i32, y: i32) -> bool {
         self.foreground().as_ref() == Some(target)
@@ -128,6 +188,15 @@ impl Device for Fake {
                 Ok(Instant::now())
             }
         })
+    }
+    fn countdown_complete(
+        &self,
+        _id: u64,
+        _target: &Target,
+        _start: Instant,
+        _duration: Duration,
+    ) -> bool {
+        self.countdown_attested.load(Ordering::Acquire)
     }
     fn still_showing(&self, _: u64, _: &Target) -> bool {
         self.visual_open.load(Ordering::SeqCst)
@@ -168,6 +237,13 @@ async fn until(test: impl Fn() -> bool) {
     })
     .await
     .unwrap();
+}
+fn open_gate(cancel: &watch::Receiver<bool>) -> DispatchGate<'_> {
+    DispatchGate {
+        cancel,
+        deadline: Instant::now() + Duration::from_secs(1),
+        close: None,
+    }
 }
 fn logged(r: &Runner<Fake>) -> Vec<Input> {
     r.device.events.lock().unwrap().clone()
@@ -695,5 +771,401 @@ async fn a_delayed_countdown_paint_cannot_extend_the_cap_or_authorize_a_close() 
     );
     assert!(!r.device.visual_open.load(Ordering::SeqCst));
     assert!(r.run(&game(), &Action::CloseGame, rx, "en").await.is_err());
+    assert!(logged(&r).is_empty());
+}
+
+#[tokio::test]
+async fn every_accepted_close_prefix_is_folded_before_post_send_focus_loss_releases_it() {
+    let chord = [
+        Input::Down(Key::Alt),
+        Input::Down(Key::F4),
+        Input::Up(Key::F4),
+        Input::Up(Key::Alt),
+    ];
+    for accepted in 0..=chord.len() {
+        let r = runner();
+        let (_tx, rx) = watch::channel(false);
+        r.state().close_permit = Some(r.close_proof(&game(), &rx));
+        r.device.acceptance.lock().unwrap().push_back(accepted);
+        let mut other = game();
+        other.started += 1;
+        *r.device.after_send.lock().unwrap() = Some(Some(other));
+        assert_eq!(
+            r.run(&game(), &Action::CloseGame, rx, "en").await,
+            Err("trollForeground")
+        );
+        let mut expected = chord[..accepted].to_vec();
+        if accepted == 2 {
+            expected.push(Input::Up(Key::F4));
+        }
+        if (1..=3).contains(&accepted) {
+            expected.push(Input::Up(Key::Alt));
+        }
+        assert_eq!(logged(&r), expected, "accepted prefix {accepted}");
+        assert!(r.device.synthetic.lock().unwrap().is_empty());
+        assert!(r.state().keys.is_empty());
+        assert!(r.state().close_permit.is_none());
+        r.stop();
+        assert_eq!(logged(&r), expected);
+    }
+}
+
+#[tokio::test]
+async fn lost_post_send_identity_releases_earlier_owned_keys_and_never_continues_at_new_focus() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    let held = Key::Character(b'W');
+    let partial = Key::Character(b'A');
+    r.state().current = Some(41);
+    r.dispatch(41, &game(), &[Input::Down(held)], open_gate(&rx))
+        .unwrap();
+    r.device.acceptance.lock().unwrap().push_back(1);
+    *r.device.after_send.lock().unwrap() = Some(None);
+    assert_eq!(
+        r.dispatch(
+            41,
+            &game(),
+            &[Input::Down(partial), Input::Up(partial)],
+            open_gate(&rx)
+        ),
+        Err("trollForeground")
+    );
+    assert_eq!(
+        logged(&r),
+        [
+            Input::Down(held),
+            Input::Down(partial),
+            Input::Up(partial),
+            Input::Up(held)
+        ]
+    );
+    assert!(r.device.synthetic.lock().unwrap().is_empty());
+    assert_eq!(
+        r.dispatch(41, &game(), &[Input::Move(2, 0)], open_gate(&rx)),
+        Err("trollCancelled")
+    );
+    assert_eq!(logged(&r).len(), 4);
+}
+
+#[test]
+fn exit_release_is_synchronous_and_retries_only_the_still_owned_keys_even_without_focus() {
+    let r = runner();
+    r.state().keys.extend([Key::Alt, Key::F4]);
+    r.device
+        .synthetic
+        .lock()
+        .unwrap()
+        .extend([Key::Alt, Key::F4]);
+    r.device.physically_down.lock().unwrap().insert(Key::Shift);
+    r.device.acceptance.lock().unwrap().extend([0, 1, 1]);
+    r.device.available.store(false, Ordering::SeqCst);
+    r.device.readable.store(false, Ordering::SeqCst);
+    *r.device.target.lock().unwrap() = None;
+    r.release_input();
+    r.release_input();
+    r.stop();
+    assert_eq!(logged(&r), [Input::Up(Key::Alt), Input::Up(Key::F4)]);
+    assert!(r.state().keys.is_empty());
+    assert!(r.device.synthetic.lock().unwrap().is_empty());
+    assert!(
+        r.device
+            .physically_down
+            .lock()
+            .unwrap()
+            .contains(&Key::Shift)
+    );
+    assert!(r.device.dismissals.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_rust_panic_with_an_outstanding_key_unwinds_through_cleanup() {
+    let key = Key::Character(b'W');
+    for under_ledger_lock in [false, true] {
+        let r = runner();
+        let (_tx, job) = start(
+            &r,
+            Action::Dance {
+                key: "W".into(),
+                seconds: 1,
+            },
+        );
+        until(|| !logged(&r).is_empty()).await;
+        if under_ledger_lock {
+            r.device.panic_before_send.store(true, Ordering::SeqCst);
+        } else {
+            r.device.panic_on_check.store(true, Ordering::SeqCst);
+        }
+        assert!(job.await.unwrap_err().is_panic());
+        assert_eq!(r.state.is_poisoned(), under_ledger_lock);
+        assert_eq!(logged(&r), [Input::Down(key), Input::Up(key)]);
+        assert!(r.state().keys.is_empty());
+        r.stop();
+        assert_eq!(logged(&r).len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_delivered_tap_with_post_send_focus_loss_neither_charges_nor_announces() {
+    use crate::{
+        game_troll::{
+            Actor, Choice, Error,
+            platform::Platform,
+            settings::{Effect, Game, Kind, Settings},
+        },
+        model::AuthorIdentity,
+        state::AppCore,
+    };
+    struct Adapter(Arc<Runner<Fake>>);
+    impl Platform for Adapter {
+        fn foreground(&self) -> Option<Target> {
+            self.0.foreground()
+        }
+        fn input_available(&self) -> bool {
+            true
+        }
+        fn started(&self) -> bool {
+            self.0.started()
+        }
+        fn run<'a>(
+            &'a self,
+            t: &'a Target,
+            a: &'a Action,
+            c: watch::Receiver<bool>,
+            lang: &'a str,
+        ) -> BoxFuture<'a, Result<(), &'static str>> {
+            self.0.run(t, a, c, lang)
+        }
+        fn stop(&self) {
+            self.0.stop();
+        }
+        fn release_input(&self) {
+            self.0.release_input();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("fictional-game.exe");
+    std::fs::write(&exe, b"fixture").unwrap();
+    let core = AppCore::load(dir.path().join("config.json")).unwrap();
+    let channel = "100000000000001144";
+    let role = "100000000000001133";
+    let profile = Game {
+        executable: exe.to_string_lossy().to_string(),
+        bindings: std::collections::BTreeMap::from([(Kind::Jump, "A".into())]),
+        ..Default::default()
+    };
+    core.update_config(|cfg| {
+        cfg.game_troll = Settings {
+            enabled: true,
+            allowed_channel_ids: vec![channel.into()],
+            allowed_role_ids: vec![role.into()],
+            games: vec![profile],
+            effects: vec![Effect {
+                kind: Kind::Jump,
+                enabled: true,
+                name: "Jump".into(),
+                duration_seconds: 1,
+                cooldown_seconds: 120,
+            }],
+            ..Default::default()
+        }
+    })
+    .await
+    .unwrap();
+    let r = runner();
+    let actual = Target {
+        exe: std::fs::canonicalize(&exe).unwrap(),
+        ..game()
+    };
+    *r.device.target.lock().unwrap() = Some(actual.clone());
+    core.game_troll.install(Arc::new(Adapter(r.clone())));
+    core.game_troll.arm(true, || false).unwrap();
+    let actor = || Actor {
+        id: 45,
+        channel: channel.into(),
+        roles: vec![role.into()],
+        staff: Some(false),
+        identity: AuthorIdentity {
+            username: "Viewer".into(),
+            display_avatar_url: String::new(),
+        },
+    };
+    let mut output = core.relay_tx.subscribe();
+    *r.device.after_send.lock().unwrap() = Some(None);
+    r.device.acceptance.lock().unwrap().push_back(1);
+    assert!(matches!(
+        crate::game_troll::trigger(
+            &core,
+            actor(),
+            Some(Choice::Named(Kind::Jump)),
+            core.game_troll.received()
+        )
+        .await,
+        Err(Error::Key("trollForeground"))
+    ));
+    assert_eq!(
+        logged(&r),
+        [
+            Input::Down(Key::Character(b'A')),
+            Input::Up(Key::Character(b'A'))
+        ]
+    );
+    assert!(output.try_recv().is_err());
+    *r.device.target.lock().unwrap() = Some(actual);
+    crate::game_troll::trigger(
+        &core,
+        actor(),
+        Some(Choice::Named(Kind::Jump)),
+        core.game_troll.received(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        output.try_recv(),
+        Ok(crate::model::RelayEvent::Notification(_))
+    ));
+    assert!(matches!(
+        crate::game_troll::trigger(
+            &core,
+            actor(),
+            Some(Choice::Named(Kind::Jump)),
+            core.game_troll.received()
+        )
+        .await,
+        Err(Error::Cooldown(_))
+    ));
+    let (_cancel, rx) = watch::channel(false);
+    r.device.acceptance.lock().unwrap().extend([1, 0, 0, 0]);
+    assert!(
+        r.run(
+            &r.foreground().unwrap(),
+            &Action::Tap { key: "W".into() },
+            rx,
+            "en"
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(r.state().keys, [Key::Character(b'W')]);
+    assert!(!core.game_troll.status().busy);
+    *r.device.target.lock().unwrap() = None;
+    core.set_outputs_paused(true).await;
+    assert!(
+        r.state().keys.is_empty(),
+        "Panic retries a refused release without an active lease"
+    );
+    assert_eq!(logged(&r).last(), Some(&Input::Up(Key::Character(b'W'))));
+    let before = logged(&r).len();
+    core.game_troll.disarm();
+    assert_eq!(logged(&r).len(), before);
+}
+
+#[tokio::test]
+async fn cancellation_inside_dispatch_accounts_for_the_partial_prefix_before_cleanup() {
+    let r = runner();
+    let (cancel, rx) = watch::channel(false);
+    *r.device.cancel_after_send.lock().unwrap() = Some(cancel);
+    r.device.acceptance.lock().unwrap().push_back(1);
+    assert_eq!(
+        r.run(&game(), &Action::Tap { key: "A".into() }, rx, "en")
+            .await,
+        Err("trollCancelled")
+    );
+    assert_eq!(
+        logged(&r),
+        [
+            Input::Down(Key::Character(b'A')),
+            Input::Up(Key::Character(b'A'))
+        ]
+    );
+    assert!(r.state().keys.is_empty());
+}
+
+#[tokio::test]
+async fn a_native_preflight_past_its_absolute_cue_budget_sends_nothing() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    r.state().current = Some(27);
+    *r.device.preflight.lock().unwrap() =
+        Some(Box::new(|| std::thread::sleep(Duration::from_millis(70))));
+    let gate = DispatchGate {
+        cancel: &rx,
+        deadline: Instant::now() + Duration::from_millis(40),
+        close: None,
+    };
+    assert_eq!(
+        r.dispatch(27, &game(), &[Input::Move(1, 0)], gate),
+        Err("trollCancelled")
+    );
+    assert!(logged(&r).is_empty());
+    assert!(r.state().keys.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn away_and_back_during_the_final_close_preflight_burns_the_live_one_use_proof() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    let proof = r.close_proof(&game(), &rx);
+    let watched = Arc::downgrade(&proof.valid);
+    r.state().close_permit = Some(proof);
+    let (entered, preparing) = tokio::sync::oneshot::channel();
+    let (resume, go) = std::sync::mpsc::channel();
+    *r.device.preflight.lock().unwrap() = Some(Box::new(move || {
+        entered.send(()).unwrap();
+        go.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+    }));
+    let request = tokio::spawn({
+        let r = r.clone();
+        async move { r.run(&game(), &Action::CloseGame, rx, "en").await }
+    });
+    tokio::time::timeout(Duration::from_secs(1), preparing)
+        .await
+        .unwrap()
+        .unwrap();
+    *r.device.target.lock().unwrap() = None;
+    until(|| {
+        watched
+            .upgrade()
+            .is_some_and(|valid| !valid.load(Ordering::SeqCst))
+    })
+    .await;
+    *r.device.target.lock().unwrap() = Some(game());
+    resume.send(()).unwrap();
+    assert_eq!(request.await.unwrap(), Err("trollCancelled"));
+    assert!(logged(&r).is_empty());
+    assert!(r.state().close_permit.is_none());
+}
+
+#[tokio::test]
+async fn close_proof_expiring_in_native_preflight_is_refused_even_when_foreground_matches() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    let mut proof = r.close_proof(&game(), &rx);
+    proof.until = Instant::now() + Duration::from_millis(40);
+    r.state().close_permit = Some(proof);
+    *r.device.preflight.lock().unwrap() =
+        Some(Box::new(|| std::thread::sleep(Duration::from_millis(70))));
+    assert_eq!(
+        r.run(&game(), &Action::CloseGame, rx, "en").await,
+        Err("trollCancelled")
+    );
+    assert!(logged(&r).is_empty());
+    assert!(r.state().close_permit.is_none());
+}
+
+#[tokio::test]
+async fn a_full_timer_without_native_countdown_attestation_cannot_issue_the_close_proof() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    r.device.countdown_attested.store(false, Ordering::Release);
+    assert_eq!(
+        r.run(&game(), &Action::CloseCountdown, rx.clone(), "en")
+            .await,
+        Err("trollUnavailable")
+    );
+    assert!(r.state().close_permit.is_none());
+    assert_eq!(
+        r.run(&game(), &Action::CloseGame, rx, "en").await,
+        Err("trollCancelled")
+    );
     assert!(logged(&r).is_empty());
 }

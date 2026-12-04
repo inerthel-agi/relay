@@ -11,9 +11,20 @@ use tokio::sync::watch;
 mod executor;
 pub(crate) mod visual;
 #[cfg(windows)]
+mod windows_input;
+#[cfg(windows)]
 mod windows_target;
 
-pub(crate) const INPUT_AVAILABLE: bool = false;
+pub(crate) fn input_available() -> bool {
+    #[cfg(all(windows, not(test)))]
+    {
+        windows_input::capable()
+    }
+    #[cfg(any(not(windows), test))]
+    {
+        false
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Target {
@@ -48,6 +59,10 @@ pub(crate) trait Platform: Send + Sync {
         language: &'a str,
     ) -> BoxFuture<'a, Result<(), &'static str>>;
     fn stop(&self);
+    /// Process-exit/panic cleanup does not require the desktop, a window or an async runtime.
+    fn release_input(&self) {
+        self.stop();
+    }
 }
 
 fn browser_host(value: &str) -> bool {
@@ -212,12 +227,13 @@ fn forbidden_product(value: &str) -> bool {
 fn forbidden_class(class: &str) -> bool {
     let name = class.to_ascii_lowercase();
     browser_host(&name)
-        || name.starts_with("chrome_widgetwin")
+        || name.starts_with("chrome_")
         || name.starts_with("mozilla")
         || name.starts_with("cef-")
         || matches!(
             name.as_str(),
             "cabinetwclass"
+                | "internet explorer_server"
                 | "explorewclass"
                 | "progman"
                 | "workerw"
@@ -333,7 +349,7 @@ impl Platform for NativePlatform {
         self.0.foreground()
     }
     fn input_available(&self) -> bool {
-        INPUT_AVAILABLE
+        input_available()
     }
     fn started(&self) -> bool {
         self.0.started()
@@ -352,6 +368,9 @@ impl Platform for NativePlatform {
     }
     fn stop(&self) {
         self.0.stop();
+    }
+    fn release_input(&self) {
+        self.0.release_input();
     }
 }
 
@@ -377,7 +396,7 @@ impl executor::Device for NativeDevice {
                     ok
                 }
             };
-            allowed.then_some(target)
+            (allowed && windows_target::current_window(&target)).then_some(target)
         }
         #[cfg(not(windows))]
         {
@@ -385,23 +404,67 @@ impl executor::Device for NativeDevice {
         }
     }
     fn input_available(&self) -> bool {
-        INPUT_AVAILABLE
+        input_available()
     }
-    fn down(&self, _: executor::Key) -> Option<bool> {
-        None
+    fn down(&self, key: executor::Key) -> Option<bool> {
+        #[cfg(all(windows, not(test)))]
+        {
+            windows_input::down(key)
+        }
+        #[cfg(any(not(windows), test))]
+        {
+            let _ = key;
+            None
+        }
     }
-    fn other_key_down(&self, _: &[executor::Key]) -> Option<bool> {
-        None
+    fn other_key_down(&self, owned: &[executor::Key]) -> Option<bool> {
+        #[cfg(all(windows, not(test)))]
+        {
+            windows_input::other_down(owned)
+        }
+        #[cfg(any(not(windows), test))]
+        {
+            let _ = owned;
+            None
+        }
     }
-    fn send(&self, _: &[executor::Input]) -> usize {
-        0
+    fn send(
+        &self,
+        target: &Target,
+        events: &[executor::Input],
+        owned: &[executor::Key],
+        active: &dyn Fn() -> bool,
+    ) -> executor::Dispatch {
+        #[cfg(all(windows, not(test)))]
+        {
+            windows_input::send(self, target, events, owned, active)
+        }
+        #[cfg(any(not(windows), test))]
+        {
+            let _ = (target, events, owned, active);
+            executor::Dispatch {
+                accepted: 0,
+                target_unchanged: false,
+            }
+        }
+    }
+    fn release(&self, keys: &[executor::Key]) -> usize {
+        #[cfg(all(windows, not(test)))]
+        {
+            windows_input::release(keys)
+        }
+        #[cfg(any(not(windows), test))]
+        {
+            let _ = keys;
+            0
+        }
     }
     fn pointer_allows(&self, target: &Target, dx: i32, dy: i32) -> bool {
-        #[cfg(windows)]
+        #[cfg(all(windows, not(test)))]
         {
             windows_target::pointer_allows(target, dx, dy)
         }
-        #[cfg(not(windows))]
+        #[cfg(any(not(windows), test))]
         {
             let _ = (target, dx, dy);
             false
@@ -422,6 +485,15 @@ impl executor::Device for NativeDevice {
     }
     fn still_showing(&self, id: u64, target: &Target) -> bool {
         visual::still_showing(&self.app, id, target)
+    }
+    fn countdown_complete(
+        &self,
+        id: u64,
+        target: &Target,
+        start: tokio::time::Instant,
+        duration: std::time::Duration,
+    ) -> bool {
+        visual::countdown_complete(id, target, start, duration)
     }
     fn dismiss(&self, id: u64) {
         visual::dismiss(&self.app, id);

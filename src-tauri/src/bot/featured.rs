@@ -13,8 +13,8 @@ enum Outcome {
     Refused,
 }
 
-pub(super) fn commands(config: &AppConfig) -> Vec<CreateCommand> {
-    let mut list = vec![relay_command(config)];
+pub(super) fn commands(config: &AppConfig, input_available: bool) -> Vec<CreateCommand> {
+    let mut list = vec![relay_command(config, input_available)];
     if config.live_comfort.featured_message_enabled {
         let mut command = CreateCommand::new(name())
             .kind(CommandType::Message)
@@ -194,9 +194,9 @@ mod tests {
     #[test]
     fn context_command_and_role_policy_are_opt_in_and_guild_only() {
         let mut cfg = AppConfig::default();
-        assert_eq!(commands(&cfg).len(), 1);
+        assert_eq!(commands(&cfg, false).len(), 1);
         cfg.live_comfort.featured_message_enabled = true;
-        let cmds = commands(&cfg);
+        let cmds = commands(&cfg, false);
         let wire = serde_json::to_value(&cmds[1]).unwrap();
         assert_eq!(wire["type"], 3);
         assert_eq!(wire["contexts"], serde_json::json!([0]));

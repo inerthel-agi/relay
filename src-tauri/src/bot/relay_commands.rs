@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn relay_command(config: &AppConfig) -> CreateCommand {
+pub(super) fn relay_command(config: &AppConfig, input_available: bool) -> CreateCommand {
     let mut command = CreateCommand::new("relay")
         .description("Configure the local OBS media relay")
         .add_option(
@@ -139,7 +139,7 @@ pub(super) fn relay_command(config: &AppConfig) -> CreateCommand {
             .add_sub_option(choice),
         );
     }
-    if let Some(troll) = super::game_troll::option(&config.game_troll) {
+    if let Some(troll) = super::game_troll::option(&config.game_troll, input_available) {
         command = command.add_option(troll);
     }
     if config.screen.poll_enabled {
@@ -155,15 +155,22 @@ pub(super) fn relay_command(config: &AppConfig) -> CreateCommand {
     command
 }
 
-pub async fn sync_relay_command_schema(core: &Arc<AppCore>, config: &AppConfig) -> Result<()> {
-    let http = core
-        .discord_http()
-        .await
-        .context("the Discord bot is not running")?;
-    if !core.bot_status.read().await.connected {
-        bail!("the Discord bot is not connected");
-    }
-    let result = Command::set_global_commands(&http, super::featured::commands(config)).await;
+pub(super) async fn register_relay_commands(
+    core: &AppCore,
+    http: &Http,
+    config: &AppConfig,
+) -> Result<()> {
+    let input = config.game_troll.enabled && core.game_troll.status().input_available;
+    publish_relay_schema(core, http, config, input).await
+}
+
+async fn publish_relay_schema(
+    core: &AppCore,
+    http: &Http,
+    config: &AppConfig,
+    input: bool,
+) -> Result<()> {
+    let result = Command::set_global_commands(http, super::featured::commands(config, input)).await;
     core.set_alert(
         "commandSchema",
         result
@@ -173,6 +180,48 @@ pub async fn sync_relay_command_schema(core: &Arc<AppCore>, config: &AppConfig) 
     )
     .await;
     result.context("failed to synchronize the Relay command schema")?;
+    core.deferred_troll_schema
+        .send_replace(config.game_troll.omits_input_choices(input));
+    Ok(())
+}
+
+pub async fn sync_relay_command_schema(core: &Arc<AppCore>, config: &AppConfig) -> Result<()> {
+    let http = core
+        .discord_http()
+        .await
+        .context("the Discord bot is not running")?;
+    if !core.bot_status.read().await.connected {
+        bail!("the Discord bot is not connected");
+    }
+    register_relay_commands(core, &http, config).await
+}
+
+/// A protected foreground at registration can omit physical choices for every
+/// viewer. Retry only an incomplete schema, independently of gateway liveness.
+pub(super) async fn restore_input_choices(core: &AppCore, http: &Http) {
+    let mut pending = core.deferred_troll_schema.subscribe();
+    while pending.wait_for(|&omitted| omitted).await.is_ok() {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        if *pending.borrow() && core.bot_status.read().await.connected {
+            let _ = restore_input_choices_if_ready(core, http, || {
+                core.game_troll.status().input_available
+            })
+            .await;
+        }
+    }
+}
+
+async fn restore_input_choices_if_ready(
+    core: &AppCore,
+    http: &Http,
+    available: impl FnOnce() -> bool,
+) -> Result<()> {
+    let _sync = core.custom_command_sync.lock().await;
+    let omitted = *core.deferred_troll_schema.borrow();
+    if omitted && available() {
+        let config = core.config.read().await.clone();
+        publish_relay_schema(core, http, &config, true).await?;
+    }
     Ok(())
 }
 
@@ -1211,4 +1260,96 @@ pub(super) fn connection_details(config: &AppConfig) -> String {
 
 pub(super) fn overlay_url(config: &AppConfig) -> String {
     crate::widget::obs_visual_url(config.port)
+}
+
+#[cfg(test)]
+mod input_schema_tests {
+    use super::*;
+    use crate::game_troll::settings::{Effect, Game, Kind};
+    use axum::{Json, Router};
+    use serde_json::Value;
+
+    #[tokio::test]
+    async fn a_temporarily_restricted_registration_restores_the_configured_choices_once() {
+        let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let server = Router::new().fallback(move |Json(body): Json<Value>| {
+            let seen = seen.clone();
+            async move {
+                seen.send(body).unwrap();
+                Json(Vec::<Value>::new())
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let http = serenity::http::HttpBuilder::new("local-fixture")
+            .application_id(serenity::all::ApplicationId::new(72))
+            .ratelimiter_disabled(true)
+            .proxy(format!("http://127.0.0.1:{port}"))
+            .build();
+        let directory = tempfile::tempdir().unwrap();
+        let core = AppCore::load(directory.path().join("config.json")).unwrap();
+        let config = {
+            let mut cfg = core.config.write().await;
+            let settings = &mut cfg.game_troll;
+            settings.enabled = true;
+            settings
+                .allowed_channel_ids
+                .push("100000000000000001".into());
+            settings.allowed_role_ids.push("100000000000000002".into());
+            let mut game = Game {
+                executable: r"C:\Games\Example.exe".into(),
+                ..Game::default()
+            };
+            game.bindings.insert(Kind::Jump, "Space".into());
+            settings.games.push(game);
+            settings.effects.push(Effect {
+                kind: Kind::Jump,
+                name: "Jump".into(),
+                enabled: true,
+                duration_seconds: 1,
+                cooldown_seconds: 10,
+            });
+            cfg.clone()
+        };
+
+        publish_relay_schema(&core, &http, &config, false)
+            .await
+            .unwrap();
+        let limited = requests.try_recv().unwrap();
+        assert!(
+            !limited[0]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["name"] == "troll")
+        );
+        assert!(*core.deferred_troll_schema.borrow());
+        restore_input_choices_if_ready(&core, &http, || false)
+            .await
+            .unwrap();
+        assert!(requests.try_recv().is_err());
+
+        core.config.write().await.game_troll.effects[0].name = "New jump".into();
+        restore_input_choices_if_ready(&core, &http, || true)
+            .await
+            .unwrap();
+        let restored = requests.try_recv().unwrap();
+        let troll = restored[0]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "troll")
+            .unwrap();
+        let choices = troll["options"][0]["choices"].as_array().unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0]["value"], "jump");
+        assert_eq!(choices[0]["name"], "New jump");
+        assert!(!*core.deferred_troll_schema.borrow());
+        restore_input_choices_if_ready(&core, &http, || panic!("schema already complete"))
+            .await
+            .unwrap();
+        assert!(requests.try_recv().is_err());
+        task.abort();
+    }
 }

@@ -4,11 +4,7 @@ use crate::{
     poll::label,
 };
 
-pub(super) fn option(settings: &Settings) -> Option<CreateCommandOption> {
-    option_for(settings, crate::game_troll::platform::INPUT_AVAILABLE)
-}
-
-fn option_for(settings: &Settings, input: bool) -> Option<CreateCommandOption> {
+pub(super) fn option(settings: &Settings, input: bool) -> Option<CreateCommandOption> {
     let effects = crate::game_troll::command_effects(settings, input);
     if effects.is_empty() {
         return None;
@@ -124,7 +120,7 @@ mod tests {
     #[test]
     fn schema_never_allows_free_text_or_an_unnamed_close_and_preserves_a_legacy_custom_command() {
         let mut cfg = AppConfig::default();
-        assert!(option(&cfg.game_troll).is_none());
+        assert!(option(&cfg.game_troll, false).is_none());
         cfg.game_troll.allowed_channel_ids = vec!["100000000000001144".into()];
         cfg.game_troll.allowed_role_ids = vec!["100000000000001133".into()];
         let mut game = crate::game_troll::settings::Game {
@@ -136,7 +132,7 @@ mod tests {
         cfg.game_troll.enabled = true;
         cfg.game_troll.roulette_enabled = true;
         assert!(
-            option(&cfg.game_troll).is_none(),
+            option(&cfg.game_troll, false).is_none(),
             "no enabled effect must not produce an unrestricted string option"
         );
         cfg.game_troll.effects = vec![
@@ -156,7 +152,7 @@ mod tests {
             },
         ];
         cfg.game_troll.roulette_name = "Wheel of surprises".into();
-        let value = serde_json::to_value(option(&cfg.game_troll).unwrap()).unwrap();
+        let value = serde_json::to_value(option(&cfg.game_troll, false).unwrap()).unwrap();
         let choices = value["options"][0]["choices"].as_array().unwrap();
         assert_eq!(choices.len(), 2);
         assert_eq!(
@@ -168,12 +164,12 @@ mod tests {
             (Some("Wheel of surprises"), Some("roulette"))
         );
         cfg.game_troll.roulette_enabled = false;
-        assert_eq!(serde_json::to_value(option(&cfg.game_troll).unwrap()).unwrap()["options"][0]["choices"].as_array().unwrap().len(),1);
+        assert_eq!(serde_json::to_value(option(&cfg.game_troll, false).unwrap()).unwrap()["options"][0]["choices"].as_array().unwrap().len(),1);
         cfg.game_troll.effects[0].enabled = false;
         cfg.game_troll.effects[1].enabled = true;
         cfg.game_troll.roulette_enabled = true;
-        assert!(option_for(&cfg.game_troll, false).is_none());
-        let available = serde_json::to_value(option_for(&cfg.game_troll, true).unwrap()).unwrap();
+        assert!(option(&cfg.game_troll, false).is_none());
+        let available = serde_json::to_value(option(&cfg.game_troll, true).unwrap()).unwrap();
         assert_eq!(available["options"][0]["choices"][0]["value"], "jump");
         cfg.game_troll.enabled = false;
         cfg.custom_commands

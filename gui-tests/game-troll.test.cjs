@@ -56,23 +56,33 @@ test("Game Troll is reachable from Live and Features; every catalogue, warning a
   assert.equal(cardStates(boot).gameTroll, "setupTodo");
   boot.config.gameTroll = readyProfile("ink");
   assert.equal(cardStates(boot).gameTroll, "stateOn");
+  boot.config.gameTroll = readyProfile("jump");
+  boot.config.gameTroll.games[0].bindings.jump = "Space";
+  boot.gameTrollStatus.inputAvailable = true;
+  assert.equal(cardStates(boot).gameTroll, "stateOn");
   assert.equal(pageMetadata.gameTroll.parent, "features");
   assert.ok(html.includes('data-go-to-page="gameTroll"'));
   for (const route of ["trollGames", "trollAccessSettings", "trollEffects", "trollRouletteSettings", "trollLive"]) {
     assert.ok(html.includes('id="' + pageMetadata[route].target + '"'));
     assert.ok(html.includes('data-setting-route="' + route + '"'));
   }
+  for (const key of ["trollFocusGuard", "trollLayoutHelp", "trollRouletteInputUnavailable"]) {
+    assert.ok(html.includes('data-i18n="' + key + '"'));
+  }
+  assert.match(html, /id="troll-binding-key" aria-describedby="troll-layout-help"/);
   for (const lang of Object.values(translations)) {
     for (const a of Object.values(trollCatalog)) assert.ok(lang[a.label]);
-    for (const key of ["trollGameRisk", "trollCloseRisk", "trollSystemLimits", "trollVisualLimits", "trollNoInput"]) assert.ok(lang[key]);
+    for (const key of ["trollGameRisk", "trollCloseRisk", "trollSystemLimits", "trollVisualLimits", "trollNoInput", "trollFocusGuard", "trollRouletteInputUnavailable"]) assert.ok(lang[key]);
+    assert.match(lang.trollLayoutHelp, /QWERTY/);
+    assert.match(lang.trollLayoutHelp, /AZERTY/);
     assert.ok(lang.trollCountdown.includes("{seconds}"));
     assert.ok(lang.trollDone.includes("{time}"));
     assert.deepEqual(lang.trollAnnouncement.match(/\{\w+\}/g), ["{effect}"]);
   }
 });
 
-test("local arming, stopping and Panic use volatile state and keep unsaved owner edits", async () => {
-  const nodes = new Map(), calls = [];
+function simulatedPanel(t, boot, invoke) {
+  const nodes = new Map();
   function element() {
     return {
       dataset: {}, listeners: {}, children: [], value: "", checked: false, disabled: false,
@@ -85,45 +95,127 @@ test("local arming, stopping and Panic use volatile state and keep unsaved owner
   }
   function $(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }
   const enabled = $("#troll-enabled"); enabled.type = "checkbox"; enabled.dataset.trollField = "enabled";
+  const previous = global.document;
+  global.document = { createElement: element };
+  t.after(() => {
+    if (previous === undefined) delete global.document;
+    else global.document = previous;
+  });
+  const ui = initializeGameTroll({ $, $$: () => [enabled], t: key => key, getBootstrap: () => boot, visible: () => true,
+    invoke, setSaveState(el, state) { el.dataset.state = state; }, onConfigChanged() {} });
+  return { $, enabled, ui };
+}
+
+test("local arming, stopping and Panic use volatile state and keep unsaved owner edits", async t => {
+  const calls = [];
   const boot = { config: { gameTroll: readyProfile("ink") }, bot: { connected: false } };
   let armed = false, delayedArm = null;
-  const previous = global.document; global.document = { createElement: element };
-  try {
-    const ui = initializeGameTroll({ $, $$: () => [enabled], t: key => key, getBootstrap: () => boot, visible: () => true,
-      invoke: async (name, args) => {
-        calls.push([name, args]);
-        if (name === "set_game_troll_armed") {
-          armed = args.armed;
-          if (armed && delayedArm) return delayedArm;
-        }
-        return { armed, busy: false, inputAvailable: false };
-      }, setSaveState(el, state) { el.dataset.state = state; }, onConfigChanged() {} });
-    ui.apply(boot.config.gameTroll);
-    await ui.refresh();
-    assert.equal($("#troll-capability").textContent, "trollNoInput");
-    assert.equal($("#troll-arm").disabled, false);
-    $("#troll-arm").listeners.click();
-    await new Promise(setImmediate);
-    assert.deepEqual(calls.at(-1), ["set_game_troll_armed", { armed: true }]);
-    assert.equal($("#troll-live-state").textContent, "trollArmed");
-    $("#troll-stop").listeners.click();
-    await new Promise(setImmediate);
-    assert.deepEqual(calls.at(-1), ["set_game_troll_armed", { armed: false }]);
-    assert.equal($("#troll-live-state").textContent, "trollDisarmed");
-    enabled.checked = false; enabled.listeners.change();
-    assert.equal(ui.dirty(), true);
-    assert.equal($("#troll-arm").disabled, true);
-    ui.apply({ ...boot.config.gameTroll, rouletteName: "Owned" });
-    assert.equal($("#troll-save").disabled, true);
-    $("#troll-revert").listeners.click();
-    assert.equal(ui.dirty(), false);
-    let resolveArm;
-    delayedArm = new Promise(resolve => { resolveArm = resolve; });
-    $("#troll-arm").listeners.click();
-    ui.panic();
-    resolveArm({ armed: true, busy: false, inputAvailable: false });
-    await new Promise(setImmediate);
-    assert.equal($("#troll-live-state").textContent, "trollDisarmed");
-    assert.ok(!Object.hasOwn(boot.config.gameTroll, "armed"));
-  } finally { if (previous === undefined) delete global.document; else global.document = previous; }
+  const { $, enabled, ui } = simulatedPanel(t, boot, async (name, args) => {
+    calls.push([name, args]);
+    if (name === "set_game_troll_armed") {
+      armed = args.armed;
+      if (armed && delayedArm) return delayedArm;
+    }
+    return { armed, busy: false, inputAvailable: false };
+  });
+  ui.apply(boot.config.gameTroll);
+  await ui.refresh();
+  assert.equal($("#troll-capability").textContent, "trollNoInput");
+  assert.equal($("#troll-arm").disabled, false);
+  $("#troll-arm").listeners.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.at(-1), ["set_game_troll_armed", { armed: true }]);
+  assert.equal($("#troll-live-state").textContent, "trollArmed");
+  $("#troll-stop").listeners.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.at(-1), ["set_game_troll_armed", { armed: false }]);
+  assert.equal($("#troll-live-state").textContent, "trollDisarmed");
+  enabled.checked = false; enabled.listeners.change();
+  assert.equal(ui.dirty(), true);
+  assert.equal($("#troll-arm").disabled, true);
+  ui.apply({ ...boot.config.gameTroll, rouletteName: "Owned" });
+  assert.equal($("#troll-save").disabled, true);
+  $("#troll-revert").listeners.click();
+  assert.equal(ui.dirty(), false);
+  let resolveArm;
+  delayedArm = new Promise(resolve => { resolveArm = resolve; });
+  $("#troll-arm").listeners.click();
+  ui.panic();
+  resolveArm({ armed: true, busy: false, inputAvailable: false });
+  await new Promise(setImmediate);
+  assert.equal($("#troll-live-state").textContent, "trollDisarmed");
+  assert.ok(!Object.hasOwn(boot.config.gameTroll, "armed"));
+});
+
+test("physical actions and roulette reflect the backend capability without dispatching input", async t => {
+  const profile = readyProfile("jump");
+  profile.games[0].bindings.jump = "Space";
+  const boot = { config: { gameTroll: profile } };
+  let inputAvailable = true;
+  const { $, ui } = simulatedPanel(t, boot, async name => {
+    assert.equal(name, "get_game_troll_status");
+    return { armed: false, busy: false, inputAvailable };
+  });
+  ui.apply(profile);
+  assert.equal($("#troll-arm").disabled, true);
+  assert.equal($("#troll-capability").textContent, "trollStatusUnknown");
+  assert.equal($("#troll-roulette-input-notice").hidden, true);
+
+  const effect = $("#troll-effect");
+  function checkChoices(blocked) {
+    for (const item of effect.children) {
+      const expected = blocked && trollCatalog[item.value].control !== "visual";
+      assert.equal(item.textContent.includes("trollInputOff"), expected, item.value);
+    }
+  }
+
+  await ui.refresh();
+  assert.equal($("#troll-arm").disabled, false);
+  assert.equal($("#troll-capability").hidden, true);
+  checkChoices(false);
+  for (const kind of ["forward", "shake"]) {
+    effect.value = kind; effect.listeners.change();
+    assert.equal($("#troll-effect-enabled").disabled, false, kind);
+    assert.equal($("#troll-kind-notice").hidden, true, kind);
+  }
+  assert.equal($("#troll-roulette-input-notice").hidden, true);
+
+  inputAvailable = false;
+  await ui.refresh();
+  assert.equal($("#troll-arm").disabled, true);
+  assert.equal($("#troll-capability").hidden, false);
+  assert.equal($("#troll-capability").textContent, "trollNoInput");
+  assert.equal($("#troll-kind-notice").hidden, false);
+  assert.equal($("#troll-effect-enabled").disabled, true);
+  assert.equal($("#troll-roulette-input-notice").hidden, false);
+  checkChoices(true);
+  effect.value = "ink"; effect.listeners.change();
+  assert.equal($("#troll-effect-enabled").disabled, false);
+  assert.equal($("#troll-kind-notice").hidden, true);
+
+  inputAvailable = true;
+  await ui.refresh();
+  assert.equal($("#troll-arm").disabled, false);
+  assert.equal($("#troll-roulette-input-notice").hidden, true);
+  checkChoices(false);
+});
+
+test("the pre-picker warning explains online-game prohibitions, account risk and a per-game decision in every locale", () => {
+  const required = {
+    en: ["online games", "prohibit", "account", "each game"], de: ["Online-Spiele", "verbieten", "Konto", "jedes Spiel"],
+    es: ["juegos en línea", "prohíben", "cuenta", "cada juego"], fr: ["jeux en ligne", "interdisent", "compte", "chaque jeu"],
+    id: ["gim daring", "melarang", "akun", "setiap gim"], it: ["giochi online", "vietano", "account", "ogni gioco"],
+    ja: ["オンラインゲーム", "禁止", "アカウント", "ゲームごと"], ko: ["온라인 게임", "금지", "계정", "게임마다"],
+    pl: ["gry online", "zabraniają", "konto", "każdej gry"], pt: ["jogos online", "proíbem", "conta", "cada jogo"],
+    ru: ["онлайн-игры", "запрещают", "учётную запись", "каждой игры"], tr: ["çevrimiçi oyunlar", "yasaklar", "hesabına", "her oyun"],
+    zh: ["在线游戏", "禁止", "账号", "每个游戏"],
+  };
+  assert.deepEqual(Object.keys(required).sort(), Object.keys(translations).sort());
+  for (const [locale, fragments] of Object.entries(required)) {
+    for (const fragment of fragments) assert.ok(translations[locale].trollGameRisk.includes(fragment), locale + ": " + fragment);
+    if (locale !== "en") {
+      assert.notEqual(translations[locale].trollFocusGuard, translations.en.trollFocusGuard);
+      assert.notEqual(translations[locale].trollSystemLimits, translations.en.trollSystemLimits);
+    }
+  }
 });

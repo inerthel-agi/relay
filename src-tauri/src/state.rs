@@ -142,6 +142,7 @@ pub struct AppCore {
     /// Connect) would otherwise leave two gateway connections relaying twice.
     pub bot_start: Mutex<()>,
     pub custom_command_sync: Mutex<()>,
+    pub(crate) deferred_troll_schema: tokio::sync::watch::Sender<bool>,
     pub custom_command_confirmations: Mutex<CustomCommandConfirmations>,
     pub server_runtime: Mutex<Option<ServerRuntime>>,
     pub startup_obs_port: tokio::sync::watch::Sender<Option<u16>>,
@@ -256,6 +257,7 @@ impl AppCore {
             bot_runtime: Mutex::new(None),
             bot_start: Mutex::new(()),
             custom_command_sync: Mutex::new(()),
+            deferred_troll_schema: tokio::sync::watch::Sender::new(false),
             custom_command_confirmations: Mutex::new(CustomCommandConfirmations::default()),
             server_runtime: Mutex::new(None),
             startup_obs_port: tokio::sync::watch::Sender::new(None),

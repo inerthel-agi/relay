@@ -10,7 +10,7 @@ use std::{
 };
 use tokio::{sync::watch, time::Instant};
 
-const CHECK_EVERY: Duration = Duration::from_millis(20);
+pub(super) const CHECK_EVERY: Duration = Duration::from_millis(20);
 const MAX_ACTION: Duration = Duration::from_secs(5);
 fn configured_duration(action: &Action) -> Result<Duration, &'static str> {
     use Action::*;
@@ -32,7 +32,7 @@ fn configured_duration(action: &Action) -> Result<Duration, &'static str> {
         .ok_or("trollInputUnavailable")
 }
 
-fn safe_distance(value: i32) -> bool {
+pub(super) fn safe_distance(value: i32) -> bool {
     value != 0 && (-2000..=2000).contains(&value)
 }
 
@@ -111,13 +111,28 @@ impl Drop for HardTimer {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Dispatch {
+    pub accepted: usize,
+    /// False when either check of the complete foreground identity failed.
+    pub target_unchanged: bool,
+}
+
 pub(super) trait Device: Send + Sync {
     fn foreground(&self) -> Option<Target>;
     fn input_available(&self) -> bool;
     fn down(&self, key: Key) -> Option<bool>;
     fn other_key_down(&self, owned: &[Key]) -> Option<bool>;
-    /// Return the number of records accepted from the beginning of this batch.
-    fn send(&self, events: &[Input]) -> usize;
+    /// Once the syscall returns, its accepted prefix must survive even a failed post-check.
+    fn send(
+        &self,
+        target: &Target,
+        events: &[Input],
+        owned: &[Key],
+        active: &dyn Fn() -> bool,
+    ) -> Dispatch;
+    /// Cleanup accepts only key-ups for entries that the runner owns.
+    fn release(&self, keys: &[Key]) -> usize;
     fn pointer_allows(&self, target: &Target, dx: i32, dy: i32) -> bool;
     fn present<'a>(
         &'a self,
@@ -129,6 +144,16 @@ pub(super) trait Device: Send + Sync {
         reveal: Reveal,
     ) -> BoxFuture<'a, Result<Instant, &'static str>>;
     fn still_showing(&self, id: u64, target: &Target) -> bool;
+    /// Native countdowns must attest the exact window and full presentation interval.
+    fn countdown_complete(
+        &self,
+        _id: u64,
+        _target: &Target,
+        _start: Instant,
+        _duration: Duration,
+    ) -> bool {
+        cfg!(test)
+    }
     fn dismiss(&self, id: u64);
 }
 
@@ -274,17 +299,45 @@ struct CloseProof {
     valid: Arc<AtomicBool>,
 }
 
+impl CloseProof {
+    fn permits(&self, target: &Target, cancel: &watch::Receiver<bool>) -> bool {
+        &self.target == target
+            && Instant::now() < self.until
+            && self.valid.load(Ordering::SeqCst)
+            && self.cancel.same_channel(cancel)
+            && !*self.cancel.borrow()
+            && matches!(self.cancel.has_changed(), Ok(false))
+    }
+}
+
+struct DispatchGate<'a> {
+    cancel: &'a watch::Receiver<bool>,
+    deadline: Instant,
+    close: Option<&'a CloseProof>,
+}
+impl DispatchGate<'_> {
+    fn open(&self, target: &Target) -> bool {
+        Instant::now() < self.deadline
+            && !*self.cancel.borrow()
+            && matches!(self.cancel.has_changed(), Ok(false))
+            && self
+                .close
+                .is_none_or(|proof| proof.permits(target, self.cancel))
+    }
+}
+
 #[derive(Default)]
 struct Activity {
+    exiting: bool,
     current: Option<u64>,
     guarding_input: bool,
-    started: bool,
     keys: Vec<Key>,
     close_permit: Option<CloseProof>,
 }
 pub(super) struct Runner<D: Device> {
     device: Arc<D>,
     state: Mutex<Activity>,
+    started: AtomicBool,
 }
 struct Cleanup<'a, D: Device + 'static> {
     runner: &'a Runner<D>,
@@ -301,6 +354,7 @@ impl<D: Device + 'static> Runner<D> {
         Self {
             device: Arc::new(device),
             state: Mutex::new(Activity::default()),
+            started: AtomicBool::new(false),
         }
     }
     pub fn foreground(&self) -> Option<Target> {
@@ -312,7 +366,7 @@ impl<D: Device + 'static> Runner<D> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub fn started(&self) -> bool {
-        self.state().started
+        self.started.load(Ordering::Acquire)
     }
 
     fn submitting(&self) -> Option<CloseProof> {
@@ -320,7 +374,7 @@ impl<D: Device + 'static> Runner<D> {
         if state.current.is_some() {
             return None;
         }
-        state.started = false;
+        self.started.store(false, Ordering::Release);
         state.close_permit.take()
     }
 
@@ -330,6 +384,9 @@ impl<D: Device + 'static> Runner<D> {
             .all(|&key| owned.contains(&key) || self.device.down(key) == Some(false))
     }
     pub fn eligible(&self, target: &Target, action: &Action) -> Result<(), &'static str> {
+        if self.state().exiting {
+            return Err("trollCancelled");
+        }
         configured_duration(action)?;
         match action {
             Action::Look { dy } if !safe_distance(*dy) => return Err("trollInputUnavailable"),
@@ -386,22 +443,35 @@ impl<D: Device + 'static> Runner<D> {
     }
 
     fn release(&self, state: &mut Activity) {
-        // Keep failed releases on the ledger. Panic/exit can retry; no other action may start.
+        // Try every owned key, even if a different release fails. Keep any
+        // unconfirmed key for the next stop/exit retry. This path does not allocate.
         for _ in 0..3 {
             if state.keys.is_empty() {
-                return;
+                break;
             }
-            let releases: Vec<_> = state.keys.iter().rev().copied().map(Input::Up).collect();
-            let count = self.device.send(&releases).min(releases.len());
-            state.keys.truncate(state.keys.len() - count);
+            for index in (0..state.keys.len()).rev() {
+                let key = state.keys[index];
+                if self.device.release(std::slice::from_ref(&key)) == 1 {
+                    state.keys.remove(index);
+                }
+            }
         }
+    }
+
+    /// Synchronous final cleanup. Does not touch windows, spawn tasks or require a runtime.
+    pub fn release_input(&self) {
+        let mut state = self.state();
+        state.exiting = true;
+        self.started.store(false, Ordering::Release);
+        state.close_permit = None;
+        self.release(&mut state);
     }
 
     pub fn stop(&self) {
         let id = {
             let mut state = self.state();
             state.close_permit = None;
-            state.started = false;
+            self.started.store(false, Ordering::Release);
             self.release(&mut state);
             state.current.take()
         };
@@ -455,7 +525,7 @@ impl<D: Device + 'static> Runner<D> {
             self.release(&mut state);
             state.current = None;
             let clean = state.keys.is_empty();
-            if clean {
+            if clean && !state.exiting {
                 state.close_permit = close
                     .filter(|(_, cancel)| !*cancel.borrow() && cancel.has_changed().is_ok())
                     .map(|(target, cancel)| self.close_proof(target, cancel));
@@ -477,18 +547,23 @@ impl<D: Device + 'static> Runner<D> {
         cancel: &watch::Receiver<bool>,
         visual: bool,
     ) -> Result<(), &'static str> {
-        {
+        let owned = {
             let state = self.state();
-            if *cancel.borrow() || cancel.has_changed().is_err() || state.current != Some(id) {
+            if state.exiting
+                || *cancel.borrow()
+                || cancel.has_changed().is_err()
+                || state.current != Some(id)
+            {
                 return Err("trollCancelled");
             }
-            if state.guarding_input
-                && (!self.modifiers_clear(&state.keys)
-                    || (state.keys.iter().any(|key| MODIFIERS.contains(key))
-                        && self.device.other_key_down(&state.keys) != Some(false)))
-            {
-                return Err("trollInputUnavailable");
-            }
+            state.guarding_input.then(|| state.keys.clone())
+        };
+        if let Some(keys) = owned
+            && (!self.modifiers_clear(&keys)
+                || (keys.iter().any(|key| MODIFIERS.contains(key))
+                    && self.device.other_key_down(&keys) != Some(false)))
+        {
+            return Err("trollInputUnavailable");
         }
         if self.foreground().as_ref() != Some(target) {
             return Err("trollForeground");
@@ -526,29 +601,100 @@ impl<D: Device + 'static> Runner<D> {
         id: u64,
         target: &Target,
         events: &[Input],
-        cancel: &watch::Receiver<bool>,
+        gate: DispatchGate<'_>,
     ) -> Result<(), &'static str> {
+        let active = || gate.open(target);
+        let (owned, can_prepare) = {
+            let state = self.state();
+            if state.current != Some(id) {
+                return Err("trollCancelled");
+            }
+            (state.keys.clone(), !state.exiting && active())
+        };
+        let checked = if can_prepare {
+            self.check_batch(target, events, &owned)
+        } else {
+            Err("trollCancelled")
+        };
+        // Only the guarded syscall and its receipt must be serialized with Panic/exit.
         let mut state = self.state();
-        if state.current != Some(id) || *cancel.borrow() {
+        if state.current != Some(id) {
             return Err("trollCancelled");
         }
-        if !self.device.input_available() {
-            return Err("trollInputUnavailable");
+        let result = checked.and_then(|()| {
+            if state.exiting || state.keys != owned || !active() {
+                return Err("trollCancelled");
+            }
+            // No allocation or fallible work may separate delivery from recording its receipt.
+            state
+                .keys
+                .try_reserve(
+                    events
+                        .iter()
+                        .filter(|e| matches!(e, Input::Down(_)))
+                        .count(),
+                )
+                .map_err(|_| "trollInputUnavailable")?;
+            let sent = self.device.send(target, events, &owned, &active);
+            for event in events.iter().take(sent.accepted) {
+                match *event {
+                    Input::Down(key) => state.keys.push(key),
+                    Input::Up(key) => state.keys.retain(|&owned| owned != key),
+                    _ => {}
+                }
+            }
+            if sent.accepted != 0 {
+                self.started.store(true, Ordering::Release);
+            }
+            if !sent.target_unchanged {
+                return Err("trollForeground");
+            }
+            if !active() {
+                return Err("trollCancelled");
+            }
+            if sent.accepted != events.len() {
+                return Err("trollInputUnavailable");
+            }
+            Ok(())
+        });
+        if result.is_err() {
+            state.current = None;
+            state.close_permit = None;
+            self.release(&mut state);
         }
-        if !self.modifiers_clear(&state.keys) {
+        result
+    }
+
+    fn check_batch(
+        &self,
+        target: &Target,
+        events: &[Input],
+        owned: &[Key],
+    ) -> Result<(), &'static str> {
+        if !self.device.input_available() || !self.modifiers_clear(owned) {
             return Err("trollInputUnavailable");
         }
         if events
             .iter()
             .any(|event| matches!(event,Input::Down(key) if MODIFIERS.contains(key)))
-            && self.device.other_key_down(&state.keys) != Some(false)
+            && self.device.other_key_down(owned) != Some(false)
         {
             return Err("trollInputUnavailable");
         }
+        let mut expected = owned.to_vec();
         for event in events {
             match *event {
-                Input::Down(k) if state.keys.contains(&k) || self.device.down(k) != Some(false) => {
-                    return Err("trollInputUnavailable");
+                Input::Down(k) => {
+                    if expected.contains(&k) || self.device.down(k) != Some(false) {
+                        return Err("trollInputUnavailable");
+                    }
+                    expected.push(k);
+                }
+                Input::Up(k) => {
+                    let Some(index) = expected.iter().position(|&held| held == k) else {
+                        return Err("trollInputUnavailable");
+                    };
+                    expected.remove(index);
                 }
                 Input::Move(x, y) if !self.device.pointer_allows(target, x, y) => {
                     return Err("trollForeground");
@@ -561,20 +707,6 @@ impl<D: Device + 'static> Runner<D> {
         }
         if self.foreground().as_ref() != Some(target) {
             return Err("trollForeground");
-        }
-        let accepted = self.device.send(events).min(events.len());
-        if accepted > 0 {
-            state.started = true;
-        }
-        for event in &events[..accepted] {
-            match *event {
-                Input::Down(key) => state.keys.push(key),
-                Input::Up(key) => state.keys.retain(|&owned| owned != key),
-                _ => {}
-            }
-        }
-        if accepted != events.len() {
-            return Err("trollInputUnavailable");
         }
         Ok(())
     }
@@ -598,12 +730,14 @@ impl<D: Device + 'static> Runner<D> {
         language: &str,
         permit: Option<CloseProof>,
     ) -> Result<(), &'static str> {
+        let start = Instant::now();
+        let close = permit.filter(|_| matches!(action, Action::CloseGame));
         self.eligible(target, action)?;
         let plan = Plan::for_action(action)?;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.state();
-            if *cancel.borrow() || cancel.has_changed().is_err() {
+            if state.exiting || *cancel.borrow() || cancel.has_changed().is_err() {
                 return Err("trollCancelled");
             }
             if state.current.is_some() {
@@ -616,19 +750,14 @@ impl<D: Device + 'static> Runner<D> {
                 }
             }
             if matches!(action, Action::CloseGame)
-                && !permit.is_some_and(|proof| {
-                    &proof.target == target
-                        && Instant::now() < proof.until
-                        && proof.valid.load(Ordering::SeqCst)
-                        && proof.cancel.same_channel(&cancel)
-                        && !*proof.cancel.borrow()
-                        && matches!(proof.cancel.has_changed(), Ok(false))
-                })
+                && !close
+                    .as_ref()
+                    .is_some_and(|proof| proof.permits(target, &cancel))
             {
                 return Err("trollCancelled");
             }
             state.current = Some(id);
-            state.started = false;
+            self.started.store(false, Ordering::Release);
             state.guarding_input = action.is_input() || matches!(action, Action::CloseCountdown);
         }
         let _cleanup = Cleanup { runner: self, id };
@@ -640,7 +769,6 @@ impl<D: Device + 'static> Runner<D> {
                 matches!(action, Action::CloseCountdown).then_some((target, &cancel)),
             );
         }
-        let start = Instant::now();
         for cue in plan.cues {
             self.wait(
                 id,
@@ -650,14 +778,22 @@ impl<D: Device + 'static> Runner<D> {
                 false,
             )
             .await?;
-            // A sleeping PC must not replay all missed inputs in a burst.
-            if !plan.duration.is_zero()
-                && (start.elapsed() >= plan.duration
-                    || start.elapsed() > Duration::from_millis(cue.ms + 150))
-            {
-                return Err("trollCancelled");
-            }
-            self.dispatch(id, target, &cue.events, &cancel)?;
+            // Check the budget again at the actual syscall: desktop preflight can stall.
+            let deadline = if plan.duration.is_zero() {
+                start + MAX_ACTION
+            } else {
+                (start + plan.duration).min(start + Duration::from_millis(cue.ms + 150))
+            };
+            self.dispatch(
+                id,
+                target,
+                &cue.events,
+                DispatchGate {
+                    cancel: &cancel,
+                    deadline,
+                    close: close.as_ref(),
+                },
+            )?;
         }
         if !plan.duration.is_zero() {
             self.wait(
@@ -717,11 +853,11 @@ impl<D: Device + 'static> Runner<D> {
             return Err("trollUnavailable");
         }
         {
-            let mut state = self.state();
-            if state.current != Some(id) || *cancel.borrow() {
+            let state = self.state();
+            if state.exiting || state.current != Some(id) || *cancel.borrow() {
                 return Err("trollCancelled");
             }
-            state.started = true;
+            self.started.store(true, Ordering::Release);
         }
         loop {
             self.alive(id, target, cancel, false)?;
@@ -737,7 +873,9 @@ impl<D: Device + 'static> Runner<D> {
         }
         self.alive(id, target, cancel, false)?;
         // An ACK that arrives after reveal cannot prove five full visible seconds before the hard hide.
-        if kind == visual::Kind::Countdown && confirmed > start {
+        if kind == visual::Kind::Countdown
+            && (confirmed > start || !self.device.countdown_complete(id, target, start, duration))
+        {
             return Err("trollUnavailable");
         }
         Ok(())

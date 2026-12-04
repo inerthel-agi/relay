@@ -51,6 +51,10 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+fn ordinary_token(elevated: Option<u32>, ui_access: Option<u32>) -> bool {
+    elevated == Some(0) && ui_access == Some(0)
+}
+
 fn ordinary_integrity(process: HANDLE) -> Option<u32> {
     const TOKEN_QUERY: u32 = 0x8;
     const TOKEN_ELEVATION_CLASS: u32 = 20;
@@ -62,10 +66,10 @@ fn ordinary_integrity(process: HANDLE) -> Option<u32> {
         return None;
     }
     let token = unsafe { OwnedHandle::from_raw_handle(raw) };
-    for class in [TOKEN_ELEVATION_CLASS, TOKEN_UI_ACCESS_CLASS] {
+    let flag = |class| {
         let mut value = 0u32;
         let mut written = 0;
-        if unsafe {
+        let ok = unsafe {
             GetTokenInformation(
                 token.as_raw_handle(),
                 class,
@@ -73,12 +77,11 @@ fn ordinary_integrity(process: HANDLE) -> Option<u32> {
                 4,
                 &mut written,
             )
-        } == 0
-            || written != 4
-            || value != 0
-        {
-            return None;
-        }
+        };
+        (ok != 0 && written == 4).then_some(value)
+    };
+    if !ordinary_token(flag(TOKEN_ELEVATION_CLASS), flag(TOKEN_UI_ACCESS_CLASS)) {
+        return None;
     }
     // TOKEN_MANDATORY_LABEL starts with a pointer to a SID inside this same buffer.
     let mut label = [0usize; 32];
@@ -296,6 +299,79 @@ pub(super) fn hwnd(target: &Target) -> HWND {
     HWND(target.hwnd as *mut c_void)
 }
 
+fn ordinary_pair(relay: Option<u32>, foreground: Option<u32>) -> bool {
+    matches!((relay,foreground),(Some(own),Some(other)) if own<=0x2000 && other<=own)
+}
+
+struct ForegroundProcess {
+    pid: u32,
+    thread: u32,
+    started: u64,
+    process: OwnedHandle,
+}
+
+fn foreground_process(window: HWND) -> Option<ForegroundProcess> {
+    if window.0.is_null() {
+        return None;
+    }
+    unsafe {
+        let mut pid = 0;
+        let thread = GetWindowThreadProcessId(window, Some(&mut pid));
+        if thread == 0 || pid == 0 {
+            return None;
+        }
+        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let process = OwnedHandle::from_raw_handle(raw.0);
+        let handle = HANDLE(process.as_raw_handle());
+        if !ordinary_pair(
+            ordinary_integrity(GetCurrentProcess()),
+            ordinary_integrity(handle),
+        ) {
+            return None;
+        }
+        let (mut birth, mut exit, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        GetProcessTimes(handle, &mut birth, &mut exit, &mut kernel, &mut user).ok()?;
+        let started = (u64::from(birth.dwHighDateTime) << 32) | u64::from(birth.dwLowDateTime);
+        if started == 0 {
+            return None;
+        }
+        Some(ForegroundProcess {
+            pid,
+            thread,
+            started,
+            process,
+        })
+    }
+}
+
+// Capability can be evaluated while the panel is in front. Authorization to target a
+// game is a separate, stricter check in foreground().
+#[cfg(not(test))]
+pub(super) fn ordinary_input_foreground() -> Option<(isize, u32, u32, u64)> {
+    unsafe {
+        let window = GetForegroundWindow();
+        let process = foreground_process(window)?;
+        let mut pid = 0;
+        if GetForegroundWindow() != window
+            || GetWindowThreadProcessId(window, Some(&mut pid)) != process.thread
+            || pid != process.pid
+        {
+            return None;
+        }
+        Some((
+            window.0 as isize,
+            process.pid,
+            process.thread,
+            process.started,
+        ))
+    }
+}
+
 pub(super) fn foreground() -> Option<Target> {
     // All process handles are query-only. No memory read, focus change, input hook or injection.
     unsafe {
@@ -312,37 +388,16 @@ pub(super) fn foreground() -> Option<Target> {
         if cloak != 0 {
             return None;
         }
-        let mut class = [0u16; 256];
-        let n = GetClassNameW(w, &mut class);
-        if n <= 0
-            || n as usize >= class.len() - 1
-            || forbidden_class(&String::from_utf16(&class[..n as usize]).ok()?)
-        {
+        if forbidden_class(&window_class(w)?) {
             return None;
         }
-        let mut pid = 0;
-        if GetWindowThreadProcessId(w, Some(&mut pid)) == 0 || pid == 0 || pid == std::process::id()
-        {
+        let process = foreground_process(w)?;
+        let pid = process.pid;
+        let started = process.started;
+        if pid == std::process::id() {
             return None;
         }
-        let own_integrity = ordinary_integrity(GetCurrentProcess())?;
-        let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let process = OwnedHandle::from_raw_handle(raw.0);
-        let handle = HANDLE(process.as_raw_handle());
-        if ordinary_integrity(handle)? > own_integrity {
-            return None;
-        }
-        let (mut birth, mut exit, mut kernel, mut user) = (
-            FILETIME::default(),
-            FILETIME::default(),
-            FILETIME::default(),
-            FILETIME::default(),
-        );
-        GetProcessTimes(handle, &mut birth, &mut exit, &mut kernel, &mut user).ok()?;
-        let started = (u64::from(birth.dwHighDateTime) << 32) | u64::from(birth.dwLowDateTime);
-        if started == 0 {
-            return None;
-        }
+        let handle = HANDLE(process.process.as_raw_handle());
         let mut name = vec![0u16; 32768];
         let mut len = name.len() as u32;
         QueryFullProcessImageNameW(
@@ -355,7 +410,7 @@ pub(super) fn foreground() -> Option<Target> {
         let exe = executable_path(Path::new(&OsString::from_wide(name.get(..len as usize)?)))?;
         let mut last_pid = 0;
         if GetForegroundWindow() != w
-            || GetWindowThreadProcessId(w, Some(&mut last_pid)) == 0
+            || GetWindowThreadProcessId(w, Some(&mut last_pid)) != process.thread
             || last_pid != pid
         {
             return None;
@@ -366,6 +421,170 @@ pub(super) fn foreground() -> Option<Target> {
             started,
             exe,
         })
+    }
+}
+
+pub(super) fn current_window(target: &Target) -> bool {
+    let mut pid = 0;
+    unsafe {
+        GetForegroundWindow() == hwnd(target)
+            && GetWindowThreadProcessId(hwnd(target), Some(&mut pid)) != 0
+            && pid == target.pid
+    }
+}
+
+// A top-level game HWND is insufficient: Windows delivers keys to its focused child and
+// may route mouse input through capture. Read the foreground input queue without joining it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct InputRoute {
+    focus: isize,
+    pub(super) focus_thread: u32,
+    capture: isize,
+    capture_thread: u32,
+}
+
+fn gui_handles(
+    root: isize,
+    info: &windows::Win32::UI::WindowsAndMessaging::GUITHREADINFO,
+) -> Option<(isize, isize)> {
+    use windows::Win32::UI::WindowsAndMessaging::GUI_CARETBLINKING;
+    if root == 0
+        || info.hwndActive.0 as isize != root
+        || info.hwndFocus.0.is_null()
+        || !info.hwndMenuOwner.0.is_null()
+        || !info.hwndMoveSize.0.is_null()
+        || info.flags.0 & !GUI_CARETBLINKING.0 != 0
+    {
+        return None;
+    }
+    Some((info.hwndFocus.0 as isize, info.hwndCapture.0 as isize))
+}
+
+fn route_from(
+    root: isize,
+    thread: u32,
+    mut queue: impl FnMut(u32) -> Option<windows::Win32::UI::WindowsAndMessaging::GUITHREADINFO>,
+    mut game_thread: impl FnMut(isize) -> Option<u32>,
+) -> Option<InputRoute> {
+    let (focus, capture) = gui_handles(root, &queue(thread)?)?;
+    let focus_thread = game_thread(focus)?;
+    if focus_thread != thread && gui_handles(root, &queue(focus_thread)?) != Some((focus, capture))
+    {
+        return None;
+    }
+    Some(InputRoute {
+        focus,
+        focus_thread,
+        capture,
+        capture_thread: if capture == 0 {
+            0
+        } else {
+            game_thread(capture)?
+        },
+    })
+}
+
+struct WindowNode {
+    parent: isize,
+    pid: u32,
+    thread: u32,
+    allowed_class: bool,
+}
+
+fn child_thread(
+    root: isize,
+    pid: u32,
+    child: isize,
+    mut node: impl FnMut(isize) -> Option<WindowNode>,
+) -> Option<u32> {
+    let mut id = child;
+    let mut child_thread = None;
+    for _ in 0..32 {
+        if id == 0 || root == 0 || pid == 0 {
+            return None;
+        }
+        let info = node(id)?;
+        if info.pid != pid || info.thread == 0 || !info.allowed_class {
+            return None;
+        }
+        child_thread.get_or_insert(info.thread);
+        if id == root {
+            return child_thread;
+        }
+        id = info.parent;
+    }
+    None
+}
+
+#[cfg(not(test))]
+fn game_child_thread(root: isize, pid: u32, child: isize) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::GA_PARENT;
+    child_thread(root, pid, child, |id| unsafe {
+        let w = HWND(id as *mut c_void);
+        let mut pid = 0;
+        let thread = GetWindowThreadProcessId(w, Some(&mut pid));
+        let class = window_class(w)?;
+        Some(WindowNode {
+            parent: if id == root {
+                0
+            } else {
+                GetAncestor(w, GA_PARENT).0 as isize
+            },
+            pid,
+            thread,
+            allowed_class: !forbidden_class(&class),
+        })
+    })
+}
+
+fn window_class(window: HWND) -> Option<String> {
+    let mut class = [0u16; 256];
+    let length = usize::try_from(unsafe { GetClassNameW(window, &mut class) }).ok()?;
+    if length == 0 || length >= class.len() - 1 {
+        return None;
+    }
+    String::from_utf16(&class[..length]).ok()
+}
+
+#[cfg(not(test))]
+fn gui_info(thread: u32) -> Option<windows::Win32::UI::WindowsAndMessaging::GUITHREADINFO> {
+    use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo};
+    if thread == 0 {
+        return None;
+    }
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(thread, &mut info) }.ok()?;
+    Some(info)
+}
+
+#[cfg(not(test))]
+pub(super) fn input_route(root: isize, pid: u32, thread: u32) -> Option<InputRoute> {
+    route_from(root, thread, gui_info, |child| {
+        game_child_thread(root, pid, child)
+    })
+}
+
+#[cfg(not(test))]
+impl InputRoute {
+    pub(super) fn current(self, root: isize, pid: u32, thread: u32) -> bool {
+        let handles_match = |thread| {
+            gui_info(thread).and_then(|info| gui_handles(root, &info))
+                == Some((self.focus, self.capture))
+        };
+        let still_child = |window, thread| unsafe {
+            let window = HWND(window as *mut c_void);
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner)) == thread
+                && owner == pid
+                && GetAncestor(window, GA_ROOT).0 as isize == root
+        };
+        handles_match(thread)
+            && (self.focus_thread == thread || handles_match(self.focus_thread))
+            && still_child(self.focus, self.focus_thread)
+            && (self.capture == 0 || still_child(self.capture, self.capture_thread))
     }
 }
 
@@ -497,21 +716,33 @@ pub(super) fn track_owned(popup: HWND, target: &Target) -> bool {
 }
 
 const TIMER_NAMESPACE: usize = 0x524c0000;
-fn timer_tag(id: u64) -> Option<usize> {
+pub(super) fn timer_tag(id: u64) -> Option<usize> {
     usize::try_from(id)
         .ok()
         .filter(|&n| n > 0)?
         .checked_add(TIMER_NAMESPACE)
 }
 
-// A per-window native timer also hides the effect when the WebView never returns its paint ACK.
-pub(super) fn arm_hard_hide(popup: HWND, target: &Target, id: u64, seconds: u8) -> bool {
+fn hide_delay(now: tokio::time::Instant, deadline: tokio::time::Instant) -> Option<u32> {
+    let remaining = deadline.checked_duration_since(now)?;
+    if remaining.is_zero() || remaining > std::time::Duration::from_secs(5) {
+        return None;
+    }
+    Some(remaining.as_nanos().div_ceil(1_000_000) as u32)
+}
+
+// SetTimer uses relative whole milliseconds. Count from the actual reveal deadline.
+pub(super) fn arm_hard_hide(
+    popup: HWND,
+    target: &Target,
+    id: u64,
+    deadline: tokio::time::Instant,
+) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow, SetPropW, SetTimer};
     let Some(tag) = timer_tag(id) else {
         return false;
     };
     if tag == 0
-        || !(1..=5).contains(&seconds)
         || !own_ui_thread(popup)
         || unsafe { GetWindow(popup, GW_OWNER) }.ok() != Some(hwnd(target))
     {
@@ -527,7 +758,10 @@ pub(super) fn arm_hard_hide(popup: HWND, target: &Target, id: u64, seconds: u8) 
         {
             return false;
         }
-        SetTimer(Some(popup), tag, u32::from(seconds) * 1000, Some(hard_hide)) != 0
+        let Some(delay) = hide_delay(tokio::time::Instant::now(), deadline) else {
+            return false;
+        };
+        SetTimer(Some(popup), tag, delay, Some(hard_hide)) != 0
     }
 }
 fn own_ui_thread(popup: HWND) -> bool {
@@ -559,31 +793,228 @@ pub(super) fn hide_popup(popup: HWND, id: u64) {
         if GetPropW(popup, key).0 as usize != tag {
             return;
         }
+        super::visual::record_countdown_hide(popup, id);
         let _ = KillTimer(Some(popup), tag);
         let _ = ShowWindow(popup, SW_HIDE);
         let _ = RemovePropW(popup, key);
     }
 }
 
+#[cfg(not(test))]
+fn cursor() -> Option<(i32, i32)> {
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    Some((point.x, point.y))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MotionProfile {
+    Bounded(i32),
+    Clip((i32, i32, i32, i32)),
+}
+
+#[cfg(not(test))]
+fn motion_profile() -> Option<MotionProfile> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClipCursor, SPI_GETMOUSE, SPI_GETMOUSESPEED, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        SystemParametersInfoW,
+    };
+    let mut speed = 0u32;
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETMOUSESPEED,
+            0,
+            Some((&mut speed as *mut u32).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .ok()?;
+    }
+    if (11..=20).contains(&speed) {
+        let mut clip = RECT::default();
+        unsafe { GetClipCursor(&mut clip) }.ok()?;
+        return Some(MotionProfile::Clip((
+            clip.left,
+            clip.top,
+            clip.right,
+            clip.bottom,
+        )));
+    }
+    let mut thresholds = [0i32; 3];
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETMOUSE,
+            0,
+            Some(thresholds.as_mut_ptr().cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .ok()?;
+    }
+    upper_gain(speed, thresholds).map(MotionProfile::Bounded)
+}
+
+fn upper_gain(speed: u32, thresholds: [i32; 3]) -> Option<i32> {
+    // MOUSEINPUT documents up to 4x from the two acceleration thresholds. Faster-than-
+    // neutral slider gains use the current OS confinement rectangle instead of an assumed multiplier.
+    if !(1..=10).contains(&speed)
+        || thresholds[0] < 0
+        || thresholds[1] < 0
+        || !(0..=2).contains(&thresholds[2])
+    {
+        return None;
+    }
+    Some(if thresholds[2] == 0 { 1 } else { 4 })
+}
+
+#[cfg(not(test))]
+fn window_at(target: &Target, point: (i32, i32)) -> Option<(isize, u32)> {
+    use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+    unsafe {
+        let w = WindowFromPoint(POINT {
+            x: point.0,
+            y: point.1,
+        });
+        let mut pid = 0;
+        let thread = GetWindowThreadProcessId(w, Some(&mut pid));
+        (thread != 0 && pid == target.pid && GetAncestor(w, GA_ROOT) == hwnd(target))
+            .then_some((w.0 as isize, thread))
+    }
+}
+
+#[cfg(not(test))]
+#[derive(Clone, Copy)]
+pub(super) struct PointerProof {
+    start: (i32, i32),
+    hover: (isize, u32),
+    profile: Option<MotionProfile>,
+}
+
+#[cfg(not(test))]
+impl PointerProof {
+    pub(super) fn still_over(self, target: &Target) -> bool {
+        cursor() == Some(self.start) && window_at(target, self.start) == Some(self.hover)
+    }
+
+    pub(super) fn current(self, target: &Target) -> bool {
+        self.profile
+            .is_none_or(|profile| motion_profile() == Some(profile))
+            && game_child_thread(target.hwnd, target.pid, self.hover.0) == Some(self.hover.1)
+            && self.still_over(target)
+    }
+}
+
+#[cfg(not(test))]
+pub(super) fn checked_pointer(target: &Target, dx: i32, dy: i32) -> Option<PointerProof> {
+    let rect = bounds(target)?;
+    let start = cursor()?;
+    let hover = window_at(target, start)?;
+    if game_child_thread(target.hwnd, target.pid, hover.0) != Some(hover.1) {
+        return None;
+    }
+    let profile = if dx == 0 && dy == 0 {
+        None
+    } else {
+        Some(motion_profile()?)
+    };
+    let budget = std::time::Instant::now();
+    let mut previous = hover;
+    let owns = |x: i32, y: i32| {
+        if budget.elapsed() > std::time::Duration::from_millis(100) {
+            return false;
+        }
+        let Some(hit) = window_at(target, (x, y)) else {
+            return false;
+        };
+        if hit != previous {
+            if game_child_thread(target.hwnd, target.pid, hit.0) != Some(hit.1) {
+                return false;
+            }
+            previous = hit;
+        }
+        true
+    };
+    let allowed = motion_envelope(
+        rect,
+        start,
+        (dx, dy),
+        profile.unwrap_or(MotionProfile::Bounded(1)),
+        owns,
+    );
+    let proof = PointerProof {
+        start,
+        hover,
+        profile,
+    };
+    (allowed && proof.current(target) && current_window(target)).then_some(proof)
+}
+
+#[cfg(not(test))]
 pub(super) fn pointer_allows(target: &Target, dx: i32, dy: i32) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
-    let Some((x, y, w, h)) = bounds(target) else {
+    checked_pointer(target, dx, dy).is_some()
+}
+
+fn motion_envelope(
+    rect: (i32, i32, u32, u32),
+    start: (i32, i32),
+    delta: (i32, i32),
+    profile: MotionProfile,
+    mut owns: impl FnMut(i32, i32) -> bool,
+) -> bool {
+    let Some(raw) = motion_endpoint(rect, start, delta) else {
         return false;
     };
-    let mut pointer = POINT::default();
-    if unsafe { GetCursorPos(&mut pointer) }.is_err() {
+    if !owns(start.0, start.1) || !owns(raw.0, raw.1) {
         return false;
     }
-    let Some(end) = motion_endpoint((x, y, w, h), (pointer.x, pointer.y), (dx, dy)) else {
-        return false;
+    let end = match profile {
+        MotionProfile::Bounded(gain) => {
+            if !(1..=4).contains(&gain) {
+                return false;
+            }
+            let (Some(dx), Some(dy)) = (delta.0.checked_mul(gain), delta.1.checked_mul(gain))
+            else {
+                return false;
+            };
+            let Some(end) = motion_endpoint(rect, start, (dx, dy)) else {
+                return false;
+            };
+            end
+        }
+        MotionProfile::Clip((left, top, right, bottom)) => {
+            // A faster slider has no documented independent gain. Its possible endpoints
+            // still stop at the existing clip (or desktop) edge in the direction of travel.
+            if !(left..right).contains(&start.0) || !(top..bottom).contains(&start.1) {
+                return false;
+            }
+            let edge = |origin: i32, d: i32, low: i32, high: i32| match d.cmp(&0) {
+                std::cmp::Ordering::Less => low,
+                std::cmp::Ordering::Greater => high - 1,
+                std::cmp::Ordering::Equal => origin,
+            };
+            let end = (
+                edge(start.0, delta.0, left, right),
+                edge(start.1, delta.1, top, bottom),
+            );
+            if motion_endpoint(rect, end, (0, 0)).is_none() {
+                return false;
+            }
+            end
+        }
     };
-    [pointer, POINT { x: end.0, y: end.1 }]
-        .iter()
-        .all(|&point| unsafe {
-            let hit = WindowFromPoint(point);
-            !hit.0.is_null() && GetAncestor(hit, GA_ROOT) == hwnd(target)
-        })
-        && unsafe { GetForegroundWindow() } == hwnd(target)
+    let width = (i64::from(end.0) - i64::from(start.0)).abs() + 1;
+    let height = (i64::from(end.1) - i64::from(start.1)).abs() + 1;
+    // Large catalogue motions use a single axis. Only the small shake spans both axes.
+    if width.saturating_mul(height) > 16_384 {
+        return false;
+    }
+    for y in start.1.min(end.1)..=start.1.max(end.1) {
+        for x in start.0.min(end.0)..=start.0.max(end.0) {
+            if !owns(x, y) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn motion_endpoint(
@@ -608,6 +1039,280 @@ fn motion_endpoint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GUITHREADINFO_FLAGS};
+
+    const ROOT: isize = 1;
+    const GAME: u32 = 77;
+    const MAIN_THREAD: u32 = 42;
+
+    fn gui(focus: isize, capture: isize) -> GUITHREADINFO {
+        GUITHREADINFO {
+            hwndActive: HWND(ROOT as *mut c_void),
+            hwndFocus: HWND(focus as *mut c_void),
+            hwndCapture: HWND(capture as *mut c_void),
+            ..Default::default()
+        }
+    }
+
+    fn simulated_child(id: isize) -> Option<u32> {
+        child_thread(ROOT, GAME, id, |child| {
+            let (pid, thread, parent, class) = match child {
+                ROOT => (GAME, MAIN_THREAD, 0, "MyGameWindow"),
+                2 => (GAME, 84, ROOT, "Qt5QWindowIcon"),
+                3 => (GAME, 85, 2, "GameSurface"),
+                4 => (GAME + 1, 150, ROOT, "RenderSurface"),
+                5 => (GAME, 86, ROOT, "Chrome_RenderWidgetHostHWND"),
+                6 => (GAME, 87, 5, "Renderer"),
+                7 => (GAME, 88, ROOT, "QtWebEngineView"),
+                8 => (GAME, 89, 15, "OtherTopLevel"),
+                9 => (GAME, 90, 9, "Cyclic"),
+                10 => (GAME, 0, ROOT, "Unidentified"),
+                _ => return None,
+            };
+            Some(WindowNode {
+                parent,
+                pid,
+                thread,
+                allowed_class: !forbidden_class(class),
+            })
+        })
+    }
+
+    #[test]
+    fn native_hide_uses_the_same_reveal_deadline_even_when_armed_later() {
+        use std::time::Duration;
+        let start = tokio::time::Instant::now();
+        let end = start + Duration::from_secs(5);
+        assert_eq!(hide_delay(start, end), Some(5000));
+        assert_eq!(
+            hide_delay(start + Duration::from_micros(20_500), end),
+            Some(4980)
+        );
+        assert_eq!(hide_delay(end, end), None);
+        assert_eq!(hide_delay(end + Duration::from_millis(1), end), None);
+    }
+
+    #[test]
+    fn focused_and_captured_windows_must_belong_to_an_unambiguous_game_child_chain() {
+        let route =
+            |state: GUITHREADINFO| route_from(ROOT, MAIN_THREAD, |_| Some(state), simulated_child);
+        for bad in [4, 5, 6, 7, 8, 9, 10, 99] {
+            assert!(route(gui(bad, 0)).is_none(), "focused child {bad}");
+            assert!(route(gui(2, bad)).is_none(), "capturing child {bad}");
+        }
+        let base = route(gui(2, 0)).unwrap();
+        assert_eq!((base.focus, base.focus_thread), (2, 84));
+        assert_ne!(route(gui(3, 0)), Some(base));
+        assert_ne!(route(gui(2, 3)), Some(base));
+        assert_eq!(route(gui(2, 3)).unwrap().capture_thread, 85);
+        assert!(route(gui(0, 0)).is_none());
+        let mut state = gui(2, 0);
+        state.hwndActive = HWND(8 as *mut c_void);
+        assert!(route(state).is_none());
+    }
+
+    #[test]
+    fn menu_capture_move_size_and_unavailable_or_disagreeing_attached_queues_block_input() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GUI_CARETBLINKING, GUI_INMENUMODE, GUI_INMOVESIZE, GUI_POPUPMENUMODE,
+            GUI_SYSTEMMENUMODE,
+        };
+        let route =
+            |state: GUITHREADINFO| route_from(ROOT, MAIN_THREAD, |_| Some(state), simulated_child);
+        let mut state = gui(2, 0);
+        for flags in [
+            GUI_INMENUMODE,
+            GUI_INMOVESIZE,
+            GUI_POPUPMENUMODE,
+            GUI_SYSTEMMENUMODE,
+            GUITHREADINFO_FLAGS(32),
+        ] {
+            state.flags = flags;
+            assert!(route(state).is_none());
+        }
+        state.flags = GUI_CARETBLINKING;
+        assert!(route(state).is_some());
+        state.hwndMenuOwner = state.hwndActive;
+        assert!(route(state).is_none());
+        state.hwndMenuOwner = HWND::default();
+        state.hwndMoveSize = state.hwndFocus;
+        assert!(route(state).is_none());
+
+        // The layout belongs to thread 84 that holds the keyboard focus, even though
+        // the allowlisted top-level window belongs to thread 42.
+        let mut requested = Vec::new();
+        let same = route_from(
+            ROOT,
+            MAIN_THREAD,
+            |thread| {
+                requested.push(thread);
+                Some(gui(2, 0))
+            },
+            simulated_child,
+        )
+        .unwrap();
+        assert_eq!(requested, [MAIN_THREAD, 84]);
+        assert_eq!(same.focus_thread, 84);
+        assert!(
+            route_from(
+                ROOT,
+                MAIN_THREAD,
+                |thread| (thread == MAIN_THREAD).then(|| gui(2, 0)),
+                simulated_child
+            )
+            .is_none()
+        );
+        assert!(
+            route_from(
+                ROOT,
+                MAIN_THREAD,
+                |thread| Some(if thread == MAIN_THREAD {
+                    gui(2, 0)
+                } else {
+                    gui(3, 0)
+                }),
+                simulated_child
+            )
+            .is_none()
+        );
+        assert!(route_from(ROOT, MAIN_THREAD, |_| None, simulated_child).is_none());
+    }
+
+    #[test]
+    fn boosted_pointer_speed_uses_the_existing_directional_clip_including_every_owned_pixel() {
+        let game = (-1920, -1080, 1920, 1080);
+        let cursor = (-960, -540);
+        let full = MotionProfile::Clip((-1920, -1080, 0, 0));
+        assert!(motion_envelope(game, cursor, (420, 0), full, |_, _| true));
+        assert!(motion_envelope(game, cursor, (0, -130), full, |_, _| true));
+        assert!(!motion_envelope(game, cursor, (420, 0), full, |x, _| x != -200));
+        assert!(!motion_envelope(
+            game,
+            cursor,
+            (420, 0),
+            MotionProfile::Clip((-1920, -1080, 1920, 0)),
+            |_, _| true
+        ));
+        let tiny = MotionProfile::Clip((-962, -541, -958, -538));
+        assert!(motion_envelope(game, cursor, (-4, 4), tiny, |_, _| true));
+        assert!(
+            !motion_envelope(game, cursor, (-4, 4), tiny, |x, y| (x, y) != (-964, -536)),
+            "the original requested endpoint must also belong to the game"
+        );
+        assert!(
+            !motion_envelope(game, cursor, (-4, 4), full, |_, _| true),
+            "oversized diagonal domain fails before scanning a whole desktop"
+        );
+        assert!(!motion_envelope(
+            game,
+            cursor,
+            (4, 4),
+            MotionProfile::Clip((300, 0, 320, 40)),
+            |_, _| true
+        ));
+    }
+
+    #[test]
+    fn accelerated_motion_keeps_the_whole_envelope_on_the_game_on_negative_monitors() {
+        let rect = (-2000, -100, 1000, 800);
+        assert!(motion_endpoint(rect, (-1100, 0), (30, 0)).is_some());
+        assert!(
+            !motion_envelope(
+                rect,
+                (-1100, 0),
+                (30, 0),
+                MotionProfile::Bounded(4),
+                |_, _| true
+            ),
+            "nominal endpoint fits but acceleration can leave the game"
+        );
+        assert!(motion_envelope(
+            rect,
+            (-1500, 0),
+            (-45, 0),
+            MotionProfile::Bounded(4),
+            |_, _| true
+        ));
+        assert!(
+            !motion_envelope(
+                rect,
+                (-1500, 0),
+                (-45, 0),
+                MotionProfile::Bounded(4),
+                |x, _| x != -1573
+            ),
+            "an intermediate covered pixel belongs to another window"
+        );
+        assert!(!motion_envelope(
+            rect,
+            (-1500, 0),
+            (4, -4),
+            MotionProfile::Bounded(4),
+            |x, y| (x, y) != (-1493, -2)
+        ));
+        assert!(
+            motion_envelope(
+                rect,
+                (-1001, -100),
+                (0, 0),
+                MotionProfile::Bounded(1),
+                |x, y| (x, y) == (-1001, -100)
+            ),
+            "wheel checks only the hovered pixel"
+        );
+        assert!(!motion_envelope(
+            (0, 0, u32::MAX, u32::MAX),
+            (i32::MAX, 0),
+            (1, 0),
+            MotionProfile::Bounded(4),
+            |_, _| true
+        ));
+        assert!(!motion_envelope(
+            (0, 0, 64000, 64000),
+            (20000, 20000),
+            (2000, 2000),
+            MotionProfile::Bounded(4),
+            |_, _| true
+        ));
+        assert_eq!(upper_gain(10, [6, 10, 0]), Some(1));
+        assert_eq!(upper_gain(5, [6, 10, 1]), Some(4));
+        assert_eq!(upper_gain(10, [6, 10, 2]), Some(4));
+        for speed in [0, 11, 20, 21] {
+            assert_eq!(upper_gain(speed, [6, 10, 2]), None);
+        }
+        assert_eq!(upper_gain(10, [-1, 10, 1]), None);
+        assert_eq!(upper_gain(10, [6, 10, 3]), None);
+    }
+
+    #[test]
+    fn unavailable_elevation_uiaccess_and_unreadable_token_flags_refuse_input() {
+        assert!(ordinary_token(Some(0), Some(0)));
+        for flags in [
+            (Some(1), Some(0)),
+            (Some(0), Some(1)),
+            (None, Some(0)),
+            (Some(0), None),
+            (None, None),
+        ] {
+            assert!(!ordinary_token(flags.0, flags.1));
+        }
+    }
+
+    #[test]
+    fn native_input_capability_requires_two_known_ordinary_tokens_and_no_integrity_ascent() {
+        for (relay, foreground, expected) in [
+            (Some(0x2000), Some(0x2000), true),
+            (Some(0x2000), Some(0x1000), true),
+            (Some(0x1000), Some(0x2000), false),
+            (Some(0x3000), Some(0x2000), false),
+            (Some(0x2000), Some(0x3000), false),
+            (None, Some(0x2000), false),
+            (Some(0x2000), None, false),
+            (None, None, false),
+        ] {
+            assert_eq!(ordinary_pair(relay, foreground), expected);
+        }
+    }
     #[test]
     fn version_identity_needs_a_real_product_or_original_filename_and_rejects_self_described_browsers()
      {

@@ -125,7 +125,7 @@ pub async fn download_and_install_update(app: AppHandle) -> Result<(), String> {
         let _ = fs::remove_file(path);
         return Err(format!("Unable to launch the Relay installer: {error}"));
     }
-    app.exit(0);
+    crate::exit_application(|| app.exit(0));
     Ok(())
 }
 

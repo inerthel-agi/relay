@@ -297,9 +297,16 @@ impl Settings {
         choices
     }
 
-    pub fn changes_command(&self, other: &Self) -> bool {
-        self.command_signature(super::platform::INPUT_AVAILABLE)
-            != other.command_signature(super::platform::INPUT_AVAILABLE)
+    pub(crate) fn omits_input_choices(&self, input_available: bool) -> bool {
+        !input_available
+            && super::command_effects(self, true)
+                .iter()
+                .any(|e| !e.kind.is_visual())
+    }
+
+    pub fn changes_command(&self, other: &Self, input_available: bool) -> bool {
+        self.command_signature(input_available) != other.command_signature(input_available)
+            || (!input_available && self.command_signature(true) != other.command_signature(true))
     }
 }
 
@@ -453,9 +460,15 @@ mod tests {
             ..Default::default()
         };
         settings.games.push(game.clone());
+        let without_binding = settings.clone();
         assert!(settings.command_signature(true).is_empty());
         game.bindings.insert(Kind::Jump, "Space".into());
         settings.games[0] = game;
+        assert!(settings.changes_command(&without_binding, false));
+        assert!(settings.changes_command(&without_binding, true));
+        assert!(settings.omits_input_choices(false));
+        assert!(!settings.omits_input_choices(true));
+        assert!(!without_binding.omits_input_choices(false));
         assert!(settings.command_signature(false).is_empty());
         assert_eq!(
             settings.command_signature(true),

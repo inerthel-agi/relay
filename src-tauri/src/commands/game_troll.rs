@@ -65,8 +65,10 @@ pub async fn save_game_troll_settings(
     let mut candidate = saved.clone();
     candidate.game_troll = settings.clone();
     candidate.validate().map_err(super::display_error)?;
-    let sync =
-        saved.game_troll.changes_command(&settings) && core.bot_status.read().await.connected;
+    let sync = core.bot_status.read().await.connected
+        && saved
+            .game_troll
+            .changes_command(&settings, core.game_troll.status().input_available);
     if sync {
         super::sync_relay_command_schema(&core, &candidate)
             .await
