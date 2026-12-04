@@ -267,7 +267,13 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
             },
             2000,
         ),
-        (Shake { seconds: 2 }, 2000),
+        (
+            Shake {
+                seconds: 2,
+                strength: 90,
+            },
+            2000,
+        ),
         (Look { dy: -200 }, 0),
         (UTurn { dx: 850 }, 0),
         (
@@ -302,12 +308,20 @@ fn catalogue_has_only_bounded_approved_keys_relative_moves_and_wheel() {
                     .sum::<i32>(),
                 dx
             ),
-            Shake { .. } => assert!(
-                p.cues
-                    .iter()
-                    .flat_map(|c| &c.events)
-                    .all(|e| matches!(e, Input::Move(-4..=4, -4..=4)))
-            ),
+            Shake { .. } => {
+                let moves: Vec<_> = p.cues.iter().flat_map(|c| &c.events).collect();
+                assert!(moves.len() > 20, "a real shake");
+                assert!(
+                    moves
+                        .iter()
+                        .all(|e| matches!(e, Input::Move(-90..=90, -90..=90)))
+                );
+                let net = moves.iter().fold((0, 0), |(x, y), e| match e {
+                    Input::Move(dx, dy) => (x + dx, y + dy),
+                    _ => (x, y),
+                });
+                assert_eq!(net, (0, 0), "every jolt is undone");
+            }
             Wheel { .. } => assert!(
                 p.cues
                     .iter()

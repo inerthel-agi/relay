@@ -17,7 +17,7 @@ fn configured_duration(action: &Action) -> Result<Duration, &'static str> {
     let seconds = match action {
         Hold { seconds, .. }
         | Dance { seconds, .. }
-        | Shake { seconds }
+        | Shake { seconds, .. }
         | Spin { seconds, .. }
         | Wheel { seconds }
         | Ink { seconds }
@@ -34,6 +34,10 @@ fn configured_duration(action: &Action) -> Result<Duration, &'static str> {
 
 pub(super) fn safe_distance(value: i32) -> bool {
     value != 0 && (-2000..=2000).contains(&value)
+}
+
+fn safe_shake(strength: i32) -> bool {
+    (1..=250).contains(&strength)
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -209,14 +213,20 @@ impl Plan {
                 }
                 n
             }
-            Shake { .. } => {
+            Shake { strength, .. } => {
+                let s = *strength;
+                if !safe_shake(s) {
+                    return Err("trollInputUnavailable");
+                }
                 let n = duration_ms;
                 let mut rng = rand::rng();
+                // Each jolt is undone 40 ms later: the view whips back and the pointer never drifts.
                 for t in (0..n).step_by(80) {
-                    let x = rng.random_range(-4..=4);
-                    let y = rng.random_range(-4..=4);
+                    let x = rng.random_range(-s..=s);
+                    let y = rng.random_range(-s..=s);
                     if x != 0 || y != 0 {
                         add(t, vec![Input::Move(x, y)]);
+                        add(t + 40, vec![Input::Move(-x, -y)]);
                     }
                 }
                 n
@@ -429,8 +439,11 @@ impl<D: Device + 'static> Runner<D> {
                 Action::Wheel { .. } if !self.device.pointer_allows(target, 0, 0) => {
                     return Err("trollForeground");
                 }
-                Action::Shake { .. }
-                    if ![(-4, -4), (-4, 4), (4, -4), (4, 4)]
+                Action::Shake { strength, .. } if !safe_shake(*strength) => {
+                    return Err("trollInputUnavailable");
+                }
+                Action::Shake { strength: s, .. }
+                    if ![(-s, -s), (-s, *s), (*s, -s), (*s, *s)]
                         .iter()
                         .all(|&(x, y)| self.device.pointer_allows(target, x, y)) =>
                 {

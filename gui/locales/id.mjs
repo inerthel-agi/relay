@@ -89,6 +89,8 @@ export default {
   "trollSurprisePause": "Jeda kejutan",
   "trollWeaponSwap": "Ganti senjata",
   "trollDropItem": "Jatuhkan item",
+
+  "trollExitVehicle": "Keluar dari kendaraan",
   "trollShake": "Guncang",
   "trollLook": "Lihat ke atas atau bawah",
   "trollUTurn": "Putar balik",

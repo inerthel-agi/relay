@@ -19,7 +19,7 @@ test("old profiles activate no game or action and each executable keeps its own 
   assert.deepEqual([clean.globalCooldownSeconds, clean.memberCooldownSeconds, clean.rouletteGlobalCooldownSeconds,
     clean.rouletteMemberCooldownSeconds, clean.rouletteClosePercent], [10, 30, 60, 120, 1]);
   assert.deepEqual(Object.keys(trollCatalog), ["forward", "back", "strafeLeft", "strafeRight", "jump", "dance", "surprisePause",
-    "weaponSwap", "dropItem", "shake", "look", "uTurn", "spin", "wheel", "ink", "emojiRain", "fakeAlert"]);
+    "weaponSwap", "dropItem", "exitVehicle", "shake", "look", "uTurn", "spin", "wheel", "ink", "emojiRain", "fakeAlert"]);
   for (const forbidden of ["Alt", "Alt+F4", "Alt+Tab", "Win", "F4", "MouseLeft", "Control+X"]) assert.ok(!gameKeys.includes(forbidden));
   assert.equal(trollReady(readyProfile("ink"), false), true);
   assert.equal(trollReady(readyProfile("fakeAlert"), false), true);
@@ -311,7 +311,7 @@ test("known games get their standard keys and an owner key for another action st
   for (const kind of ["look", "uTurn", "spin"]) assert.equal(usable(kind, fortnite, true), true, kind);
   const rdr2 = { executable: "C:/Games/RDR2.exe", bindings: { dance: "G", jump: "Shift" }, weaponDigits: [], turnDistance: 0, lookDistance: 0 };
   assert.equal(applyPreset(rdr2), true);
-  assert.deepEqual(rdr2.bindings, { dance: "G", jump: "Space", forward: "W", back: "S", strafeLeft: "A", strafeRight: "D", surprisePause: "Escape" });
+  assert.deepEqual(rdr2.bindings, { dance: "G", jump: "Space", forward: "W", back: "S", strafeLeft: "A", strafeRight: "D", surprisePause: "Escape", exitVehicle: "F" });
   assert.deepEqual(rdr2.weaponDigits, []);
   const gta = { executable: "C:/Games/GTA5_Enhanced.exe", bindings: {}, weaponDigits: [], turnDistance: 0, lookDistance: 0 };
   applyPreset(gta);

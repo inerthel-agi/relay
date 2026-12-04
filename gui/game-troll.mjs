@@ -7,7 +7,8 @@ export const trollCatalog = {
   strafeLeft: { label: "trollStrafeLeft", seconds: 1, control: "key", timed: true }, strafeRight: { label: "trollStrafeRight", seconds: 1, control: "key", timed: true },
   jump: { label: "trollJump", seconds: 1, control: "key" }, dance: { label: "trollDance", seconds: 2, control: "key", timed: true },
   surprisePause: { label: "trollSurprisePause", seconds: 1, control: "key" }, weaponSwap: { label: "trollWeaponSwap", seconds: 1, control: "digits" },
-  dropItem: { label: "trollDropItem", seconds: 1, control: "key" }, shake: { label: "trollShake", seconds: 2, control: "mouse", timed: true },
+  dropItem: { label: "trollDropItem", seconds: 1, control: "key" },
+  exitVehicle: { label: "trollExitVehicle", seconds: 1, control: "key" }, shake: { label: "trollShake", seconds: 2, control: "mouse", timed: true },
   look: { label: "trollLook", seconds: 1, control: "lookDistance" }, uTurn: { label: "trollUTurn", seconds: 1, control: "turnDistance" },
   spin: { label: "trollSpin", seconds: 2, control: "turnDistance", timed: true }, wheel: { label: "trollWheel", seconds: 2, control: "mouse", timed: true },
   ink: { label: "trollInk", seconds: 5, control: "visual", timed: true }, emojiRain: { label: "trollEmoji", seconds: 5, control: "visual", timed: true },
@@ -29,11 +30,11 @@ const walkJump = { ...walk, jump: "Space" };
 const camera = { turnDistance: 900, lookDistance: 400 };
 const known = (name, bindings, weaponDigits) => ({ name, bindings, ...camera, ...(weaponDigits && { weaponDigits }) });
 const noCamera = (name, bindings) => ({ name, bindings });
-const gtaV = known("Grand Theft Auto V", walkJump, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const gtaV = known("Grand Theft Auto V", { ...walkJump, exitVehicle: "F" }, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 const mw3 = known("Call of Duty: Modern Warfare III", walkJump);
 const tlou1 = known("The Last of Us Part I", walkJump), tlou2 = known("The Last of Us Part II", walkJump);
 export const gamePresets = {
-  "gta5.exe": gtaV, "gta5_enhanced.exe": gtaV, "rdr2.exe": known("Red Dead Redemption 2", walkJump),
+  "gta5.exe": gtaV, "gta5_enhanced.exe": gtaV, "rdr2.exe": known("Red Dead Redemption 2", { ...walkJump, exitVehicle: "F" }),
   "bf6.exe": known("Battlefield 6", walkJump, [1, 2]), "bf2042.exe": known("Battlefield 2042", walkJump, [1, 2]),
   "bfv.exe": known("Battlefield V", walkJump, [1, 2]), "pioneergame.exe": known("ARC Raiders", walkJump, [1, 2]),
   // B opens Fortnite's emote wheel; Fortnite has no key to drop an item.

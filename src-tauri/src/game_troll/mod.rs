@@ -31,7 +31,7 @@ pub(crate) enum Action {
     Hold { key: String, seconds: u8 },
     Tap { key: String },
     Dance { key: String, seconds: u8 },
-    Shake { seconds: u8 },
+    Shake { seconds: u8, strength: i32 },
     Look { dy: i32 },
     UTurn { dx: i32 },
     Spin { dx: i32, seconds: u8 },

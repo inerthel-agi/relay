@@ -260,7 +260,9 @@ fn action_for(effect: &Effect, game: &Game, rng: &mut impl Rng) -> Result<Action
             key: key()?,
             seconds,
         },
-        Kind::Jump | Kind::SurprisePause | Kind::DropItem => Action::Tap { key: key()? },
+        Kind::Jump | Kind::SurprisePause | Kind::DropItem | Kind::ExitVehicle => {
+            Action::Tap { key: key()? }
+        }
         Kind::Dance => Action::Dance {
             key: key()?,
             seconds,
@@ -275,7 +277,10 @@ fn action_for(effect: &Effect, game: &Game, rng: &mut impl Rng) -> Result<Action
                 key: digit.to_string(),
             }
         }
-        Kind::Shake => Action::Shake { seconds },
+        Kind::Shake => Action::Shake {
+            seconds,
+            strength: shake_strength(game.turn_distance),
+        },
         Kind::Look => Action::Look {
             dy: game.look_distance,
         },
@@ -291,4 +296,13 @@ fn action_for(effect: &Effect, game: &Game, rng: &mut impl Rng) -> Result<Action
         Kind::EmojiRain => Action::EmojiRain { seconds },
         Kind::FakeAlert => Action::FakeAlert { seconds },
     })
+}
+
+/// Shake jolts follow the owner's turn distance, which is tuned to their in-game sensitivity:
+/// an eighth of it, within 20..=250 mouse counts, or 60 when the game has no turn distance.
+pub(crate) fn shake_strength(turn_distance: i32) -> i32 {
+    if turn_distance == 0 {
+        return 60;
+    }
+    (turn_distance.unsigned_abs() / 8).clamp(20, 250) as i32
 }

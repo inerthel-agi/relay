@@ -89,6 +89,8 @@ export default {
   "trollSurprisePause": "突然暂停",
   "trollWeaponSwap": "切换武器",
   "trollDropItem": "丢弃物品",
+
+  "trollExitVehicle": "下车",
   "trollShake": "晃动",
   "trollLook": "向上或向下看",
   "trollUTurn": "转身",

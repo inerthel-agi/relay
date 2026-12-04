@@ -15,6 +15,7 @@ pub enum Kind {
     SurprisePause,
     WeaponSwap,
     DropItem,
+    ExitVehicle,
     Shake,
     Look,
     UTurn,
@@ -26,7 +27,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Forward,
         Self::Back,
         Self::StrafeLeft,
@@ -36,6 +37,7 @@ impl Kind {
         Self::SurprisePause,
         Self::WeaponSwap,
         Self::DropItem,
+        Self::ExitVehicle,
         Self::Shake,
         Self::Look,
         Self::UTurn,
@@ -57,6 +59,7 @@ impl Kind {
             Self::SurprisePause => "surprisePause",
             Self::WeaponSwap => "weaponSwap",
             Self::DropItem => "dropItem",
+            Self::ExitVehicle => "exitVehicle",
             Self::Shake => "shake",
             Self::Look => "look",
             Self::UTurn => "uTurn",
@@ -79,6 +82,7 @@ impl Kind {
                 | Self::Dance
                 | Self::SurprisePause
                 | Self::DropItem
+                | Self::ExitVehicle
         )
     }
 

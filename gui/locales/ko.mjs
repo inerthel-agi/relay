@@ -89,6 +89,8 @@ export default {
   "trollSurprisePause": "깜짝 일시 정지",
   "trollWeaponSwap": "무기 바꾸기",
   "trollDropItem": "아이템 버리기",
+
+  "trollExitVehicle": "차량에서 내리기",
   "trollShake": "흔들기",
   "trollLook": "위나 아래 보기",
   "trollUTurn": "뒤돌기",

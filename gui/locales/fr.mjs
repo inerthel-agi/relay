@@ -89,6 +89,8 @@ export default {
   "trollSurprisePause": "Pause surprise",
   "trollWeaponSwap": "Changer d’arme",
   "trollDropItem": "Lâcher un objet",
+
+  "trollExitVehicle": "Sortir du véhicule",
   "trollShake": "Secousse",
   "trollLook": "Regarder en haut ou en bas",
   "trollUTurn": "Demi-tour",

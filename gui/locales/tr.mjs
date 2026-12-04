@@ -89,6 +89,8 @@ export default {
   "trollSurprisePause": "Sürpriz duraklatma",
   "trollWeaponSwap": "Silah değiştir",
   "trollDropItem": "Eşya bırak",
+
+  "trollExitVehicle": "Araçtan in",
   "trollShake": "Salla",
   "trollLook": "Yukarı veya aşağı bak",
   "trollUTurn": "Geri dön",

@@ -97,6 +97,7 @@ fn catalogue_has_only_fixed_actions_and_named_choices_can_never_close_a_game() {
                 Action::Tap { key } | Action::Dance { key, .. } => assert_eq!(key, "A"),
                 Action::Look { dy } => assert_eq!(dy, 99),
                 Action::UTurn { dx } | Action::Spin { dx, .. } => assert_eq!(dx, -420),
+                Action::Shake { strength, .. } => assert_eq!(strength, 52),
                 _ => {}
             }
         }
