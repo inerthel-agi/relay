@@ -17,6 +17,7 @@ use std::{
 };
 use tokio::sync::watch;
 
+pub(crate) mod game_info;
 pub(crate) mod platform;
 mod policy;
 pub(crate) mod settings;

@@ -56,6 +56,24 @@ test("the Control room holds the live controls and the review queue", () => {
   assert.equal(require("../gui/navigation-layout.mjs").pageMetadata.live.title, "navGroupLive");
 });
 
+test("the Live hub opens each part of the Control room on its own page", () => {
+  const { pageMetadata, routePath } = require("../gui/navigation-layout.mjs");
+  const live = pageOf("live");
+  const hub = live.match(/class="shell-grid live-hub" data-focus="live">[\s\S]*?<\/div>/)[0];
+  const cards = [...hub.matchAll(/data-go-to-page="([A-Za-z]+)"/g)].map((hit) => hit[1]);
+  assert.deepEqual(cards, ["liveReview", "liveNow", "liveComfort", "livePoll", "trollLive"]);
+  for (const route of cards) {
+    assert.deepEqual(routePath(route), ["live", route]);
+    assert.equal(pageMetadata[route].page, "live", route);
+    assert.ok(pageMetadata[route].focus, route);
+    assert.match(live, new RegExp(`data-(?:focus|setting-route)="${route}"`), route);
+  }
+  // The hub itself is a list: only its intro, readings and cards stay visible.
+  assert.equal(pageMetadata.live.focus, "list");
+  assert.equal((live.match(/data-focus="live"/g) || []).length, 3);
+  assert.deepEqual(routePath("softPause"), ["live", "liveComfort", "softPause"]);
+});
+
 test("the OBS message toggle lives on Outputs but still saves with the Messages form", () => {
   assert.match(pageOf("overlay"), /<input id="notifications-obs" name="notificationsObsEnabled" type="checkbox" form="messages-form">/);
   assert.doesNotMatch(pageOf("messages"), /id="notifications-obs"/);

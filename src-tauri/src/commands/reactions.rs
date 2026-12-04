@@ -4,7 +4,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::{
-    bot::ReactionAccessOptions,
+    bot::{MemberInfo, ReactionAccessOptions},
     config::AppConfig,
     model::RelayEvent,
     reaction_protection, reaction_trim,
@@ -39,6 +39,26 @@ pub async fn get_reaction_access_options(
     crate::bot::get_reaction_access_options(&core)
         .await
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn resolve_discord_members(
+    core: State<'_, Arc<AppCore>>,
+    ids: Vec<String>,
+) -> Result<Vec<MemberInfo>, String> {
+    crate::bot::resolve_members(&core, &ids)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn search_discord_members(
+    core: State<'_, Arc<AppCore>>,
+    query: String,
+) -> Result<Vec<MemberInfo>, String> {
+    crate::bot::search_members(&core, &query)
+        .await
+        .map_err(|error| format!("{error:#}"))
 }
 
 #[tauri::command]

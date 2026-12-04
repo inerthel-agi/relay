@@ -2978,8 +2978,10 @@ button.choice-chip:focus-visible span {
   font-variant-numeric: tabular-nums;
 }
 
+/* The unit column always exists, so fields with and without a unit line up. */
 .number-with-unit {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: 96px 14px;
   align-items: center;
   gap: 8px;
   white-space: nowrap;
@@ -4957,12 +4959,8 @@ video.history-item__thumb:not([src]) {
   font-size: calc(12px * var(--text-scale));
 }
 
-.module-field input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
-  min-height: 18px;
+.module-field .switch {
   margin: 8px 0;
-  accent-color: var(--accent);
 }
 
 .module-field ~ .button {
@@ -5132,7 +5130,7 @@ video.history-item__thumb:not([src]) {
   min-width: 0;
 }
 
-.reaction-list > li > .module-field input[type="checkbox"] {
+.reaction-list > li > .module-field .switch {
   margin: 11px 0;
 }
 
@@ -5925,6 +5923,10 @@ button.choice-chip.preset-card span.preset-card__body {
   .preset-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.moderation-tools {
+  margin-bottom: 22px;
 }
 
 .moderation-tools > summary {
@@ -7205,7 +7207,7 @@ html, body { min-width: 0; }
 .overview-dashboard .dashboard-tile[data-ready="true"] > span::before { background: var(--success); }
 :root .live-readings { grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 14px; }
 .advanced-disclosure { grid-column: 1 / -1; }
-.hub-presets { margin-top: 16px; }
+.shell-card--wide { grid-column: 1 / -1; min-height: 0; }
 .media-history-link { margin: 0 0 12px; gap: 7px; }
 .media-history { margin-top: 20px; }
 @media (prefers-reduced-motion: no-preference) {
@@ -7236,3 +7238,714 @@ html, body { min-width: 0; }
   :root .sidebar .shell-rail .navigation__item { min-height: 51px; padding-block: 4px; }
   .rail-icon { width: 29px; height: 29px; }
 }
+
+/* Links that open another page: accent text with an arrow, never a full-width grey button. */
+.text-link--arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  width: fit-content;
+  min-height: 32px;
+  padding: 4px 0;
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+  font: inherit;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.text-link--arrow::after {
+  display: inline-block;
+  content: "→";
+}
+
+.text-link--arrow:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Sub-groups of a settings card: a heading and an indent rule instead of the browser's fieldset box. */
+.setting-group {
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 18px 0 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.setting-group > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+
+.setting-group > :not(legend) {
+  clear: both;
+}
+
+.setting-group > .setting-row,
+.setting-group > .field {
+  margin-left: 2px;
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+}
+
+.setting-group > .setting-row {
+  min-height: 60px;
+}
+
+#live-comfort > .setting-row .switch,
+.setting-group .switch {
+  flex: none;
+}
+
+/* Member and role lists: names instead of raw Discord IDs. */
+.id-picker-field {
+  gap: 6px;
+  color: var(--muted);
+}
+
+.id-picker-field > strong {
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+
+.id-picker {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.id-picker__people {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+.id-picker__person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 5px 6px 5px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.id-picker__person:first-child {
+  border-top: 0;
+}
+
+.id-picker__avatar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  overflow: hidden;
+  border-radius: 50%;
+  color: var(--muted);
+  background: var(--surface-subtle);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 700;
+}
+
+.id-picker__avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.id-picker__name {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.id-picker__name strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.id-picker__name small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.id-picker__person.is-unknown strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.id-picker__id {
+  font-family: Consolas, monospace;
+}
+
+.id-picker__roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.id-picker__role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 2px 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: calc(12px * var(--text-scale));
+}
+
+.id-picker__role.is-unknown {
+  color: var(--muted);
+}
+
+.id-picker__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.id-picker__remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  background: transparent;
+  font-size: calc(16px * var(--text-scale));
+  line-height: 1;
+}
+
+.id-picker__role .id-picker__remove {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+}
+
+.id-picker__remove:hover {
+  color: var(--danger);
+  background: var(--surface-subtle);
+}
+
+.id-picker__empty {
+  margin: 0;
+  font-size: calc(12px * var(--text-scale));
+}
+
+.id-picker__adder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  background: var(--canvas);
+}
+
+.id-picker__adder:focus-within {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.id-picker__adder:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.id-picker__adder input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+
+.id-picker__adder input:focus {
+  background: transparent;
+}
+
+.id-picker__plus {
+  font-size: calc(15px * var(--text-scale));
+  line-height: 1;
+}
+
+.id-picker__results {
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 28%);
+  list-style: none;
+}
+
+.id-picker__results[hidden] {
+  display: none;
+}
+
+.id-picker__option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.id-picker__option:hover,
+.id-picker__option[aria-selected="true"] {
+  background: var(--surface-subtle);
+}
+
+.id-picker__message {
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+
+/* One look for every checkbox that is not a switch (multi-choice lists). */
+input[type="checkbox"]:not(.switch > input) {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--canvas);
+  vertical-align: middle;
+  cursor: pointer;
+  appearance: none;
+}
+
+input[type="checkbox"]:not(.switch > input)::after {
+  position: absolute;
+  top: 1px;
+  left: 4.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--inverse-ink);
+  border-width: 0 2px 2px 0;
+  content: "";
+  opacity: 0;
+  transform: rotate(45deg) scale(0.3);
+}
+
+input[type="checkbox"]:not(.switch > input):hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+input[type="checkbox"]:not(.switch > input):checked {
+  border-color: var(--inverse);
+  background: var(--inverse);
+}
+
+input[type="checkbox"]:not(.switch > input):checked::after {
+  opacity: 1;
+  transform: rotate(45deg) scale(1);
+}
+
+input[type="checkbox"]:not(.switch > input):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:disabled,
+.switch input:disabled + .switch__track {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.switch__track {
+  cursor: pointer;
+}
+
+label:hover .switch input:not(:disabled) + .switch__track {
+  border-color: var(--ink);
+}
+
+/* Motion: springy switch thumb that stretches while pressed, popping check marks,
+   new list entries that slide in. Off for people who ask for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .switch__track {
+    transition: background 200ms ease, border-color 200ms ease;
+  }
+
+  .switch__track::after {
+    transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), width 160ms ease, background 200ms ease;
+  }
+
+  .switch input:not(:disabled):active + .switch__track::after {
+    width: 18px;
+  }
+
+  .switch input:not(:disabled):checked:active + .switch__track::after {
+    transform: translateX(12px);
+  }
+
+  input[type="checkbox"]:not(.switch > input) {
+    transition: background 160ms ease, border-color 160ms ease, transform 120ms ease;
+  }
+
+  input[type="checkbox"]:not(.switch > input)::after {
+    transition: opacity 120ms ease, transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  input[type="checkbox"]:not(.switch > input):not(:disabled):active {
+    transform: scale(0.88);
+  }
+
+  .id-picker .is-new {
+    animation: id-picker-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .id-picker__results:not([hidden]) {
+    animation: id-picker-in 180ms ease-out;
+  }
+
+  .id-picker__remove {
+    transition: color 140ms ease, background 140ms ease, transform 120ms ease;
+  }
+
+  .id-picker__remove:active {
+    transform: scale(0.85);
+  }
+
+  .text-link--arrow::after {
+    transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .text-link--arrow:hover::after {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes id-picker-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* Game Troll: status under the title, room between the controls of each section. */
+#troll-live-state {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 400;
+}
+
+#troll-live-error:empty {
+  display: none;
+}
+
+#game-troll-live > .troll-actions {
+  margin-top: 18px;
+}
+
+#troll-form .settings-disclosure__content {
+  padding-bottom: 14px;
+}
+
+#troll-form .settings-disclosure__content > :is(.field, .section-actions, .section-copy, .setting-group),
+#troll-bindings > :is(.field, .section-copy, .setting-group) {
+  margin-block: 8px;
+}
+
+#troll-bindings {
+  margin-top: 12px;
+}
+
+#troll-digits label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+
+/* Live page cards: an empty status takes no room, a filled one sits on the right edge. */
+:is(#live-comfort, #live-poll) > .save-state:empty {
+  display: none;
+}
+
+:is(#live-comfort, #live-poll) > .save-state {
+  margin: 6px 0 0 auto;
+}
+
+/* Game Troll numbers: a compact field on the right, like the Live page, so labels stay on one line. */
+#troll-form .setting-row > input[type="number"] {
+  flex: 0 0 96px;
+  width: 96px;
+}
+
+/* Disclosure header: an inset rounded row instead of a flush band; the open state is marked
+   by a filled toggle, so the header reads as a heading of the content below it. */
+.settings-disclosure:not(.moderation-disclosure) summary {
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-radius: var(--radius-md);
+  transition: background-color 140ms ease;
+}
+
+.settings-disclosure summary small:empty {
+  display: none;
+}
+
+#troll-games-summary {
+  overflow: hidden;
+  max-width: 52ch;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Bordered moderation cards keep their own padding; their toggle column fits the round button. */
+.moderation-disclosure summary {
+  grid-template-columns: minmax(0, 1fr) 26px;
+  align-items: center;
+}
+
+.settings-disclosure summary i {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.settings-disclosure summary i::before,
+.settings-disclosure summary i::after {
+  top: 12px;
+  left: 7px;
+}
+
+.settings-disclosure[open] > summary i {
+  border-color: var(--inverse);
+  background: var(--inverse);
+}
+
+.settings-disclosure[open] > summary i::before,
+.settings-disclosure[open] > summary i::after {
+  background: var(--inverse-ink);
+}
+
+/* Allowed games: one selectable card per executable. */
+.troll-games {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.troll-games__empty {
+  margin: 0;
+  padding: 18px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+
+.troll-game {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.troll-game:hover {
+  border-color: var(--line-strong);
+}
+
+.troll-game:has(.troll-game__radio:checked) {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.troll-game:has(.troll-game__radio:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.troll-game__radio {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.troll-game__icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
+.troll-game__icon--empty {
+  display: grid;
+  place-items: center;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.troll-game__text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.troll-game__name,
+.troll-game__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.troll-game__name {
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+
+.troll-game__meta {
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+}
+
+.troll-game__checks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.troll-game__ac {
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--inverse);
+  color: var(--inverse-ink);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.troll-game__ac--none {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+@media (max-width: 560px) {
+  .troll-game {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .troll-game__checks {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+/* Protection cards open a page that shows only their own section of a shared settings page. */
+.is-focus-hidden {
+  display: none !important;
+}
+
+details.is-focus-path > summary {
+  display: none;
+}
+
+/* No summary above it any more: one card (the page section) with an even inset, instead of a
+   second bordered card and the indent under the title. */
+details.is-focus-path {
+  border: 0;
+  background: transparent;
+}
+
+details.is-focus-path > .settings-disclosure__content {
+  padding: 6px 6px 0;
+}
+
+/* Its heading is hidden; the save status stays, in the card's corner instead of an empty row. */
+.panel-section:has(> .section-heading > .is-focus-hidden) {
+  position: relative;
+}
+
+/* A focused group already has the page title: no repeated legend and no indent rule. */
+.setting-group.is-focus-path {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.setting-group.is-focus-path > legend,
+.panel-section.is-focus-path > h3:first-child {
+  display: none;
+}
+
+.setting-group.is-focus-path > :is(.setting-row, .field) {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+.section-heading:has(> .is-focus-hidden) {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  margin: 0;
+}
+
+/* Live hub: the wide review card, then the other parts two by two. */
+.live-hub { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) { .live-hub { grid-template-columns: minmax(0, 1fr); } }

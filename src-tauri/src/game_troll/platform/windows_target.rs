@@ -250,49 +250,207 @@ impl VersionIdentity {
     }
 }
 
-fn product_info_allowed(path: &Path) -> Result<bool, ()> {
-    let file = wide(path.as_os_str());
-    let size = unsafe { GetFileVersionInfoSizeW(file.as_ptr(), std::ptr::null_mut()) };
-    if size == 0 {
-        return Ok(false);
-    }
-    if size > 4 * 1024 * 1024 {
-        return Err(());
-    }
-    let mut data = vec![0u32; (size as usize).div_ceil(4)];
-    if unsafe { GetFileVersionInfoW(file.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
-        return Err(());
-    }
-    let fixed = version_words(&data, r"\", false)?.ok_or(())?;
-    if fixed.len() < 26 || fixed[..2] != [0x04bd, 0xfeef] {
-        return Err(());
-    }
-    let mut identity = VersionIdentity::default();
-    let mut languages = vec![(0x0409u16, 0x04b0u16), (0x0409, 0x04e4), (0, 0x04b0)];
-    if let Some(words) = version_words(&data, r"\VarFileInfo\Translation", false)? {
-        if !words.len().is_multiple_of(2) || words.len() > 256 {
+struct VersionInfo {
+    data: Vec<u32>,
+    languages: Vec<(u16, u16)>,
+}
+
+impl VersionInfo {
+    /// `Ok(None)` when the file has no version resource at all.
+    fn read(path: &Path) -> Result<Option<Self>, ()> {
+        let file = wide(path.as_os_str());
+        let size = unsafe { GetFileVersionInfoSizeW(file.as_ptr(), std::ptr::null_mut()) };
+        if size == 0 {
+            return Ok(None);
+        }
+        if size > 4 * 1024 * 1024 {
             return Err(());
         }
-        languages.extend(words.as_chunks::<2>().0.iter().map(|w| (w[0], w[1])));
+        let mut data = vec![0u32; (size as usize).div_ceil(4)];
+        if unsafe { GetFileVersionInfoW(file.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
+            return Err(());
+        }
+        let fixed = version_words(&data, r"\", false)?.ok_or(())?;
+        if fixed.len() < 26 || fixed[..2] != [0x04bd, 0xfeef] {
+            return Err(());
+        }
+        let mut languages = vec![(0x0409u16, 0x04b0u16), (0x0409, 0x04e4), (0, 0x04b0)];
+        if let Some(words) = version_words(&data, r"\VarFileInfo\Translation", false)? {
+            if !words.len().is_multiple_of(2) || words.len() > 256 {
+                return Err(());
+            }
+            languages.extend(words.as_chunks::<2>().0.iter().map(|w| (w[0], w[1])));
+        }
+        languages.sort_unstable();
+        languages.dedup();
+        Ok(Some(Self { data, languages }))
     }
-    languages.sort_unstable();
-    languages.dedup();
-    for (language, cp) in languages {
-        for field in [
+
+    fn each(&self, fields: &[&str], mut seen: impl FnMut(&str, &str)) -> Result<(), ()> {
+        for (language, cp) in &self.languages {
+            for field in fields {
+                let query = format!(r"\StringFileInfo\{language:04x}{cp:04x}\{field}");
+                if let Some(words) = version_words(&self.data, &query, true)? {
+                    let end = words.iter().position(|&w| w == 0).unwrap_or(words.len());
+                    let value = String::from_utf16(&words[..end]).map_err(|_| ())?;
+                    seen(field, &value);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn product_info_allowed(path: &Path) -> Result<bool, ()> {
+    let Some(info) = VersionInfo::read(path)? else {
+        return Ok(false);
+    };
+    let mut identity = VersionIdentity::default();
+    info.each(
+        &[
             "OriginalFilename",
             "InternalName",
             "ProductName",
             "FileDescription",
-        ] {
-            let query = format!(r"\StringFileInfo\{language:04x}{cp:04x}\{field}");
-            if let Some(words) = version_words(&data, &query, true)? {
-                let end = words.iter().position(|&w| w == 0).unwrap_or(words.len());
-                let value = String::from_utf16(&words[..end]).map_err(|_| ())?;
-                identity.observe(field, &value);
-            }
+        ],
+        |field, value| identity.observe(field, value),
+    )?;
+    Ok(identity.allowed())
+}
+
+/// Display name and publisher from the version resource, for the panel's game list only.
+pub(crate) fn game_labels(path: &Path) -> (Option<String>, Option<String>) {
+    let mut found: [Option<String>; 3] = Default::default();
+    if let Ok(Some(info)) = VersionInfo::read(path) {
+        let _ = info.each(
+            &["ProductName", "FileDescription", "CompanyName"],
+            |field, value| {
+                let value = value.trim();
+                let slot = match field {
+                    "ProductName" => 0,
+                    "FileDescription" => 1,
+                    _ => 2,
+                };
+                if found[slot].is_none()
+                    && !value.is_empty()
+                    && !value.chars().any(char::is_control)
+                {
+                    found[slot] = Some(value.chars().take(80).collect());
+                }
+            },
+        );
+    }
+    let [product, description, company] = found;
+    (product.or(description), company)
+}
+
+/// The shell icon as top-down BGRA pixels. The file is read as a resource image, never run.
+pub(crate) fn game_icon(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::{
+        Graphics::Gdi::{
+            BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC,
+            GetDIBits, GetObjectW, HBITMAP, ReleaseDC,
+        },
+        UI::{
+            Shell::SHDefExtractIconW,
+            WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO},
+        },
+    };
+    let file = wide(path.as_os_str());
+    let mut icon = HICON(std::ptr::null_mut());
+    unsafe {
+        SHDefExtractIconW(
+            windows::core::PCWSTR(file.as_ptr()),
+            0,
+            0,
+            Some(&mut icon),
+            None,
+            48,
+        )
+    }
+    .ok()
+    .ok()?;
+    if icon.is_invalid() {
+        return None;
+    }
+    let mut info = ICONINFO::default();
+    let read = unsafe { GetIconInfo(icon, &mut info) };
+    let _ = unsafe { DestroyIcon(icon) };
+    read.ok()?;
+    let pixels = |bitmap: HBITMAP| -> Option<(u32, u32, Vec<u8>)> {
+        if bitmap.is_invalid() {
+            return None;
+        }
+        let mut shape = BITMAP::default();
+        let size = std::mem::size_of::<BITMAP>() as i32;
+        if unsafe {
+            GetObjectW(
+                bitmap.into(),
+                size,
+                Some((&mut shape as *mut BITMAP).cast()),
+            )
+        } != size
+        {
+            return None;
+        }
+        let (width, height) = (
+            u32::try_from(shape.bmWidth).ok()?,
+            u32::try_from(shape.bmHeight).ok()?,
+        );
+        if !(1..=256).contains(&width) || !(1..=256).contains(&height) {
+            return None;
+        }
+        let mut header = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut out = vec![0u8; (width * height * 4) as usize];
+        let dc = unsafe { GetDC(None) };
+        let lines = unsafe {
+            GetDIBits(
+                dc,
+                bitmap,
+                0,
+                height,
+                Some(out.as_mut_ptr().cast()),
+                &mut header,
+                DIB_RGB_COLORS,
+            )
+        };
+        unsafe { ReleaseDC(None, dc) };
+        (lines == height as i32).then_some((width, height, out))
+    };
+    let color = pixels(info.hbmColor);
+    let mask = pixels(info.hbmMask);
+    unsafe {
+        let _ = DeleteObject(info.hbmColor.into());
+        let _ = DeleteObject(info.hbmMask.into());
+    }
+    let (width, height, mut bgra) = color?;
+    // Icons without an alpha channel take their transparency from the AND mask.
+    if bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+        let (_, mask_height, mask) = mask.filter(|(w, _, _)| *w == width)?;
+        if mask_height < height {
+            return None;
+        }
+        for (pixel, bit) in bgra
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(mask.as_chunks::<4>().0)
+        {
+            pixel[3] = if bit[0] == 0 { 255 } else { 0 };
         }
     }
-    Ok(identity.allowed())
+    Some((width, height, bgra))
 }
 
 pub(super) fn hwnd(target: &Target) -> HWND {

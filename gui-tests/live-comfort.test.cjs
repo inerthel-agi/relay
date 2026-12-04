@@ -37,7 +37,7 @@ test("paused status survives a panel rebuild, yields to Panic and alerts, and re
 
 test("featured settings have a deep link, three card states and localized searchable controls", () => {
   const panel = gui("panel.html");
-  assert.deepEqual(pageMetadata.featured, { parent: "features", title: "liveFeatured", page: "live", target: "featured-settings" });
+  assert.deepEqual(pageMetadata.featured, { parent: "features", title: "liveFeatured", page: "live", target: "featured-settings", focus: true });
   assert.match(panel, /data-go-to-page="featured"/);
   assert.match(panel, /id="featured-settings" data-setting-route="featured"/);
   const data = { config: { liveComfort: { featuredMessageEnabled: false } }, credentials: { configured: true } };

@@ -33,6 +33,8 @@ pub struct ReactionAccessChannel {
 pub struct ReactionAccessRole {
     pub id: String,
     pub name: String,
+    /// Discord role colour as 0xRRGGBB; 0 means the role has no colour.
+    pub color: u32,
     pub guild_id: String,
     pub guild_name: String,
 }
@@ -127,6 +129,7 @@ fn catalog_for_guild(
         .map(|role| ReactionAccessRole {
             id: role.id.to_string(),
             name: role.name.clone(),
+            color: role.colour.0,
             guild_id: guild_id_text.clone(),
             guild_name: guild_name.clone(),
         })
@@ -165,6 +168,7 @@ mod tests {
             roles: vec![ReactionAccessRole {
                 id: "30".into(),
                 name: "Member".into(),
+                color: 0x58b989,
                 guild_id: "2".into(),
                 guild_name: "Relay server".into(),
             }],
@@ -184,6 +188,7 @@ mod tests {
                 "roles": [{
                     "id": "30",
                     "name": "Member",
+                    "color": 0x58b989,
                     "guildId": "2",
                     "guildName": "Relay server"
                 }]

@@ -1,6 +1,7 @@
 use crate::{
     config::AppConfig,
     game_troll::{
+        game_info::{GameInfo, MAX_GAMES, describe},
         platform::canonical_game,
         settings::{Game, Settings},
     },
@@ -27,6 +28,16 @@ pub async fn pick_game_troll_game() -> Result<Option<String>, String> {
     })
     .await
     .map_err(|_| "trollInvalidGame".to_owned())?
+}
+
+#[tauri::command]
+pub async fn describe_game_troll_games(executables: Vec<String>) -> Result<Vec<GameInfo>, String> {
+    if executables.len() > MAX_GAMES {
+        return Err("trollInvalidGame".to_owned());
+    }
+    tokio::task::spawn_blocking(move || executables.iter().map(|path| describe(path)).collect())
+        .await
+        .map_err(|_| "trollInvalidGame".to_owned())
 }
 
 fn resolve_new_games(

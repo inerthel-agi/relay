@@ -18,6 +18,8 @@ permissions = [
   "allow-save-music-queue-settings",
   "allow-get-reactions",
   "allow-get-reaction-access-options",
+  "allow-resolve-discord-members",
+  "allow-search-discord-members",
   "allow-save-reactions",
   "allow-import-reaction-sound",
   "allow-preview-reaction-trim",
@@ -120,6 +122,7 @@ identifier = "allow-game-troll-owner"
 description = "Only the local owner panel configures and arms Game Troll"
 permissions = [
   "allow-pick-game-troll-game",
+  "allow-describe-game-troll-games",
   "allow-save-game-troll-settings",
   "allow-get-game-troll-status",
   "allow-set-game-troll-armed",

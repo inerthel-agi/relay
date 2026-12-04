@@ -14,6 +14,8 @@ pub(crate) mod visual;
 mod windows_input;
 #[cfg(windows)]
 mod windows_target;
+#[cfg(windows)]
+pub(crate) use windows_target::{game_icon, game_labels};
 
 pub(crate) fn input_available() -> bool {
     #[cfg(all(windows, not(test)))]

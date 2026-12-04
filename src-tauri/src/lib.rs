@@ -262,6 +262,7 @@ pub fn run() {
             commands::live_comfort::save_live_comfort,
             commands::screen::save_screen_settings,
             commands::game_troll::pick_game_troll_game,
+            commands::game_troll::describe_game_troll_games,
             commands::game_troll::save_game_troll_settings,
             commands::live_comfort::set_live_shortcut,
             commands::live_comfort::set_soft_pause,
@@ -282,6 +283,8 @@ pub fn run() {
             commands::message_pin::unpin_message,
             commands::reactions::get_reactions,
             commands::reactions::get_reaction_access_options,
+            commands::reactions::resolve_discord_members,
+            commands::reactions::search_discord_members,
             commands::reactions::save_reactions,
             commands::reactions::import_reaction_sound,
             commands::reactions::preview_reaction_trim,
@@ -1013,6 +1016,7 @@ mod tray_page_tests {
         assert_eq!(tray_panel_page("moderation"), Some("moderation"));
         assert_eq!(tray_panel_page("discord"), Some("discord"));
         assert_eq!(tray_panel_page("live"), Some("live"));
+        assert_eq!(tray_panel_page("liveReview"), Some("liveReview"));
         assert_eq!(tray_panel_page("about"), None);
         assert_eq!(tray_panel_page("../moderation"), None);
     }
@@ -1340,9 +1344,16 @@ fn tray_open_control_panel(app: AppHandle, window: WebviewWindow, page: Option<S
 
 /// Panel pages the tray may open directly; anything else just shows the panel.
 fn tray_panel_page(page: &str) -> Option<&'static str> {
-    ["overview", "discord", "live", "moderation", "overlay"]
-        .into_iter()
-        .find(|allowed| *allowed == page)
+    [
+        "overview",
+        "discord",
+        "live",
+        "liveReview",
+        "moderation",
+        "overlay",
+    ]
+    .into_iter()
+    .find(|allowed| *allowed == page)
 }
 
 #[tauri::command]

@@ -2,31 +2,36 @@ import { trollReady } from "./game-troll.mjs";
 
 // Bookmarks, the tray and setting links also use these route names.
 export const pageMetadata = {
-  overview: { title: "shellHome" }, live: { title: "navGroupLive" },
+  overview: { title: "shellHome" }, live: { title: "navGroupLive", focus: "list" },
   features: { title: "shellFeatures" }, protection: { title: "shellProtection" }, settings: { title: "navSettings" },
   messages: { parent: "features", title: "moduleMessages" },
-  softPause: { parent: "live", page: "live", title: "livePause", target: "soft-pause-settings" },
-  reviewOverlay: { parent: "live", page: "live", title: "liveReviewOverlay", target: "review-overlay-settings" },
-  memberMedia: { parent: "live", page: "live", title: "liveMediaLimits", target: "member-media-settings" },
+  liveReview: { parent: "live", page: "live", title: "pendingMedia", focus: true },
+  liveNow: { parent: "live", page: "live", title: "liveNowTitle", focus: "list" },
+  liveComfort: { parent: "live", page: "live", title: "liveComfortTitle", focus: "list" },
+  // The Live hub's own way to the poll, so its back button and breadcrumb stay in Live.
+  livePoll: { parent: "live", page: "live", title: "pollTitle", focus: true },
+  softPause: { parent: "liveComfort", page: "live", title: "livePause", target: "soft-pause-settings", focus: "list" },
+  reviewOverlay: { parent: "liveComfort", page: "live", title: "liveReviewOverlay", target: "review-overlay-settings", focus: "list" },
+  memberMedia: { parent: "liveComfort", page: "live", title: "liveMediaLimits", target: "member-media-settings", focus: "list" },
   gameTroll: { parent: "features", title: "trollTitle" },
-  trollLive: { parent: "live", page: "live", title: "trollTitle", target: "game-troll-live" },
+  trollLive: { parent: "live", page: "live", title: "trollTitle", target: "game-troll-live", focus: true },
   trollGames: { parent: "gameTroll", page: "gameTroll", title: "trollGames", target: "troll-game-settings" },
   trollAccessSettings: { parent: "gameTroll", page: "gameTroll", title: "trollAccessSettings", target: "troll-access-settings" },
   trollEffects: { parent: "gameTroll", page: "gameTroll", title: "trollEffects", target: "troll-effect-settings" },
   trollRouletteSettings: { parent: "gameTroll", page: "gameTroll", title: "trollRoulette", target: "troll-roulette-settings" },
-  poll: { parent: "features", title: "pollTitle", page: "live", target: "live-poll" },
+  poll: { parent: "features", title: "pollTitle", page: "live", target: "live-poll", focus: true },
   onScreen: { parent: "overlay", title: "screenOutputSettings", page: "overlay", target: "screen-output-settings" },
-  featured: { parent: "features", title: "liveFeatured", page: "live", target: "featured-settings" },
+  featured: { parent: "features", title: "liveFeatured", page: "live", target: "featured-settings", focus: true },
   media: { parent: "features", title: "navMedia" },
   history: { parent: "media", title: "navHistory", page: "media", target: "media-history" },
   music: { parent: "features", title: "navMusic" }, reactions: { parent: "features", title: "moduleReactions" },
   commands: { parent: "features", title: "navDiscordCommands" },
-  moderation: { parent: "protection", title: "navModeration" },
-  review: { parent: "protection", title: "modPartManual", page: "moderation", target: "moderation-manual" },
-  words: { parent: "protection", title: "modPartWords", page: "moderation", target: "moderation-automod" },
-  images: { parent: "protection", title: "shellImages", page: "moderation", target: "moderation-ai-image-guard" },
-  privacy: { parent: "protection", title: "modPartPrivacy", page: "moderation", target: "moderation-privacy" },
-  honeypot: { parent: "protection", title: "honeypotChannel", page: "discord", target: "trap-settings" },
+  moderation: { parent: "protection", title: "moderationProtectionLevel", focus: "list" },
+  review: { parent: "protection", title: "modPartManual", page: "moderation", target: "moderation-manual", focus: true },
+  words: { parent: "protection", title: "modPartWords", page: "moderation", target: "moderation-automod", focus: true },
+  images: { parent: "protection", title: "shellImages", page: "moderation", target: "moderation-ai-image-guard", focus: true },
+  privacy: { parent: "protection", title: "modPartPrivacy", page: "moderation", target: "moderation-privacy", focus: true },
+  honeypot: { parent: "protection", title: "honeypotChannel", page: "discord", target: "trap-settings", focus: true },
   cleanup: { parent: "protection", title: "shellCleanup" },
   discord: { parent: "settings", title: "navDiscord" }, overlay: { parent: "settings", title: "navOutputs" },
   personalization: { parent: "settings", title: "appearance" },
@@ -42,6 +47,35 @@ export function routePath(route) {
     route = pageMetadata[route].parent;
   }
   return path;
+}
+
+export function clearRouteFocus(root) {
+  for (const node of root.querySelectorAll(".is-focus-path, .is-focus-hidden")) {
+    if (node.classList.contains("opened-for-route")) node.open = false;
+    node.classList.remove("is-focus-path", "is-focus-hidden", "opened-for-route");
+  }
+}
+
+// A focused route shows only its own sections of a shared page: the marked elements, their
+// ancestors and the form's save row or status. Everything else on the way is hidden until the next route.
+// `solo` (one section) also opens and flattens its disclosures; a list keeps them collapsible.
+export function focusRoute(root, route, solo = true) {
+  const marks = [...root.querySelectorAll(`[data-setting-route="${route}"], [data-focus~="${route}"]`)];
+  const path = new Set();
+  for (const mark of marks) for (let node = mark; node && node !== root; node = node.parentElement) path.add(node);
+  for (const node of path) {
+    if (solo) {
+      node.classList.add("is-focus-path");
+      if (node.tagName === "DETAILS" && !node.open) {
+        node.classList.add("opened-for-route");
+        node.open = true;
+      }
+    }
+    for (const sibling of node.parentElement.children) {
+      if (!path.has(sibling) && !sibling.matches(".settings-actions, .save-state")) sibling.classList.add("is-focus-hidden");
+    }
+  }
+  return marks.length > 0;
 }
 
 // A target within a shared detail page belongs to its most specific destination.

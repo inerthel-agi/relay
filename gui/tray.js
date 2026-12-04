@@ -237,7 +237,7 @@ function renderAttention(status) {
   const pending = (status.pendingMedia || []).length + (status.pendingTextCount || 0);
   const button = document.querySelector("#tray-attention");
   if (pending > 0) {
-    attentionPage = "live";
+    attentionPage = "liveReview";
     document.querySelector("#tray-attention-label").textContent = translate("pendingReview").replace("{count}", pending);
     document.querySelector("#tray-attention-action").textContent = translate("reviewNow");
   } else if (!status.bot.connected) {

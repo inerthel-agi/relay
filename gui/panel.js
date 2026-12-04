@@ -15,10 +15,11 @@ import { initializeDiscordCheck } from "./discord-check.mjs";
 import { initializeObsSetup, parseObsPort } from "./obs-setup.mjs";
 import { describeTroubleshootAnswer, initializeModerationUi, queueReasonLabel } from "./moderation-ui.mjs";
 import { initializeStreamStyle, normalizeStreamBackground, normalizeStreamStyle } from "./stream-style.mjs";
-import { cardStates, initialRoute, pageMetadata, routeForElement, routePath, statusMessage } from "./navigation-layout.mjs";
+import { cardStates, clearRouteFocus, focusRoute, initialRoute, pageMetadata, routeForElement, routePath, statusMessage } from "./navigation-layout.mjs";
 import { initializeHelpUi } from "./help-ui.mjs";
 import { initializeAccentPicker } from "./accent-picker.mjs";
 import { renderAccessMenu } from "./reaction-access.mjs";
+import { initializeIdPicker, refreshIdPickers } from "./id-picker.mjs";
 const { invoke } = window.__TAURI__.core;
 let moduleControls;
 // Created once the page is wired; applyPersonalization runs earlier at startup.
@@ -493,6 +494,7 @@ function applyLanguage() {
   localStorage.setItem("relay-language", language);
   localStorage.setItem("relay-locale", locale);
   applyTranslations();
+  refreshIdPickers();
   renderLanguagePicker();
   updateCheckButton.setAttribute("aria-label", `${t("checkUpdates")}. Relay v${currentAppVersion}`);
   updateMenuCloseButton.setAttribute("aria-label", t("closeUpdateMenu"));
@@ -1071,6 +1073,8 @@ function showPage(page, { recordHistory = true, moveFocus = false, target = null
     element.hidden = !active;
     element.classList.toggle("is-active", active);
   }
+  clearRouteFocus(document);
+  if (route.focus) focusRoute($(`[data-page="${route.page || page}"]`), page, route.focus !== "list");
   for (const button of $$("[data-page-target]")) {
     const active = button.dataset.pageTarget === destinationHub;
     button.classList.toggle("is-active", active);
@@ -1087,7 +1091,8 @@ function showPage(page, { recordHistory = true, moveFocus = false, target = null
   try { localStorage.setItem("relay-last-page", page); } catch { /* Storage is optional. */ }
   // Announce the new page to keyboard and screen reader users.
   if (moveFocus) pageTitleElement.focus({ preventScroll: true });
-  const destination = target || (route.target && document.getElementById(route.target));
+  // A focused route already is its section: open it at the top, with its title in view.
+  const destination = target || (!route.focus && route.target && document.getElementById(route.target));
   if (destination) settingsSearch.reveal(destination, { moveFocus });
   else $(".pages").scrollTop = 0;
 }
@@ -1132,7 +1137,12 @@ function renderStatusAlerts(alerts, date) {
   $("#runtime-alerts").hidden = !messages.length;
 }
 
+let botWasConnected;
 function setBotStatus(status) {
+  if (Boolean(status.connected) !== botWasConnected) {
+    botWasConnected = Boolean(status.connected);
+    refreshIdPickers({ connected: botWasConnected });
+  }
   botStatusElement.classList.toggle("is-online", status.connected);
   const gateway = status.alerts?.find((alert) => alert.source === "discord");
   botLabelElement.textContent = status.connected ? status.username || t("statusOnline")
@@ -2799,6 +2809,15 @@ const moderationUi = initializeModerationUi({
   onImageTrace: entries => screenUi.setTrace(entries),
   onActionFailed: reportQueueError,
 });
+for (const [id, kind, max] of [
+  ["moderation-trusted-roles", "role", 200], ["moderation-trusted-users", "member", 200],
+  ["moderation-blocked-users", "member", 200], ["featured-roles", "role", 100],
+  ["moderation-honeypot-exempt", "role", 200], ["privacy-exempt-role-ids", "role", 100],
+  ["troll-roles", "role", 100], ["custom-command-users", "member", 100], ["custom-command-roles", "role", 100],
+]) {
+  const labelKey = $(`#${id}-label`).dataset.i18n;
+  initializeIdPicker($(`#${id}`), { kind, max, t, formatTranslation, invoke, label: () => t(labelKey) });
+}
 const streamStyleUi = initializeStreamStyle({
   $, $$, t, formatTranslation, readStorage,
   getDesign: () => design, getTheme: () => theme,

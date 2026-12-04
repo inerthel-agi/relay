@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-describe-game-troll-games"
+description = "Enables the describe_game_troll_games command without any pre-configured scope."
+commands.allow = ["describe_game_troll_games"]
+
+[[permission]]
+identifier = "deny-describe-game-troll-games"
+description = "Denies the describe_game_troll_games command without any pre-configured scope."
+commands.deny = ["describe_game_troll_games"]

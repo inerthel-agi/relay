@@ -20,12 +20,12 @@ function setup() {
   return { elements, context };
 }
 
-test("pending moderation takes priority and opens the Control room, where the review queue lives", () => {
+test("pending moderation takes priority and opens the Control room's review page", () => {
   const { elements, context } = setup();
   context.renderAttentionForTest({ pendingMedia: [{}, {}], bot: { connected: false } });
   assert.equal(elements["#tray-attention"].hidden, false);
   assert.equal(elements["#tray-attention-label"].textContent, "2 waiting");
-  assert.equal(context.attentionPageForTest(), "live");
+  assert.equal(context.attentionPageForTest(), "liveReview");
 });
 
 test("held texts count in the tray reminder like held media", () => {
@@ -34,7 +34,7 @@ test("held texts count in the tray reminder like held media", () => {
   assert.equal(elements["#tray-attention"].hidden, false);
   assert.equal(elements["#tray-attention-label"].textContent, "3 waiting");
   context.renderAttentionForTest({ pendingMedia: [], pendingTextCount: 1, bot: { connected: true } });
-  assert.equal(context.attentionPageForTest(), "live");
+  assert.equal(context.attentionPageForTest(), "liveReview");
 });
 
 test("a disconnected bot points to the Discord page", () => {

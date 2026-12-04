@@ -219,3 +219,80 @@ test("the pre-picker warning explains online-game prohibitions, account risk and
     }
   }
 });
+
+test("allowed games show name, publisher, icon and detected anti-cheat, and selecting a card picks its bindings", async t => {
+  const profile = readyProfile("ink");
+  const other = String.raw`\\?\F:\Games\Other\Other.exe`;
+  profile.games.push({ executable: other, bindings: { jump: "Space" }, weaponDigits: [], turnDistance: 0, lookDistance: 0 });
+  const boot = { config: { gameTroll: profile } };
+  const asked = [];
+  const { $, ui } = simulatedPanel(t, boot, async (name, args) => {
+    if (name !== "describe_game_troll_games") return { armed: false, busy: false, inputAvailable: true };
+    asked.push(args.executables);
+    return [{ executable: "C:/Games/Fixture.exe", name: "Fixture Racer", publisher: "Fixture Studio", icon: "data:image/x-icon;base64,AAAB", antiCheats: ["BattlEye"], available: true },
+      { executable: args.executables[1], name: "Other", publisher: "", icon: "javascript:alert(1)", antiCheats: [], available: false }];
+  });
+  ui.apply(profile);
+  await new Promise(setImmediate);
+  const all = node => [node, ...(node.children || []).flatMap(all)];
+  const cards = $("#troll-game-list").children;
+  const text = card => all(card).map(n => n.textContent).filter(Boolean);
+  assert.deepEqual(asked, [["C:/Games/Fixture.exe", other]], "described once");
+  assert.deepEqual(text(cards[0]), ["Fixture Racer", "Fixture Studio · Fixture.exe", "BattlEye"]);
+  assert.deepEqual(text(cards[1]).slice(1), ["Other", "Other.exe", "trollGameMissing"]);
+  assert.equal(all(cards[0]).find(n => n.className === "troll-game__icon").src, "data:image/x-icon;base64,AAAB");
+  assert.ok(!all(cards[1]).some(n => n.src), "only icon data URLs from Relay are shown");
+  assert.equal(cards[1].title, other.slice(4));
+  assert.equal($("#troll-games-summary").textContent, "Fixture Racer, Other");
+  const radio = all(cards[1]).find(n => n.type === "radio");
+  radio.checked = true; radio.listeners.change();
+  assert.equal($("#troll-binding-key").value, "");
+  $("#troll-binding-kind").value = "jump"; $("#troll-binding-kind").listeners.change();
+  assert.equal($("#troll-binding-key").value, "Space");
+  assert.equal(ui.dirty(), false, "choosing a game to edit is not an edit");
+});
+
+test("a Protection card opens only its own section of the shared moderation page", () => {
+  const { clearRouteFocus, focusRoute } = require("../gui/navigation-layout.mjs");
+  const nodes = [];
+  function el(tag, attrs = {}, ...children) {
+    const node = { tagName: tag.toUpperCase(), attrs, children, open: false, classes: new Set(),
+      classList: { add: (...c) => c.forEach(x => node.classes.add(x)), contains: x => node.classes.has(x),
+        remove: (...c) => c.forEach(x => node.classes.delete(x)) },
+      matches: sel => sel.split(", ").includes("." + attrs.class) };
+    for (const child of children) child.parentElement = node;
+    nodes.push(node);
+    return node;
+  }
+  const words = el("details", { route: "words" }, el("summary"), el("div"));
+  const review = el("details", { route: "review" });
+  const save = el("div", { class: "settings-actions" });
+  const stepOne = el("section", { focus: "images" }), toggle = el("label", { route: "images" }), advice = el("label");
+  const ai = el("details", {}, el("summary"), stepOne, el("section", {}, toggle, advice));
+  const intro = el("div"), form = el("form", {}, words, review, ai, save);
+  const root = el("section", {}, intro, el("section", {}, el("header"), form));
+  root.querySelectorAll = sel => {
+    if (sel === ".is-focus-path, .is-focus-hidden") return nodes.filter(n => n.classes.has("is-focus-path") || n.classes.has("is-focus-hidden"));
+    const route = sel.match(/data-setting-route="(\w+)"/)[1];
+    return nodes.filter(n => n.attrs.route === route || n.attrs.focus === route);
+  };
+  const hidden = n => n.classes.has("is-focus-hidden");
+  assert.equal(focusRoute(root, "images"), true);
+  assert.deepEqual([intro, words, review, advice, ai.children[0]].map(hidden), [true, true, true, true, true]);
+  assert.deepEqual([stepOne, toggle, ai, form, save].map(hidden), [false, false, false, false, false], "provider steps and the save row stay");
+  assert.equal(ai.open, true);
+  assert.equal(focusRoute(root, "missing"), false);
+
+  clearRouteFocus(root);
+  assert.equal(ai.open, false, "Back restores the disclosure opened by the image route");
+  assert.ok(nodes.every(n => n.classes.size === 0));
+  ai.open = true;
+  focusRoute(root, "images");
+  clearRouteFocus(root);
+  assert.equal(ai.open, true, "Back preserves a disclosure the user had already opened");
+  words.attrs.focus = "moderation"; review.attrs.focus = "moderation"; intro.attrs.focus = "moderation";
+  assert.equal(focusRoute(root, "moderation", false), true);
+  assert.deepEqual([intro, words, review, save].map(hidden), [false, false, false, false]);
+  assert.equal(hidden(ai), true, "a section with its own card is left out of the level page");
+  assert.equal(words.open || words.classes.has("is-focus-path"), false, "listed sections stay collapsible");
+});

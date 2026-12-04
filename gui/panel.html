@@ -465,6 +465,12 @@
           <section class="page shell-hub" data-page="protection" hidden>
             <p class="shell-lead" data-i18n="shellProtectionLead">Manage what reaches your stream and what stays in your channel.</p>
             <div class="shell-grid">
+                <button class="shell-card shell-card--wide" type="button" data-go-to-page="moderation">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-moderation"></use></svg></span>
+                  <strong data-i18n="moderationProtectionLevel">Protection level</strong>
+                  <span class="card-copy" data-i18n="shellLevelCopy">Choose how careful Relay is, then adjust spam, sanctions, live alerts and the AI assistant.</span>
+                  <span class="card-foot"><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
                 <button class="shell-card" type="button" data-go-to-page="review">
                   <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-hand"></use></svg></span>
                   <strong data-i18n="modPartManual">Approve before showing</strong>
@@ -502,7 +508,6 @@
                   <span class="card-foot"><span class="card-state" data-card-state="cleanup" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
                 </button>
             </div>
-            <button type="button" class="button button--quiet hub-presets" data-go-to-page="moderation" data-go-to-target="moderation-preset-bar" data-i18n="moderationProtectionLevel">Protection level</button>
           </section>
 
           <section class="page shell-hub" data-page="settings" hidden>
@@ -573,12 +578,12 @@
 
           <!-- Control room: everything used during a stream, kept out of the settings pages. -->
           <section class="page" data-page="live" hidden>
-            <div class="page-intro page-intro--compact">
+            <div class="page-intro page-intro--compact" data-focus="live">
               <h2 data-i18n="liveTitle">Everything you touch during a stream.</h2>
               <p data-i18n="liveCopy">Pinned message, current media and queue. Panic and the music player stay in the top bar on every page.</p>
             </div>
-            <div class="overview-dashboard__grid live-readings">
-                <button class="dashboard-tile" type="button" data-go-to-page="live" data-go-to-target="moderation-list">
+            <div class="overview-dashboard__grid live-readings" data-focus="live">
+                <button class="dashboard-tile" type="button" data-go-to-page="liveReview">
                   <span data-i18n="dashboardPending">Awaiting moderation</span>
                   <strong id="dashboard-pending"></strong>
                 </button>
@@ -587,8 +592,41 @@
                   <strong id="dashboard-last-media"></strong>
                 </button>
             </div>
-            <section class="panel-section panel-section--wide" id="message-module"></section>
-            <section class="panel-section panel-section--wide live-media">
+            <!-- The Live hub: each card opens one section of this page on its own. -->
+            <div class="shell-grid live-hub" data-focus="live">
+                <button class="shell-card shell-card--wide" type="button" data-go-to-page="liveReview">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-hand"></use></svg></span>
+                  <strong data-i18n="pendingMedia">Pending media</strong>
+                  <span class="card-copy" data-i18n="liveReviewCopy"></span>
+                  <span class="card-foot"><span class="card-state" data-card-count="live" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="liveNow">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-media"></use></svg></span>
+                  <strong data-i18n="liveNowTitle"></strong>
+                  <span class="card-copy" data-i18n="liveNowCopy"></span>
+                  <span class="card-foot"><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="liveComfort">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-filter"></use></svg></span>
+                  <strong data-i18n="liveComfortTitle"></strong>
+                  <span class="card-copy" data-i18n="liveComfortCopy"></span>
+                  <span class="card-foot"><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="livePoll">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-chat"></use></svg></span>
+                  <strong data-i18n="pollTitle"></strong>
+                  <span class="card-copy" data-i18n="pollCopy"></span>
+                  <span class="card-foot"><span class="card-state" data-card-state="poll" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+                <button class="shell-card" type="button" data-go-to-page="trollLive">
+                  <span class="card-icon"><svg class="shell-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-features"></use></svg></span>
+                  <strong data-i18n="trollTitle"></strong>
+                  <span class="card-copy" data-i18n="trollCopy"></span>
+                  <span class="card-foot"><span class="card-state" data-card-state="gameTroll" hidden></span><span class="card-open" aria-hidden="true"><span data-i18n="setupOpen">Open</span> <span>→</span></span></span>
+                </button>
+            </div>
+            <section class="panel-section panel-section--wide" id="message-module" data-focus="liveNow"></section>
+            <section class="panel-section panel-section--wide live-media" data-focus="liveNow">
               <section class="transport">
                 <div class="transport__identity">
                   <img src="./assets/relay-radar.png" alt="">
@@ -605,28 +643,28 @@
               <section class="queue-panel"><h3 data-i18n="queueTitle"></h3><p id="queue-state" role="status" tabindex="-1"></p><ol id="queue-list"></ol></section>
             </section>
             <section class="panel-section panel-section--wide" id="live-comfort">
-              <div class="setting-row" id="soft-pause-settings" data-setting-route="softPause">
+              <div class="setting-row" id="soft-pause-settings" data-setting-route="softPause" data-focus="liveComfort">
                 <span><strong data-i18n="livePause"></strong><small id="soft-pause-state" role="status"></small></span>
                 <button id="soft-pause-button" class="button button--quiet" type="button" aria-pressed="false" data-i18n="livePause"></button>
               </div>
-              <label class="setting-row" id="review-overlay-settings" data-setting-route="reviewOverlay">
+              <label class="setting-row" id="review-overlay-settings" data-setting-route="reviewOverlay" data-focus="liveComfort">
                 <span><strong data-i18n="liveReviewOverlay"></strong><small data-i18n="liveReviewHelp"></small></span>
-                <input type="checkbox" id="review-overlay-enabled" data-comfort="reviewOverlayEnabled">
+                <span class="switch"><input type="checkbox" id="review-overlay-enabled" data-comfort="reviewOverlayEnabled"><span class="switch__track" aria-hidden="true"></span></span>
               </label>
-              <fieldset id="member-media-settings" data-setting-route="memberMedia">
+              <fieldset id="member-media-settings" data-setting-route="memberMedia" data-focus="liveComfort" class="setting-group">
                 <legend data-i18n="liveMediaLimits"></legend>
                 <p class="section-copy" data-i18n="liveLimitsHelp"></p>
-                <label class="setting-row"><strong data-i18n="liveMediaDelay"></strong><input type="number" min="0" max="4294967295" step="1" required id="member-media-delay" data-comfort="mediaMemberCooldownSeconds"></label>
-                <label class="setting-row"><strong data-i18n="liveMediaMax"></strong><input type="number" min="0" max="65535" step="1" required id="member-media-max" data-comfort="mediaMemberMaxPending"></label>
+                <label class="setting-row"><strong data-i18n="liveMediaDelay"></strong><span class="number-with-unit"><input type="number" min="0" max="4294967295" step="1" required id="member-media-delay" data-comfort="mediaMemberCooldownSeconds"><span data-i18n="unitSeconds">s</span></span></label>
+                <label class="setting-row"><strong data-i18n="liveMediaMax"></strong><span class="number-with-unit"><input type="number" min="0" max="65535" step="1" required id="member-media-max" data-comfort="mediaMemberMaxPending"></span></label>
               </fieldset>
-              <fieldset id="featured-settings" data-setting-route="featured">
+              <fieldset id="featured-settings" data-setting-route="featured" class="setting-group">
                 <legend data-i18n="liveFeatured"></legend>
-                <label class="setting-row"><span><strong data-i18n="liveFeatured"></strong><small data-i18n="liveFeaturedCopy"></small></span><input type="checkbox" id="featured-enabled" data-comfort="featuredMessageEnabled"></label>
-                <p class="section-copy"><span data-i18n="liveShowOnStream"></span></p>
-                <label class="setting-row"><strong data-i18n="liveFeaturedDuration"></strong><input type="number" min="1" max="65535" step="1" required id="featured-duration" data-comfort="featuredDurationSeconds"></label>
-                <label class="field"><strong data-i18n="liveFeaturedRoles"></strong><small data-i18n="liveFeaturedRolesHelp"></small><input type="text" autocomplete="off" id="featured-roles" data-comfort="featuredRoleIds"></label>
+                <p class="section-copy" data-i18n="liveFeaturedHow"></p>
+                <label class="setting-row"><span><strong data-i18n="modEnabled"></strong><small data-i18n="liveFeaturedCopy"></small></span><span class="switch"><input type="checkbox" id="featured-enabled" data-comfort="featuredMessageEnabled"><span class="switch__track" aria-hidden="true"></span></span></label>
+                <label class="setting-row"><strong data-i18n="liveFeaturedDuration"></strong><span class="number-with-unit"><input type="number" min="1" max="65535" step="1" required id="featured-duration" data-comfort="featuredDurationSeconds"><span data-i18n="unitSeconds">s</span></span></label>
+                <div class="field id-picker-field"><strong id="featured-roles-label" data-i18n="liveFeaturedRoles"></strong><small data-i18n="liveFeaturedRolesHelp"></small><input type="text" autocomplete="off" id="featured-roles" data-comfort="featuredRoleIds"></div>
               </fieldset>
-              <button type="button" class="button button--quiet" data-go-to-page="shortcuts" data-go-to-target="keyboard-settings" data-i18n="controlsGroup"></button>
+              <button type="button" class="text-link text-link--arrow" data-go-to-page="shortcuts" data-go-to-target="keyboard-settings" data-focus="liveComfort" data-i18n="controlsGroup"></button>
               <p id="live-comfort-state" class="save-state" role="status"></p>
             </section>
             <section class="panel-section panel-section--wide" id="game-troll-live" data-setting-route="trollLive">
@@ -639,9 +677,9 @@
                 <button type="button" class="button button--quiet" data-go-to-page="gameTroll" data-i18n="trollSettings"></button>
               </div>
             </section>
-            <section class="panel-section panel-section--wide" id="live-poll" data-setting-route="poll" data-screen-section>
+            <section class="panel-section panel-section--wide" id="live-poll" data-setting-route="poll" data-focus="livePoll" data-screen-section>
               <h3 data-i18n="pollTitle"></h3>
-              <label class="setting-row"><span><strong data-i18n="pollEnable"></strong><small data-i18n="pollCopy"></small></span><input id="screen-poll-enabled" type="checkbox" data-screen="pollEnabled"></label>
+              <label class="setting-row"><span><strong data-i18n="pollEnable"></strong><small data-i18n="pollCopy"></small></span><span class="switch"><input id="screen-poll-enabled" type="checkbox" data-screen="pollEnabled"><span class="switch__track" aria-hidden="true"></span></span></label>
               <p id="screen-poll-save" class="save-state" role="status"></p>
               <form id="live-poll-form" class="form-grid" hidden>
                 <label class="field field--wide"><span data-i18n="pollQuestion"></span><input name="question" type="text" maxlength="256" required></label>
@@ -655,7 +693,7 @@
               <p id="screen-poll-current" role="status" hidden></p>
               <p id="screen-poll-result" class="save-state" role="status"></p>
             </section>
-            <section class="panel-section panel-section--wide live-review">
+            <section class="panel-section panel-section--wide live-review" data-focus="liveReview">
               <div class="moderation-header">
                 <div>
                   <span class="kicker" data-i18n="pendingMedia">Pending media</span>
@@ -672,32 +710,33 @@
 
           <section class="page" data-page="gameTroll" hidden>
             <form id="troll-form" class="panel-section panel-section--wide settings-list" novalidate>
-              <label class="setting-row"><span><strong data-i18n="trollEnable"></strong><small data-i18n="trollCopy"></small></span><input type="checkbox" id="troll-enabled" data-troll-field="enabled"></label>
-              <label class="setting-row"><strong data-i18n="trollLiveOnly"></strong><input type="checkbox" id="troll-live-only" data-troll-field="liveOnly"></label>
+              <label class="setting-row"><span><strong data-i18n="trollEnable"></strong><small data-i18n="trollCopy"></small></span><span class="switch"><input type="checkbox" id="troll-enabled" data-troll-field="enabled"><span class="switch__track" aria-hidden="true"></span></span></label>
+              <label class="setting-row"><strong data-i18n="trollLiveOnly"></strong><span class="switch"><input type="checkbox" id="troll-live-only" data-troll-field="liveOnly"><span class="switch__track" aria-hidden="true"></span></span></label>
               <p class="section-copy" id="troll-capability" role="status"></p>
               <details id="troll-access-settings" class="settings-disclosure" data-setting-route="trollAccessSettings">
                 <summary><span><strong data-i18n="trollAccessSettings"></strong></span><i aria-hidden="true"></i></summary>
                 <div class="settings-disclosure__content">
                   <label class="field"><span data-i18n="customAllowedChannels"></span><input type="text" id="troll-channels" data-troll-field="allowedChannelIds" autocomplete="off"></label>
-                  <label class="field"><span data-i18n="customAllowedRoles"></span><input type="text" id="troll-roles" data-troll-field="allowedRoleIds" autocomplete="off"></label>
+                  <div class="field id-picker-field"><strong id="troll-roles-label" data-i18n="customAllowedRoles"></strong><input type="text" id="troll-roles" data-troll-field="allowedRoleIds" autocomplete="off"></div>
                   <p class="section-copy" data-i18n="trollAccessHelp"></p>
                   <label class="setting-row"><strong data-i18n="modGlobalCooldown"></strong><input id="troll-global" type="number" min="0" max="86400" step="1" required data-troll-field="globalCooldownSeconds"></label>
                   <label class="setting-row"><strong data-i18n="modMemberCooldown"></strong><input id="troll-member" type="number" min="0" max="86400" step="1" required data-troll-field="memberCooldownSeconds"></label>
                 </div>
               </details>
               <details id="troll-game-settings" class="settings-disclosure" data-setting-route="trollGames">
-                <summary><span><strong data-i18n="trollGames"></strong></span><i aria-hidden="true"></i></summary>
+                <summary><span><strong data-i18n="trollGames"></strong><small id="troll-games-summary"></small></span><i aria-hidden="true"></i></summary>
                 <div class="settings-disclosure__content">
-                  <label class="field"><span data-i18n="trollGames"></span><select id="troll-game"></select></label>
+                  <div id="troll-game-list" class="troll-games" role="radiogroup" data-i18n-aria-label="trollGames"></div>
+                  <p class="section-copy" data-i18n="trollAntiCheatHelp"></p>
                   <div class="section-actions troll-actions"><button id="troll-add-game" class="button button--quiet" type="button" data-i18n="trollAddGame"></button>
                     <button id="troll-remove-game" class="button button--quiet" type="button" disabled data-i18n="modRemove"></button></div>
                   <div id="troll-game-confirmation"></div>
-                  <fieldset id="troll-bindings" disabled>
+                  <fieldset id="troll-bindings" class="setting-group" disabled>
                     <legend data-i18n="trollBindings"></legend>
                     <p class="section-copy" id="troll-layout-help" data-i18n="trollLayoutHelp"></p>
                     <label class="field"><span data-i18n="trollChoice"></span><select id="troll-binding-kind"></select></label>
                     <label class="field"><span data-i18n="trollKey"></span><select id="troll-binding-key" aria-describedby="troll-layout-help"></select></label>
-                    <fieldset aria-describedby="troll-layout-help"><legend data-i18n="trollWeaponDigits"></legend><div class="section-actions troll-actions" id="troll-digits"></div></fieldset>
+                    <fieldset class="setting-group" aria-describedby="troll-layout-help"><legend data-i18n="trollWeaponDigits"></legend><div class="section-actions troll-actions" id="troll-digits"></div></fieldset>
                     <p class="section-copy" data-i18n="trollDistanceHelp"></p>
                     <label class="setting-row"><strong data-i18n="trollLookDistance"></strong><input id="troll-look-distance" type="number" min="-2000" max="2000" step="1" required></label>
                     <label class="setting-row"><strong data-i18n="trollTurnDistance"></strong><input id="troll-turn-distance" type="number" min="-2000" max="2000" step="1" required></label>
@@ -709,7 +748,7 @@
                 <div class="settings-disclosure__content">
                   <label class="field"><span data-i18n="trollChoice"></span><select id="troll-effect"></select></label>
                   <p id="troll-kind-notice" role="status" hidden data-i18n="trollInputUnavailable"></p>
-                  <label class="setting-row"><strong data-i18n="modEnabled"></strong><input id="troll-effect-enabled" type="checkbox"></label>
+                  <label class="setting-row"><strong data-i18n="modEnabled"></strong><span class="switch"><input id="troll-effect-enabled" type="checkbox"><span class="switch__track" aria-hidden="true"></span></span></label>
                   <label class="field"><span data-i18n="trollDiscordName"></span><input id="troll-effect-name" type="text" maxlength="80"></label>
                   <label class="setting-row" id="troll-effect-duration-row"><strong data-i18n="trollDuration"></strong><input id="troll-effect-duration" type="number" min="1" max="5" step="1"></label>
                   <label class="setting-row"><strong data-i18n="trollEffectCooldown"></strong><input id="troll-effect-cooldown" type="number" min="0" max="86400" step="1" required></label>
@@ -718,7 +757,7 @@
               <details id="troll-roulette-settings" class="settings-disclosure" data-setting-route="trollRouletteSettings">
                 <summary><span><strong data-i18n="trollRoulette"></strong></span><i aria-hidden="true"></i></summary>
                 <div class="settings-disclosure__content">
-                  <label class="setting-row"><strong data-i18n="trollEnableRoulette"></strong><input id="troll-roulette-enabled" type="checkbox" data-troll-field="rouletteEnabled"></label>
+                  <label class="setting-row"><strong data-i18n="trollEnableRoulette"></strong><span class="switch"><input id="troll-roulette-enabled" type="checkbox" data-troll-field="rouletteEnabled"><span class="switch__track" aria-hidden="true"></span></span></label>
                   <label class="field"><span data-i18n="trollDiscordName"></span><input id="troll-roulette-name" type="text" maxlength="80" data-troll-field="rouletteName" data-i18n-placeholder="trollRoulette"></label>
                   <label class="setting-row"><strong data-i18n="modGlobalCooldown"></strong><input id="troll-roulette-global" type="number" min="0" max="86400" step="1" required data-troll-field="rouletteGlobalCooldownSeconds"></label>
                   <label class="setting-row"><strong data-i18n="modMemberCooldown"></strong><input id="troll-roulette-member" type="number" min="0" max="86400" step="1" required data-troll-field="rouletteMemberCooldownSeconds"></label>
@@ -1351,11 +1390,11 @@
             <details class="panel-section panel-section--wide panel-disclosure" id="screen-output-settings" data-setting-route="onScreen">
               <summary class="section-heading"><h3 data-i18n="screenOutputSettings"></h3></summary>
               <form class="settings-list" id="screen-settings-form" data-screen-section>
-                <label class="setting-row"><strong data-i18n="screenUpNext"></strong><input id="screen-up-next" type="checkbox" data-screen="upNextEnabled"></label>
+                <label class="setting-row"><strong data-i18n="screenUpNext"></strong><span class="switch"><input id="screen-up-next" type="checkbox" data-screen="upNextEnabled"><span class="switch__track" aria-hidden="true"></span></span></label>
                 <p class="section-copy" data-i18n="screenHeightHelp"></p>
                 <label class="setting-row"><strong data-i18n="screenWidgetHeight"></strong><input id="screen-widget-height" type="number" min="0" max="16384" step="1" required data-screen="notificationWidgetMaxHeight"></label>
                 <label class="setting-row"><strong data-i18n="screenObsHeight"></strong><input id="screen-obs-height" type="number" min="0" max="16384" step="1" required data-screen="obsCardMaxHeight"></label>
-                <label class="setting-row"><strong data-i18n="screenLegacyWarnings"></strong><input id="screen-legacy-warnings" type="checkbox" data-screen="legacyWarningsEnabled"></label>
+                <label class="setting-row"><strong data-i18n="screenLegacyWarnings"></strong><span class="switch"><input id="screen-legacy-warnings" type="checkbox" data-screen="legacyWarningsEnabled"><span class="switch__track" aria-hidden="true"></span></span></label>
                 <p id="screen-output-save" class="save-state" role="status"></p>
               </form>
             </details>
@@ -1666,13 +1705,13 @@
           </section>
 
           <section class="page" data-page="moderation" hidden>
-            <div class="page-intro page-intro--compact">
+            <div class="page-intro page-intro--compact" data-focus="moderation">
               <p class="kicker" data-i18n="moderationKicker">Broadcast safety</p>
               <h2 data-i18n="moderationLevelTitle">How careful should Relay be?</h2>
               <p data-i18n="moderationLevelCopy">Pick a level. You can fine-tune each part below.</p>
             </div>
 
-            <section class="panel-section panel-section--wide moderation-toolbar" aria-labelledby="moderation-presets-title">
+            <section class="panel-section panel-section--wide moderation-toolbar" data-focus="moderation" aria-labelledby="moderation-presets-title">
               <div class="moderation-toolbar__presets">
                 <h3 id="moderation-presets-title" data-i18n="moderationProtectionLevel">Protection level</h3>
                 <div id="moderation-preset-bar" class="choice-chips preset-cards" role="group" aria-labelledby="moderation-presets-title">
@@ -1702,7 +1741,7 @@
               </div>
             </section>
 
-            <details class="panel-section panel-section--wide moderation-tools" data-advanced>
+            <details class="panel-section panel-section--wide moderation-tools" data-focus="moderation" data-advanced>
               <summary data-i18n="moderationToolsTitle">Statistics, test a message, my presets</summary>
               <div class="moderation-tools__body">
                 <div id="moderation-ai-settings" class="moderation-ai-settings" hidden>
@@ -1767,10 +1806,10 @@
 
             <section class="panel-section panel-section--wide moderation-settings">
               <div class="section-heading">
-                <div>
+                <div data-focus="moderation">
                   <h3 data-i18n="moderationFineTune">Fine-tune</h3>
                 </div>
-                <span id="moderation-save-state" class="save-state" role="status"></span>
+                <span id="moderation-save-state" class="save-state" role="status" data-focus="moderation review words images privacy"></span>
               </div>
               <form id="moderation-form" class="settings-list">
                 <details id="moderation-automod" data-setting-route="words" class="settings-disclosure moderation-disclosure" open>
@@ -1838,11 +1877,11 @@
                         <span class="switch__track" aria-hidden="true"></span>
                       </span>
                     </label>
-                    <label class="field field--full">
-                      <span data-i18n="privacyExemptRoles">Exempt Discord roles</span>
-                      <input id="privacy-exempt-role-ids" type="text" autocomplete="off" spellcheck="false" placeholder="&lt;@&amp;123456789012345678&gt;, 123456789012345678">
-                      <small data-i18n="privacyExemptRolesHelp">Enter role IDs or Discord role mentions separated by commas or new lines. These roles bypass filter words only; local privacy signals and manual moderation still apply.</small>
-                    </label>
+                    <div class="field field--full id-picker-field">
+                      <strong id="privacy-exempt-role-ids-label" data-i18n="privacyExemptRoles">Exempt Discord roles</strong>
+                      <small data-i18n="privacyExemptRolesHelp">These roles bypass filter words only; local privacy signals and manual moderation still apply.</small>
+                      <input id="privacy-exempt-role-ids" type="text" autocomplete="off" spellcheck="false">
+                    </div>
                   </div>
                 </details>
 
@@ -1855,7 +1894,7 @@
                     <i aria-hidden="true"></i>
                   </summary>
                   <div class="settings-disclosure__content moderation-disclosure__content">
-                    <button class="text-link" type="button" data-go-to-page="live" data-go-to-target="moderation-list" data-i18n="helpFixOpenLive">Open Control room</button>
+                    <button class="text-link text-link--arrow" type="button" data-go-to-page="liveReview" data-i18n="helpFixOpenLive">Open Control room</button>
                     <label class="setting-row setting-row--switch">
                       <span>
                         <strong data-i18n="enableModeration">Enable manual moderation</strong>
@@ -1956,21 +1995,21 @@
                         <span data-i18n="unitSeconds">s</span>
                       </span>
                     </label>
-                    <label class="field field--full">
-                      <span data-i18n="trustedRoles">Trusted roles</span>
-                      <input id="moderation-trusted-roles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678">
+                    <div class="field field--full id-picker-field">
+                      <strong id="moderation-trusted-roles-label" data-i18n="trustedRoles">Trusted roles</strong>
                       <small data-i18n="trustedRolesHelp">These roles skip manual review, cooldowns and spam checks. Blocking rules still apply.</small>
-                    </label>
-                    <label class="field field--full">
-                      <span data-i18n="trustedUsers">Trusted members</span>
-                      <input id="moderation-trusted-users" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678">
+                      <input id="moderation-trusted-roles" type="text" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field field--full id-picker-field">
+                      <strong id="moderation-trusted-users-label" data-i18n="trustedUsers">Trusted members</strong>
                       <small data-i18n="trustedUsersHelp">Member IDs, separated by commas. “Approve and trust” in the queue adds to this list.</small>
-                    </label>
-                    <label class="field field--full">
-                      <span data-i18n="blockedUsers">Ignored members</span>
-                      <input id="moderation-blocked-users" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678">
+                      <input id="moderation-trusted-users" type="text" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field field--full id-picker-field">
+                      <strong id="moderation-blocked-users-label" data-i18n="blockedUsers">Ignored members</strong>
                       <small data-i18n="blockedUsersHelp">Nothing from these member IDs is shown on stream. They are not sanctioned on Discord.</small>
-                    </label>
+                      <input id="moderation-blocked-users" type="text" autocomplete="off" spellcheck="false">
+                    </div>
                   </div>
                 </details>
 
@@ -2095,7 +2134,7 @@
                     </label>
                   </div>
                 </details>
-                <details id="moderation-spam" class="settings-disclosure moderation-disclosure" data-advanced>
+                <details id="moderation-spam" class="settings-disclosure moderation-disclosure" data-focus="moderation" data-advanced>
                   <summary>
                     <span class="moderation-disclosure__summary">
                       <strong data-i18n="spamAndLinks">Spam and links</strong>
@@ -2196,7 +2235,7 @@
                     </label>
                   </div>
                 </details>
-                <details id="moderation-sanctions" class="settings-disclosure moderation-disclosure" data-advanced>
+                <details id="moderation-sanctions" class="settings-disclosure moderation-disclosure" data-focus="moderation" data-advanced>
                   <summary>
                     <span class="moderation-disclosure__summary">
                       <strong data-i18n="modPartSanctions">Sanctions</strong>
@@ -2250,11 +2289,11 @@
                       <strong data-channel-name="honeypot-channel"></strong>
                       <button class="text-link" type="button" data-go-to-page="discord" data-go-to-target="honeypot-channel" data-i18n="channelChange">Change</button>
                     </p>
-                    <label class="field field--full">
-                      <span data-i18n="honeypotExempt">Roles the trap ignores</span>
-                      <input id="moderation-honeypot-exempt" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678">
+                    <div class="field field--full id-picker-field">
+                      <strong id="moderation-honeypot-exempt-label" data-i18n="honeypotExempt">Roles the trap ignores</strong>
                       <small data-i18n="honeypotExemptHelp">Moderators with these roles only get their message removed.</small>
-                    </label>
+                      <input id="moderation-honeypot-exempt" type="text" autocomplete="off" spellcheck="false">
+                    </div>
                     <label class="setting-row">
                       <span>
                         <strong data-i18n="honeypotTimeoutLength">Trap timeout length</strong>
@@ -2278,7 +2317,7 @@
                     <p id="moderation-automod-state" class="save-state" role="status"></p>
                   </div>
                 </details>
-                <details id="moderation-live" class="settings-disclosure moderation-disclosure" data-advanced>
+                <details id="moderation-live" class="settings-disclosure moderation-disclosure" data-focus="moderation" data-advanced>
                   <summary>
                     <span class="moderation-disclosure__summary">
                       <strong data-i18n="modPartLive">During a stream</strong>
@@ -2331,7 +2370,7 @@
                     </label>
                   </div>
                 </details>
-                <details id="moderation-ai" class="settings-disclosure moderation-disclosure" data-advanced>
+                <details id="moderation-ai" class="settings-disclosure moderation-disclosure" data-focus="moderation" data-advanced>
                   <summary>
                     <span class="moderation-disclosure__summary">
                       <strong data-i18n="aiAssistant">AI assistant</strong>
@@ -2340,7 +2379,7 @@
                     <i aria-hidden="true"></i>
                   </summary>
                   <div class="settings-disclosure__content moderation-disclosure__content">
-                    <section class="ai-step" data-ai-step="1">
+                    <section class="ai-step" data-ai-step="1" data-focus="images">
                       <h4 class="ai-step__title"><span class="ai-step__number">1</span><span data-i18n="aiStepProvider">Choose a provider</span></h4>
                       <div class="ai-providers" role="group" aria-label="AI provider" data-i18n-aria-label="aiProvider">
                         <button class="ai-provider" type="button" data-ai-provider=""><strong data-i18n="aiProviderOff">Off</strong><small data-i18n="aiProviderOffHelp">No AI</small></button>
@@ -2359,7 +2398,7 @@
                       </select>
                     </label>
                     </section>
-                    <section class="ai-step" data-ai-step="2">
+                    <section class="ai-step" data-ai-step="2" data-focus="images">
                       <h4 class="ai-step__title"><span class="ai-step__number">2</span><span data-i18n="aiStepKey">Paste its API key</span></h4>
                       <div class="moderation-ai__keys">
                       <div class="moderation-ai__key">
@@ -2390,7 +2429,7 @@
                       <small id="moderation-ai-free-key-hint" class="ai-step__hint" data-i18n="aiFreeKeyHint" hidden>With Anthropic, the OpenAI key is used only for OpenAI's free image filter. Without it, Anthropic also checks sexual content, violence and self-harm, with paid requests.</small>
                     </section>
                     <section class="ai-step" data-ai-step="3">
-                      <h4 class="ai-step__title"><span class="ai-step__number">3</span><span data-i18n="aiStepUse">Choose what the AI does</span></h4>
+                      <h4 class="ai-step__title" data-focus="images"><span class="ai-step__number">3</span><span data-i18n="aiStepUse">Choose what the AI does</span></h4>
                       <label class="setting-row setting-row--switch">
                       <span>
                         <strong data-i18n="aiAdviseHeld">Advise me on held messages</strong>
@@ -2434,8 +2473,8 @@
                       </fieldset>
                       <small class="ai-step__hint" data-i18n="aiImageGuardCost">Free: OpenAI's moderation filter, with your OpenAI key, whatever the provider. Paid: one request to your provider per image.</small>
                       <small class="ai-step__hint" data-i18n="aiImageGuardHold"></small>
-                      <label class="setting-row"><strong data-i18n="screenTrustedImages"></strong><input id="screen-trusted-images" type="checkbox" form="screen-settings-form" data-screen="checkTrustedImages"></label>
-                      <label class="setting-row"><strong data-i18n="screenTraceAccepted"></strong><input id="screen-trace-accepted" type="checkbox" form="screen-settings-form" data-screen="traceAcceptedImages"></label>
+                      <label class="setting-row"><strong data-i18n="screenTrustedImages"></strong><span class="switch"><input id="screen-trusted-images" type="checkbox" form="screen-settings-form" data-screen="checkTrustedImages"><span class="switch__track" aria-hidden="true"></span></span></label>
+                      <label class="setting-row"><strong data-i18n="screenTraceAccepted"></strong><span class="switch"><input id="screen-trace-accepted" type="checkbox" form="screen-settings-form" data-screen="traceAcceptedImages"><span class="switch__track" aria-hidden="true"></span></span></label>
                       <p id="screen-image-save" class="save-state" role="status"></p>
                       <div id="screen-trace" hidden>
                         <p class="section-copy" data-i18n="screenTraceHistory"></p>
@@ -2511,7 +2550,7 @@
               </form>
             </section>
 
-            <details class="settings-disclosure advanced-disclosure" data-advanced>
+            <details class="settings-disclosure advanced-disclosure" data-focus="moderation" data-advanced>
               <summary><span data-i18n="moderationLog"></span><i aria-hidden="true"></i></summary>
               <div class="settings-disclosure__content">
                 <section class="panel-section panel-section--wide moderation-log" aria-labelledby="moderation-log-title">
@@ -2667,14 +2706,14 @@
                     <label class="custom-check"><input name="custom-permission" value="moderateMembers" type="checkbox"><span data-i18n="permissionModerateMembers">Moderate Members</span></label>
                   </div>
                   <div class="form-grid custom-access-grid">
-                    <label class="field">
-                      <span data-i18n="customAllowedUsers">Allowed user IDs</span>
-                      <textarea id="custom-command-users" rows="3" autocomplete="off" spellcheck="false" data-i18n-placeholder="discordIdsPlaceholder" placeholder="One Discord ID or mention per line"></textarea>
-                    </label>
-                    <label class="field">
-                      <span data-i18n="customAllowedRoles">Allowed role IDs</span>
-                      <textarea id="custom-command-roles" rows="3" autocomplete="off" spellcheck="false" data-i18n-placeholder="discordIdsPlaceholder" placeholder="One Discord ID or mention per line"></textarea>
-                    </label>
+                    <div class="field id-picker-field">
+                      <strong id="custom-command-users-label" data-i18n="customAllowedUsers">Allowed user IDs</strong>
+                      <textarea id="custom-command-users" rows="3" autocomplete="off" spellcheck="false"></textarea>
+                    </div>
+                    <div class="field id-picker-field">
+                      <strong id="custom-command-roles-label" data-i18n="customAllowedRoles">Allowed role IDs</strong>
+                      <textarea id="custom-command-roles" rows="3" autocomplete="off" spellcheck="false"></textarea>
+                    </div>
                     <label class="field field--full">
                       <span data-i18n="customAllowedChannels">Allowed invocation channel IDs</span>
                       <textarea id="custom-command-channels" rows="3" autocomplete="off" spellcheck="false" data-i18n-placeholder="discordIdsPlaceholder" placeholder="One Discord ID or mention per line"></textarea>

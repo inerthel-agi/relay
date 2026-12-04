@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-resolve-discord-members"
+description = "Enables the resolve_discord_members command without any pre-configured scope."
+commands.allow = ["resolve_discord_members"]
+
+[[permission]]
+identifier = "deny-resolve-discord-members"
+description = "Denies the resolve_discord_members command without any pre-configured scope."
+commands.deny = ["resolve_discord_members"]

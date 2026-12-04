@@ -64,13 +64,16 @@ export async function confirmedGame(confirm, pick) {
 export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfigSave, getBootstrap, onConfigChanged, visible }) {
   const form = $("#troll-form"), save = $("#troll-save"), revert = $("#troll-revert"), saveState = $("#troll-save-state");
   const fields = $$("[data-troll-field]"), arm = $("#troll-arm"), stop = $("#troll-stop");
-  const game = $("#troll-game"), add = $("#troll-add-game"), remove = $("#troll-remove-game");
+  const game = $("#troll-game-list"), add = $("#troll-add-game"), remove = $("#troll-remove-game");
   const effect = $("#troll-effect"), active = $("#troll-effect-enabled"), effectName = $("#troll-effect-name");
   const duration = $("#troll-effect-duration"), cooldown = $("#troll-effect-cooldown");
   const binding = $("#troll-binding-kind"), key = $("#troll-binding-key"), digits = $("#troll-digits");
   const look = $("#troll-look-distance"), turn = $("#troll-turn-distance");
   let saved = null, latest = null, draft = gameTrollSettings();
   let selectedGame = 0, selectedEffect = "forward", selectedBinding = "forward";
+  const details = new Map();
+  let describing = false;
+  const focusGame = () => (game.querySelector?.("input:checked") || add).focus();
   let edited = false, saving = false, stale = false, editVersion = 0;
   let status = null, refreshing = false, commanding = false, statusVersion = 0;
 
@@ -117,13 +120,51 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     renderStatus();
   }
 
+  function describeGames() {
+    const missing = draft.games.map(g => g.executable).filter(path => !details.has(path));
+    if (!missing.length || describing) return;
+    describing = true;
+    Promise.resolve(invoke("describe_game_troll_games", { executables: missing }))
+      .then(list => { for (const path of missing) details.set(path, (Array.isArray(list) && list.find(info => info?.executable === path)) || null); })
+      .catch(() => { for (const path of missing) details.set(path, null); })
+      .finally(() => { describing = false; fillGame(); });
+  }
+
+  function node(tag, className, text) {
+    const item = document.createElement(tag); item.className = className;
+    if (text) item.textContent = text;
+    return item;
+  }
+
+  function gameCard(item, index) {
+    const info = details.get(item.executable), path = item.executable.replace(/^\\\\\?\\/, "");
+    const file = path.split(/[\\/]/).pop(), name = info?.name || file.replace(/\.exe$/i, "");
+    const card = node("label", "troll-game"), radio = node("input", "troll-game__radio");
+    radio.type = "radio"; radio.name = "troll-game"; radio.value = String(index); radio.checked = index === selectedGame;
+    radio.addEventListener("change", () => { if (radio.checked) { selectedGame = index; fillGame(); } });
+    let icon;
+    if (info?.icon?.startsWith("data:image/x-icon;base64,")) { icon = node("img", "troll-game__icon"); icon.src = info.icon; icon.alt = ""; }
+    else icon = node("span", "troll-game__icon troll-game__icon--empty", name.slice(0, 1).toUpperCase());
+    const text = node("span", "troll-game__text");
+    text.append(node("strong", "troll-game__name", name), node("small", "troll-game__meta", [info?.publisher, file].filter(Boolean).join(" · ")));
+    const checks = node("span", "troll-game__checks");
+    if (info?.antiCheats?.length) checks.append(...info.antiCheats.map(label => node("span", "troll-game__ac", label)));
+    else if (info) checks.append(node("span", "troll-game__ac troll-game__ac--none", t(info.available ? "trollNoAntiCheat" : "trollGameMissing")));
+    card.title = path;
+    card.append(radio, icon, text, checks);
+    return card;
+  }
+
   function fillGame() {
-    game.replaceChildren(...draft.games.map((g, index) => option(String(index), g.executable)));
-    if (!draft.games.length) game.append(option("", t("notConfigured")));
+    const focused = typeof game.contains === "function" && game.contains(document.activeElement);
     selectedGame = Math.max(0, Math.min(selectedGame, draft.games.length - 1));
-    game.value = draft.games.length ? String(selectedGame) : "";
+    game.replaceChildren(...draft.games.map(gameCard));
+    if (!draft.games.length) game.append(node("p", "troll-games__empty", t("trollNoGames")));
+    if (focused) focusGame();
+    $("#troll-games-summary").textContent = draft.games.map(g => details.get(g.executable)?.name || g.executable.split(/[\\/]/).pop()).join(", ");
+    describeGames();
     const item = draft.games[selectedGame];
-    game.disabled = remove.disabled = !item;
+    remove.disabled = !item;
     $("#troll-bindings").disabled = !item;
     key.value = item?.bindings?.[selectedBinding] || "";
     look.value = String(item?.lookDistance ?? 0);
@@ -242,7 +283,6 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       mark();
     });
   }
-  game.addEventListener("change", () => { selectedGame = Number(game.value); fillGame(); });
   binding.addEventListener("change", () => { selectedBinding = binding.value; fillGame(); });
   key.addEventListener("change", () => {
     const item = draft.games[selectedGame]; if (!item) return;
@@ -267,13 +307,13 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       }
       draft.games.push({ executable, bindings: {}, weaponDigits: [], turnDistance: 0, lookDistance: 0 });
       selectedGame = draft.games.length - 1;
-      fillGame(); mark(); game.focus();
+      fillGame(); mark(); focusGame();
     } catch (error) { setSaveState(saveState, "error", runtimeMessage(String(error), t)); }
     finally { add.disabled = false; }
   });
   remove.addEventListener("click", () => {
     if (!draft.games[selectedGame]) return;
-    draft.games.splice(selectedGame, 1); fillGame(); mark(); (game.disabled ? add : game).focus();
+    draft.games.splice(selectedGame, 1); fillGame(); mark(); focusGame();
   });
   effect.addEventListener("change", () => { selectedEffect = effect.value; fillEffect(); });
   for (const field of [active, effectName, duration, cooldown]) {

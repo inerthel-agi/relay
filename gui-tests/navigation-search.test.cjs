@@ -159,7 +159,7 @@ test("a setting search opens the correct detail, its nested panels and keyboard 
 });
 
 test("the protection hub keeps the full moderation page and the live review queue reachable", () => {
-  assert.match(panelHtml, /data-go-to-page="moderation" data-go-to-target="moderation-preset-bar"/);
-  assert.match(panelHtml, /id="moderation-manual"[\s\S]*?data-go-to-page="live" data-go-to-target="moderation-list"/);
+  assert.match(panelHtml, /class="shell-card shell-card--wide" type="button" data-go-to-page="moderation"/);
+  assert.match(panelHtml, /id="moderation-manual"[\s\S]*?data-go-to-page="liveReview"/);
   assert.equal((panelHtml.match(/id="moderation-list"/g) || []).length, 1);
 });
