@@ -36,7 +36,8 @@ export const gamePresets = {
   "gta5.exe": gtaV, "gta5_enhanced.exe": gtaV, "rdr2.exe": known("Red Dead Redemption 2", walkJump),
   "bf6.exe": known("Battlefield 6", walkJump, [1, 2]), "bf2042.exe": known("Battlefield 2042", walkJump, [1, 2]),
   "bfv.exe": known("Battlefield V", walkJump, [1, 2]), "pioneergame.exe": known("ARC Raiders", walkJump, [1, 2]),
-  "fortniteclient-win64-shipping.exe": known("Fortnite", walkJump, [1, 2, 3, 4, 5, 6]),
+  // B opens Fortnite's emote wheel; Fortnite has no key to drop an item.
+  "fortniteclient-win64-shipping.exe": known("Fortnite", { ...walkJump, dance: "B" }, [1, 2, 3, 4, 5, 6]),
   "cyberpunk2077.exe": known("Cyberpunk 2077", walkJump, [1, 2, 3]),
   "cod.exe": known("Call of Duty", walkJump), "cod23-cod.exe": mw3, "sp23-cod.exe": mw3,
   "blackopscoldwar.exe": known("Call of Duty: Black Ops Cold War", walkJump),

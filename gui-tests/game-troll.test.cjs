@@ -300,6 +300,7 @@ test("known games get their standard keys and an owner key for another action st
     for (const digit of preset.weaponDigits || []) assert.ok(Number.isInteger(digit) && digit >= 0 && digit <= 9, file);
   }
   assert.equal(presetFor("C:/Epic/Fortnite/FortniteClient-Win64-Shipping.exe").name, "Fortnite", "not the engine name");
+  assert.equal(presetFor("C:/Epic/Fortnite/FortniteClient-Win64-Shipping.exe").bindings.dance, "B", "Fortnite's emote key");
   assert.equal(presetFor("D:/Steam/Arc Raiders/PioneerGame.exe").name, "ARC Raiders", "not the launcher name");
   assert.deepEqual(presetFor("F:/Steam/Battlefield 6/bf6.exe").weaponDigits, [1, 2]);
   assert.equal(presetFor("E:/RE4/re4.exe").bindings.jump, undefined, "a game without a jump gets none");
