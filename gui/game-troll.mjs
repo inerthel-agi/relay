@@ -24,7 +24,11 @@ const keyCaptions = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowR
 // Only defaults the game ships with; a game without a jump or weapon keys simply leaves them out.
 const walk = { forward: "W", back: "S", strafeLeft: "A", strafeRight: "D", surprisePause: "Escape" };
 const walkJump = { ...walk, jump: "Space" };
-const known = (name, bindings, weaponDigits) => ({ name, bindings, ...(weaponDigits && { weaponDigits }) });
+// Starting mouse distances for a mouse-aimed camera. The right value depends on the owner's sensitivity;
+// 900 x 400 stays inside a centred 1920 x 1080 window without Windows pointer acceleration.
+const camera = { turnDistance: 900, lookDistance: 400 };
+const known = (name, bindings, weaponDigits) => ({ name, bindings, ...camera, ...(weaponDigits && { weaponDigits }) });
+const noCamera = (name, bindings) => ({ name, bindings });
 const gtaV = known("Grand Theft Auto V", walkJump, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 const mw3 = known("Call of Duty: Modern Warfare III", walkJump);
 const tlou1 = known("The Last of Us Part I", walkJump), tlou2 = known("The Last of Us Part II", walkJump);
@@ -47,8 +51,8 @@ export const gamePresets = {
   "re8.exe": known("Resident Evil Village", walk), "re9.exe": known("Resident Evil Requiem", walk),
   "shproto-win64-shipping.exe": known("Silent Hill 2", walk), "shf-win64-shipping.exe": known("Silent Hill f", walk),
   "ai.exe": known("Alien: Isolation", walk), "pragmata.exe": known("PRAGMATA", walk),
-  "forzahorizon5.exe": known("Forza Horizon 5", walk), "forzahorizon6.exe": known("Forza Horizon 6", walk),
-  "among us.exe": known("Among Us", walk),
+  "forzahorizon5.exe": noCamera("Forza Horizon 5", walk), "forzahorizon6.exe": noCamera("Forza Horizon 6", walk),
+  "among us.exe": noCamera("Among Us", walk),
 };
 
 export function presetFor(executable) {
@@ -57,11 +61,13 @@ export function presetFor(executable) {
 }
 
 // Fills a known game's standard keys and keeps any key the owner set for another action.
+// Mouse distances fill only when unset, so a value tuned to the owner's sensitivity stays.
 export function applyPreset(game) {
   const preset = presetFor(game.executable);
   if (!preset) return false;
   game.bindings = { ...game.bindings, ...preset.bindings };
   if (preset.weaponDigits) game.weaponDigits = [...preset.weaponDigits];
+  for (const field of ["turnDistance", "lookDistance"]) if (preset[field] && !game[field]) game[field] = preset[field];
   return true;
 }
 

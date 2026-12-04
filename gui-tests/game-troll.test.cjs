@@ -303,6 +303,11 @@ test("known games get their standard keys and an owner key for another action st
   assert.equal(presetFor("D:/Steam/Arc Raiders/PioneerGame.exe").name, "ARC Raiders", "not the launcher name");
   assert.deepEqual(presetFor("F:/Steam/Battlefield 6/bf6.exe").weaponDigits, [1, 2]);
   assert.equal(presetFor("E:/RE4/re4.exe").bindings.jump, undefined, "a game without a jump gets none");
+  assert.equal(presetFor("E:/FH5/ForzaHorizon5.exe").turnDistance, undefined, "no mouse camera, no turn distance");
+  const fortnite = { executable: "C:/Epic/FortniteClient-Win64-Shipping.exe", bindings: {}, weaponDigits: [], turnDistance: -420, lookDistance: 0 };
+  applyPreset(fortnite);
+  assert.deepEqual([fortnite.turnDistance, fortnite.lookDistance], [-420, 400], "a tuned distance stays, an unset one is filled");
+  for (const kind of ["look", "uTurn", "spin"]) assert.equal(usable(kind, fortnite, true), true, kind);
   const rdr2 = { executable: "C:/Games/RDR2.exe", bindings: { dance: "G", jump: "Shift" }, weaponDigits: [], turnDistance: 0, lookDistance: 0 };
   assert.equal(applyPreset(rdr2), true);
   assert.deepEqual(rdr2.bindings, { dance: "G", jump: "Space", forward: "W", back: "S", strafeLeft: "A", strafeRight: "D", surprisePause: "Escape" });
