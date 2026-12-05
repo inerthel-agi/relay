@@ -123,6 +123,8 @@ pub(crate) struct Runtime {
     session: Mutex<Session>,
     platform: OnceLock<Arc<dyn Platform>>,
     clock: Instant,
+    /// Where the running cooldowns are kept between Relay sessions.
+    cooldowns: OnceLock<std::path::PathBuf>,
 }
 
 fn any_full_screen(cfg: &AppConfig) -> bool {
@@ -220,6 +222,38 @@ impl Runtime {
             }),
             platform: OnceLock::new(),
             clock: Instant::now(),
+            cooldowns: OnceLock::new(),
+        }
+    }
+    /// Keeps the cooldowns in `path` across restarts and takes back the ones still running.
+    pub fn keep_cooldowns(self, path: std::path::PathBuf) -> Self {
+        if let Some(saved) = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        {
+            let now = self.now();
+            self.lock()
+                .ledger
+                .restore(saved, now, crate::clock::now_ms());
+        }
+        let _ = self.cooldowns.set(path);
+        self
+    }
+    fn save_cooldowns(&self) {
+        let Some(path) = self.cooldowns.get() else {
+            return;
+        };
+        let now = self.now();
+        let saved = self.lock().ledger.saved(now, crate::clock::now_ms());
+        let temporary = path.with_extension("json.tmp");
+        let written = serde_json::to_vec(&saved)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| std::fs::write(&temporary, bytes))
+            .and_then(|()| std::fs::rename(&temporary, path));
+        if let Err(error) = written {
+            crate::app_log::warn(format_args!(
+                "Game Troll cooldowns could not be saved: {error}"
+            ));
         }
     }
     pub fn install_native(&self, platform: Arc<dyn Platform>) -> bool {
@@ -766,6 +800,7 @@ async fn run<F: Future<Output = Option<bool>>>(
         s.ledger
             .charge(catalogue, choice, plan.kind, actor.id, charged_at)
     };
+    runtime.save_cooldowns();
     let latest = core.config.read().await.clone();
     let approved = if same_notice_policy(&cfg, &latest) {
         Some(notice)

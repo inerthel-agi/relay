@@ -126,6 +126,9 @@ pub fn allowed_key(key: &str) -> bool {
 /// at this size a spin step still stays far below the 2000-count limit of a single move.
 pub(crate) const MAX_CAMERA: i32 = 12_500;
 
+/// Longest cooldown, a year: the owner can space out effects by days to stop abuse.
+pub(crate) const MAX_COOLDOWN_SECONDS: u32 = 365 * 86_400;
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Game {
@@ -273,7 +276,9 @@ impl Default for Settings {
     }
 }
 
-pub const MAX_RAIN_EMOJIS: usize = 20;
+pub const MAX_RAIN_EMOJIS: usize = 50;
+/// Highest base chance (in percent) that a roulette spin closes the game.
+pub const MAX_ROULETTE_CLOSE_PERCENT: f64 = 10.0;
 
 /// The image of a Discord custom emoji written `<:name:id>` or `<a:name:id>`. Any server's
 /// emoji works: Discord serves every custom emoji image publicly by its id.
@@ -321,7 +326,7 @@ impl Settings {
 
     pub fn validate(&self) -> Result<()> {
         if !valid_name(&self.roulette_name)
-            || !(0.0..=1.0).contains(&self.roulette_close_percent)
+            || !(0.0..=MAX_ROULETTE_CLOSE_PERCENT).contains(&self.roulette_close_percent)
             || [
                 self.global_cooldown_seconds,
                 self.member_cooldown_seconds,
@@ -329,7 +334,7 @@ impl Settings {
                 self.roulette_member_cooldown_seconds,
             ]
             .iter()
-            .any(|seconds| *seconds > 86400)
+            .any(|seconds| *seconds > MAX_COOLDOWN_SECONDS)
         {
             bail!("trollInvalidSettings");
         }
@@ -363,7 +368,7 @@ impl Settings {
             if !kinds.insert(effect.kind)
                 || !valid_name(&effect.name)
                 || !effect.kind.seconds().contains(&effect.duration_seconds)
-                || effect.cooldown_seconds > 86400
+                || effect.cooldown_seconds > MAX_COOLDOWN_SECONDS
                 || (effect.enabled
                     && (effect.name.is_empty() || !labels.insert(effect.name.to_lowercase())))
             {
@@ -548,11 +553,11 @@ mod tests {
     #[test]
     fn roulette_cannot_be_a_named_effect_and_invalid_owner_limits_are_rejected() {
         let mut settings = Settings::default();
-        for pct in [0.0, 0.125, 1.0] {
+        for pct in [0.0, 0.125, 1.0, 5.0, MAX_ROULETTE_CLOSE_PERCENT] {
             settings.roulette_close_percent = pct;
             settings.validate().unwrap();
         }
-        for pct in [-0.001, 1.0001, f64::NAN, f64::INFINITY] {
+        for pct in [-0.001, 10.0001, f64::NAN, f64::INFINITY] {
             settings.roulette_close_percent = pct;
             assert!(settings.validate().is_err());
         }
@@ -562,7 +567,7 @@ mod tests {
             name: "Ink".into(),
             enabled: true,
             duration_seconds: 5,
-            cooldown_seconds: 86400,
+            cooldown_seconds: MAX_COOLDOWN_SECONDS,
         }];
         settings.validate().unwrap();
         settings.effects[0].duration_seconds = 30;
@@ -576,8 +581,14 @@ mod tests {
         }
         settings.effects[0].kind = Kind::Ink;
         settings.effects[0].duration_seconds = 1;
-        settings.effects[0].cooldown_seconds = 86401;
+        settings.effects[0].cooldown_seconds = MAX_COOLDOWN_SECONDS + 1;
         assert!(settings.validate().is_err());
+        settings.effects[0].cooldown_seconds = 0;
+        settings.member_cooldown_seconds = MAX_COOLDOWN_SECONDS;
+        settings.validate().unwrap();
+        settings.member_cooldown_seconds = MAX_COOLDOWN_SECONDS + 1;
+        assert!(settings.validate().is_err());
+        settings.member_cooldown_seconds = 30;
         settings.effects[0].cooldown_seconds = 0;
         settings.roulette_enabled = true;
         settings.roulette_name = "Ink".into();

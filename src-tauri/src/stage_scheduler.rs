@@ -67,7 +67,7 @@ impl WaitingTicket {
     pub fn begin(mut self) -> StageTicket {
         self.started = true;
         if self.ticket.0 != 0 {
-            self.scheduler.spawn_ready_timeout(self.ticket);
+            self.scheduler.spawn_ready_timeout(self.ticket, now_ms());
         }
         self.ticket
     }
@@ -157,7 +157,7 @@ struct SchedulerState {
     message_queue_limit: usize,
     ordered: BTreeMap<StageOrderKey, StageTicket>,
     entries: HashMap<StageTicket, TicketEntry>,
-    pending_displays: BTreeMap<u64, u64>,
+    pending_displays: BTreeMap<u64, PendingDisplay>,
     /// Text cards, stickers, and media with music each have their own place
     /// on screen. At most one item per place.
     active: Vec<ActiveTicket>,
@@ -268,6 +268,20 @@ impl SchedulerState {
         self.entries.remove(&ticket);
     }
 
+    /// What holds a place on screen, for the delay log.
+    fn place_holder(&self, place: usize) -> Option<&'static str> {
+        if let Some(active) = self.active.iter().find(|a| place_of(a.lane) == place) {
+            return Some(lane_name(active.lane));
+        }
+        match place {
+            MEDIA_PLACE if self.music_busy => Some("music"),
+            MEDIA_PLACE if self.media_busy => Some("media"),
+            TEXT_PLACE if self.notification_busy => Some("notification"),
+            STICKER_PLACE if self.sticker_busy => Some("sticker"),
+            _ => None,
+        }
+    }
+
     fn place_free(&self, place: usize) -> bool {
         let busy = match place {
             MEDIA_PLACE => self.media_busy || self.music_busy,
@@ -336,6 +350,115 @@ struct TicketEntry {
     key: Option<StageOrderKey>,
     lane: StageLane,
     event: Option<RelayEvent>,
+    /// Wall-clock times of the steps before display, for the delay log.
+    reserved_at_ms: u64,
+    begun_at_ms: Option<u64>,
+    ready_at_ms: Option<u64>,
+    /// What held its place on screen when it became ready.
+    ready_behind: Option<&'static str>,
+}
+
+/// A media sent to the outputs whose first display is not reported yet.
+#[derive(Clone, Copy)]
+struct PendingDisplay {
+    posted_at_ms: u64,
+    reserved_at_ms: u64,
+    begun_at_ms: u64,
+    ready_at_ms: u64,
+    dispatched_at_ms: u64,
+    what: &'static str,
+    lane: StageLane,
+    after_soft_pause: bool,
+    ready_behind: Option<&'static str>,
+}
+
+/// Where the time went between a Discord post and its first display. A
+/// step that did not happen counts as 0 ms. Never carries any content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayDelay {
+    pub total_ms: u64,
+    /// Discord to Relay: gateway delivery and the message checks.
+    pub to_relay_ms: u64,
+    /// Waiting for one of the shared media download slots.
+    pub slot_ms: u64,
+    /// Download and media checks.
+    pub checks_ms: u64,
+    /// Ready, waiting for its place on screen.
+    pub queue_ms: u64,
+    /// Sent to the pages, until one showed it.
+    pub page_ms: u64,
+    pub what: &'static str,
+    pub lane: StageLane,
+    pub after_soft_pause: bool,
+    /// What held its place on screen when it became ready. None with a wait:
+    /// it waited for an earlier message.
+    pub ready_behind: Option<&'static str>,
+}
+
+impl PendingDisplay {
+    fn delay(self, displayed_at_ms: u64) -> Option<DisplayDelay> {
+        // Each step starts where the previous one ended, even if a clock read came late.
+        let begun = self.begun_at_ms.max(self.reserved_at_ms);
+        let ready = self.ready_at_ms.max(begun);
+        let dispatched = self.dispatched_at_ms.max(ready);
+        Some(DisplayDelay {
+            // Discord's clock may run ahead of this PC's: the total then starts on arrival.
+            total_ms: displayed_at_ms.checked_sub(self.posted_at_ms.min(self.reserved_at_ms))?,
+            to_relay_ms: self.reserved_at_ms.saturating_sub(self.posted_at_ms),
+            slot_ms: begun - self.reserved_at_ms,
+            checks_ms: ready - begun,
+            queue_ms: dispatched - ready,
+            page_ms: displayed_at_ms.saturating_sub(dispatched),
+            what: self.what,
+            lane: self.lane,
+            after_soft_pause: self.after_soft_pause,
+            ready_behind: self.ready_behind,
+        })
+    }
+}
+
+impl std::fmt::Display for DisplayDelay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lane = match self.lane {
+            StageLane::Sticker => "sticker",
+            StageLane::Media | StageLane::Music | StageLane::Notification => "media",
+        };
+        write!(
+            f,
+            "{} ms ({}, {lane} place; to Relay {} ms, download slot {} ms, download and checks {} ms, waiting for screen {} ms{}, page {} ms{})",
+            self.total_ms,
+            self.what,
+            self.to_relay_ms,
+            self.slot_ms,
+            self.checks_ms,
+            self.queue_ms,
+            match (self.queue_ms, self.ready_behind) {
+                (0, _) => String::new(),
+                (_, Some(holder)) => format!(" behind {holder}"),
+                (_, None) => " behind an earlier message".into(),
+            },
+            self.page_ms,
+            if self.after_soft_pause {
+                ", held by soft pause"
+            } else {
+                ""
+            },
+        )
+    }
+}
+
+fn display_label(event: &RelayEvent) -> &'static str {
+    match event {
+        RelayEvent::Media(media) => match media.kind {
+            crate::model::MediaKind::Image => "image",
+            crate::model::MediaKind::Gif => "gif",
+            crate::model::MediaKind::Video => "video",
+            crate::model::MediaKind::Audio => "audio",
+        },
+        RelayEvent::Sticker(sticker) if sticker.format == "image" => "small image",
+        RelayEvent::Sticker(_) => "sticker",
+        _ => "other",
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -485,6 +608,10 @@ impl StageScheduler {
                     key: Some(key),
                     lane,
                     event: None,
+                    reserved_at_ms: now_ms(),
+                    begun_at_ms: None,
+                    ready_at_ms: None,
+                    ready_behind: None,
                 },
             );
         }
@@ -797,7 +924,15 @@ impl StageScheduler {
                     _ => {}
                 }
                 entry.event = Some(event);
+                entry.ready_at_ms = Some(now_ms());
+                let place = place_of(entry.lane);
                 let demoted = entry.key.is_none();
+                let behind = state.place_holder(place);
+                state
+                    .entries
+                    .get_mut(&ticket)
+                    .expect("checked stage ticket")
+                    .ready_behind = behind;
                 if demoted {
                     self.reinsert_ready_group(&mut state, ticket);
                 }
@@ -862,9 +997,16 @@ impl StageScheduler {
     }
 
     /// Consume the first acknowledgement, even if a slow output missed the stage claim timeout.
-    pub async fn media_display_delay(&self, ticket: u64, displayed_at_ms: u64) -> Option<u64> {
+    pub async fn media_display_delay(
+        &self,
+        ticket: u64,
+        displayed_at_ms: u64,
+    ) -> Option<DisplayDelay> {
         let mut state = self.inner.state.lock().await;
-        displayed_at_ms.checked_sub(state.pending_displays.remove(&ticket)?)
+        state
+            .pending_displays
+            .remove(&ticket)?
+            .delay(displayed_at_ms)
     }
 
     #[cfg(test)]
@@ -1140,6 +1282,7 @@ impl StageScheduler {
                     return;
                 };
                 let entry = state.entries.get_mut(&ticket).expect("ready stage ticket");
+                let after_soft_pause = entry.soft_order.is_some();
                 entry.soft_order = None;
                 let mut event = entry.event.take().expect("ready stage event");
                 let duration = entry.duration_ms;
@@ -1155,9 +1298,23 @@ impl StageScheduler {
                 .map(crate::clock::discord_timestamp_ms);
                 let deadline = stamp_deadline(&mut event, ticket, duration);
                 let lane = entry.lane;
+                let pending = discord_posted_at_ms.map(|posted_at_ms| {
+                    let dispatched_at_ms = now_ms();
+                    PendingDisplay {
+                        posted_at_ms,
+                        reserved_at_ms: entry.reserved_at_ms,
+                        begun_at_ms: entry.begun_at_ms.unwrap_or(entry.reserved_at_ms),
+                        ready_at_ms: entry.ready_at_ms.unwrap_or(dispatched_at_ms),
+                        dispatched_at_ms,
+                        what: display_label(&event),
+                        lane,
+                        after_soft_pause,
+                        ready_behind: entry.ready_behind,
+                    }
+                });
                 state.ordered.remove(&key);
-                if let Some(posted_at) = discord_posted_at_ms {
-                    state.pending_displays.insert(ticket.0, posted_at);
+                if let Some(pending) = pending {
+                    state.pending_displays.insert(ticket.0, pending);
                     if state.pending_displays.len() > UNREPORTED_DISPLAY_LIMIT {
                         state.pending_displays.pop_first();
                     }
@@ -1194,10 +1351,13 @@ impl StageScheduler {
         });
     }
 
-    fn spawn_ready_timeout(&self, ticket: StageTicket) {
+    fn spawn_ready_timeout(&self, ticket: StageTicket, begun_at_ms: u64) {
         let scheduler = self.clone();
         let ready_timeout = self.inner.ready_timeout;
         tokio::spawn(async move {
+            if let Some(entry) = scheduler.inner.state.lock().await.entries.get_mut(&ticket) {
+                entry.begun_at_ms.get_or_insert(begun_at_ms);
+            }
             tokio::time::sleep(ready_timeout).await;
             let demoted = {
                 let mut state = scheduler.inner.state.lock().await;
@@ -1376,6 +1536,15 @@ fn event_order(event: &RelayEvent) -> (u64, String, u16) {
 
 fn message_group(key: StageOrderKey) -> (u64, u64) {
     (key.timestamp_ms, key.message_id)
+}
+
+fn lane_name(lane: StageLane) -> &'static str {
+    match lane {
+        StageLane::Media => "media",
+        StageLane::Notification => "notification",
+        StageLane::Music => "music",
+        StageLane::Sticker => "sticker",
+    }
 }
 
 fn is_text(lane: StageLane) -> bool {

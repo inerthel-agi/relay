@@ -482,32 +482,46 @@ fn cooldown_wait_seconds_ceils_partial_seconds() {
 /// Audit finding 11: one member cannot spend the whole YouTube quota.
 #[test]
 fn youtube_searches_are_capped_per_member_and_per_day() {
+    let quota = DEFAULT_YOUTUBE_DAILY_QUOTA;
     let mut state = MusicState::default();
     let start = Instant::now();
     let minute = |minutes: u64| start + Duration::from_secs(minutes * 60);
     for _ in 0..MEMBER_SEARCHES_PER_HOUR {
-        state.admit_search(7, start, false).unwrap();
+        state.admit_search(7, start, false, quota).unwrap();
     }
-    let Err(SearchRefusal::Member(wait)) = state.admit_search(7, minute(10), false) else {
-        panic!("the ninth search of the hour must be refused");
+    let Err(SearchRefusal::Member(wait)) = state.admit_search(7, minute(10), false, quota) else {
+        panic!("one search more than the hourly limit must be refused");
     };
     assert_eq!(wait, Duration::from_secs(50 * 60));
     // A cached answer costs no quota and is not counted.
-    state.admit_search(7, minute(10), true).unwrap();
+    state.admit_search(7, minute(10), true, quota).unwrap();
     // Another member still searches, and the first one again after the hour.
-    state.admit_search(8, minute(10), false).unwrap();
-    state.admit_search(7, minute(60), false).unwrap();
+    state.admit_search(8, minute(10), false, quota).unwrap();
+    state.admit_search(7, minute(60), false, quota).unwrap();
 
     let mut state = MusicState::default();
-    for member in 0..SEARCHES_PER_DAY as u64 {
-        state.admit_search(member, start, false).unwrap();
+    for member in 0..searches_per_day(quota) as u64 {
+        state.admit_search(member, start, false, quota).unwrap();
     }
     assert_eq!(
-        state.admit_search(1_000, minute(1), false),
+        state.admit_search(1_000, minute(1), false, quota),
         Err(SearchRefusal::Daily)
     );
-    state.admit_search(1_000, minute(1), true).unwrap();
-    state.admit_search(1_000, minute(24 * 60), false).unwrap();
+    state.admit_search(1_000, minute(1), true, quota).unwrap();
+    // A larger quota granted by Google opens more searches at once.
+    state.admit_search(1_000, minute(1), false, 20_000).unwrap();
+    state
+        .admit_search(1_001, minute(24 * 60), false, quota)
+        .unwrap();
+}
+
+/// Searches use nine tenths of the quota at 101 units each; the rest stays for links.
+#[test]
+fn the_daily_search_budget_follows_the_project_quota() {
+    assert_eq!(searches_per_day(DEFAULT_YOUTUBE_DAILY_QUOTA), 89);
+    assert_eq!(searches_per_day(1_000), 8);
+    assert_eq!(searches_per_day(50_000), 445);
+    assert!(searches_per_day(DEFAULT_YOUTUBE_DAILY_QUOTA) as u32 * SEARCH_COST_UNITS <= 9_000);
 }
 
 #[test]

@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { confirmedGame, emojiCodes, emojiImage, gameKeys, gameTrollSettings, initializeGameTroll, trollCatalog, trollReady } = require("../gui/game-troll.mjs");
+const { MAX_COOLDOWN_SECONDS, MAX_RAIN_EMOJIS, confirmedGame, cooldownUnit, emojiCodes, emojiImage, gameKeys, gameTrollSettings, initializeGameTroll, trollCatalog, trollReady } = require("../gui/game-troll.mjs");
 const { pageMetadata, cardStates } = require("../gui/navigation-layout.mjs");
 const { translations } = require("./all-translations.cjs");
 
@@ -177,7 +177,8 @@ test("the emoji rain takes Discord emojis picked from the server or pasted from 
   assert.equal(emojiImage(dance), "https://cdn.discordapp.com/emojis/12345678901234567.webp?size=128&animated=true");
   for (const bad of ["🍀", "<:x:123456789012345678>", "<:pog:123>", "<:po-g:123456789012345678>"]) assert.equal(emojiImage(bad), null);
   assert.deepEqual(emojiCodes(`hi ${pog} ${pog} ${dance} <:bad:1>`), [pog, dance]);
-  assert.equal(emojiCodes(Array.from({ length: 25 }, (_, n) => `<:e${n}:1234567890123456${String(n).padStart(2, "0")}>`).join("")).length, 20);
+  assert.equal(emojiCodes(Array.from({ length: MAX_RAIN_EMOJIS + 10 }, (_, n) => `<:e${n}:1234567890123456${String(n).padStart(2, "0")}>`).join("")).length, MAX_RAIN_EMOJIS);
+  assert.equal(MAX_RAIN_EMOJIS, 50);
 
   const profile = readyProfile("emojiRain");
   profile.rainStyle = "discord";
@@ -425,4 +426,34 @@ test("a Protection card opens only its own section of the shared moderation page
   assert.deepEqual([intro, words, review, save].map(hidden), [false, false, false, false]);
   assert.equal(hidden(ai), true, "a section with its own card is left out of the level page");
   assert.equal(words.open || words.classes.has("is-focus-path"), false, "listed sections stay collapsible");
+});
+
+test("cooldowns show in a whole unit up to days and save in seconds", async t => {
+  assert.deepEqual([0, 45, 90, 120, 7200, 5400, 86400, 7 * 86400].map(seconds => cooldownUnit(seconds)), [1, 1, 1, 60, 3600, 60, 86400, 86400]);
+  assert.equal(cooldownUnit(7200, 60), 60, "the unit the owner picked stays while the number is whole");
+  assert.equal(cooldownUnit(90, 60), 1);
+  assert.equal(MAX_COOLDOWN_SECONDS, 365 * 86400);
+  const profile = readyProfile("ink");
+  profile.memberCooldownSeconds = 7 * 86400;
+  profile.effects[0].cooldownSeconds = 120;
+  const boot = { config: { gameTroll: profile }, bot: { connected: false } };
+  const saved = [];
+  const { $, ui, flush } = simulatedPanel(t, boot, async (name, args) => {
+    if (name === "save_game_troll_settings") { saved.push(args.settings); return { gameTroll: args.settings }; }
+    return { armed: false, busy: false, inputAvailable: true };
+  });
+  ui.apply(profile);
+  const member = $("#troll-member"), unit = $("#troll-member-unit");
+  assert.deepEqual([member.value, unit.value, member.max], ["7", "86400", "365"]);
+  assert.deepEqual(unit.children.map(option => [option.value, option.textContent]),
+    [["1", "trollUnitSeconds"], ["60", "trollUnitMinutes"], ["3600", "trollUnitHours"], ["86400", "trollUnitDays"]]);
+  assert.equal(unit.ariaLabel, "trollMemberCooldown · trollCooldownUnit");
+  const cell = $("#troll-effect-tuning-list").children[0].children[3];
+  assert.equal(cell.className, "troll-cooldown");
+  assert.deepEqual(cell.children.map(node => node.value), ["2", "60"]);
+  member.valueAsNumber = 2; unit.value = "3600"; unit.listeners.change();
+  assert.equal(member.max, "8760");
+  await flush();
+  assert.equal(saved.at(-1).memberCooldownSeconds, 7200);
+  assert.deepEqual([member.value, unit.value], ["2", "3600"], "saving keeps the picked unit");
 });

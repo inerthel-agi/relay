@@ -67,7 +67,7 @@ export function initializeModules({ invoke, t, getBootstrap }) {
   const unpin = button("modUnpin", async () => { await invoke("unpin_message"); await refresh(); });
   messages.append(pin, unpin);
 
-  const libraryRoot = $("library-module"); libraryRoot.append(label("h3", "modLibrary"), label("p", "modLibraryCopy"));
+  const libraryRoot = $("library-module"), libraryCopy = label("p", "modLibraryCopy"); libraryCopy.className = "section-copy"; libraryRoot.append(libraryCopy);
   const libraryState = status(libraryRoot), search = node("input"); search.type = "search"; search.setAttribute("aria-label", t("modSearch")); search.placeholder = t("modSearch"); search.dataset.i18nPlaceholder = "modSearch"; search.dataset.i18nAriaLabel = "modSearch";
   libraryRoot.append(search, button("modImport", async () => { await invoke("import_library_media"); await loadLibrary(); }));
   const libraryList = node("ul"); libraryList.className = "module-list"; libraryRoot.append(libraryList); search.addEventListener("input", renderLibrary);
@@ -112,7 +112,7 @@ export function initializeModules({ invoke, t, getBootstrap }) {
       }
       row.append(button("modRemove", async () => { await invoke("remove_music_queue", { id: item.id }); await refresh(); })); musicList.append(row);
     }
-    if (!items.length) musicList.append(node("li", t("modQueueEmpty")));
+    if (!items.length) { const empty = node("li", t("modQueueEmpty")); empty.className = "module-list__empty"; musicList.append(empty); }
   }
 
   const reactions = $("reaction-module"), reactionState = status(reactions), reactionEditor = node("div"); reactionEditor.className = "reaction-editor"; reactions.append(reactionEditor);
@@ -203,12 +203,12 @@ export function initializeModules({ invoke, t, getBootstrap }) {
     accessState = node("p"); accessState.setAttribute("role", "status");
     access.append(accessState, button("modAccessRefresh", loadAccess));
     renderAccess();
-    access.append(label("p", "modAccessCopy"));
+    const accessCopy = label("p", "modAccessCopy"); accessCopy.className = "fine-print"; access.append(accessCopy);
     const protectedMessage = field(access, "modProtectedMessage", "text", settings.protectedMessageId || "", value => settings.protectedMessageId = value.trim());
     protectedMessage.parentElement.className += " module-field--wide";
     protectedMessage.placeholder = t("musicWelcomePlaceholder");
     protectedMessage.dataset.i18nPlaceholder = "musicWelcomePlaceholder";
-    access.append(label("p", "modProtectedHelp"));
+    protectedMessage.parentElement.append(label("small", "modProtectedHelp"));
     const display = reactionSection("modReactionDisplay");
     const anchorLabel = label("label", "modAnchor"), anchor = node("select"); anchorLabel.className = "module-field module-field--wide";
     for (const value of ["legacy", "topLeft", "topCenter", "topRight", "center", "bottomLeft", "bottomCenter", "bottomRight"]) { const option = label("option", `anchor${value[0].toUpperCase()}${value.slice(1)}`); option.value = value; anchor.append(option); }
@@ -234,8 +234,8 @@ export function initializeModules({ invoke, t, getBootstrap }) {
       row.append(button("modTestLocal", () => testReaction(item)), button("modPlay", async () => { const result = await invoke("trigger_reaction", { id: item.id }); reactionState.textContent = reactionTriggerText(result); }), button("modDelete", async (opener) => { if (await confirmDelete(row, opener)) { settings.definitions = settings.definitions.filter(value => value.id !== item.id); renderReactions(); saveReactionsSoon(); } })); list.append(row);
     }
     reactionEditor.append(list, button("modStop", async () => { stopPreview(); await invoke("stop_reaction"); }));
-    // The OBS link lives with the other Browser Sources on the Overlay page.
-    reactionEditor.append(label("p", "reactionsSourceMoved"));
+    // The OBS link lives with the other Browser Sources on the Outputs page.
+    const sourceNote = label("p", "reactionsSourceMoved"); sourceNote.className = "fine-print"; reactionEditor.append(sourceNote);
   }
   const reading = new Set();
   async function readModule(root, state, read) {

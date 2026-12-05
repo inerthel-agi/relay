@@ -19,6 +19,13 @@ const TAP_MS: u64 = 100;
 /// Camera moves are spread over frames: a game turns by what it reads each frame, and every
 /// step must stay inside the game window from the cursor, which the game recentres.
 const STEP_MS: u64 = 16;
+
+/// Refuses a troll and logs why: several checks share one refusal code.
+fn refused(code: &'static str, why: &str) -> &'static str {
+    crate::app_log::info(format_args!("Game Troll check refused: {why}"));
+    code
+}
+
 /// Look and U-turn take this long; a spin turns the turn distance every `SPIN_MS`.
 const SWEEP_MS: u64 = 400;
 const SPIN_MS: u64 = 500;
@@ -66,7 +73,12 @@ fn configured_duration(action: &Action) -> Result<Duration, &'static str> {
     allowed
         .contains(&seconds)
         .then(|| Duration::from_secs(u64::from(seconds)))
-        .ok_or("trollInputUnavailable")
+        .ok_or_else(|| {
+            refused(
+                "trollInputUnavailable",
+                "this duration is not allowed for the effect",
+            )
+        })
 }
 
 pub(super) fn safe_distance(value: i32) -> bool {
@@ -225,13 +237,23 @@ impl Plan {
         let mut cues = Vec::new();
         let mut visual = None;
         let mut add = |ms, events| cues.push(Cue { ms, events });
-        let key = |s: &str| Key::owner_binding(s).ok_or("trollInputUnavailable");
+        let key = |s: &str| {
+            Key::owner_binding(s).ok_or_else(|| {
+                refused(
+                    "trollInputUnavailable",
+                    "a key of the effect has no allowed binding",
+                )
+            })
+        };
         let duration_ms = configured_duration(action)?.as_millis() as u64;
         let distance = |v: i32| {
             if safe_camera(v) {
                 Ok(v)
             } else {
-                Err("trollInputUnavailable")
+                Err(refused(
+                    "trollInputUnavailable",
+                    "the mouse distance is outside the safe range",
+                ))
             }
         };
         let ms = match action {
@@ -266,7 +288,10 @@ impl Plan {
             Shake { strength, .. } => {
                 let s = *strength;
                 if !safe_shake(s) {
-                    return Err("trollInputUnavailable");
+                    return Err(refused(
+                        "trollInputUnavailable",
+                        "the shake strength is outside the safe range",
+                    ));
                 }
                 let n = duration_ms;
                 let mut rng = rand::rng();
@@ -441,33 +466,58 @@ impl<D: Device + 'static> Runner<D> {
         }
         configured_duration(action)?;
         match action {
-            Action::Look { dy } if !safe_camera(*dy) => return Err("trollInputUnavailable"),
+            Action::Look { dy } if !safe_camera(*dy) => {
+                return Err(refused(
+                    "trollInputUnavailable",
+                    "the look distance is outside the safe range",
+                ));
+            }
             Action::UTurn { dx } | Action::Spin { dx, .. } if !safe_camera(*dx) => {
-                return Err("trollInputUnavailable");
+                return Err(refused(
+                    "trollInputUnavailable",
+                    "the turn distance is outside the safe range",
+                ));
             }
             _ => {}
         }
         if self.foreground().as_ref() != Some(target) {
-            return Err("trollForeground");
+            return Err(refused(
+                "trollForeground",
+                "the game is not in front at the start",
+            ));
         }
         // The close sends no key, so only real input needs the keyboard and mouse free.
         let close = matches!(action, Action::CloseCountdown | Action::CloseGame);
         if close && !self.device.input_available() {
-            return Err("trollInputUnavailable");
+            return Err(refused(
+                "trollInputUnavailable",
+                "Windows refuses input (a secure screen or an admin window may be in front)",
+            ));
         }
         if action.is_input() && !close {
             if !self.device.input_available() || (!moves_only(action) && !self.modifiers_clear(&[]))
             {
-                return Err("trollInputUnavailable");
+                return Err(refused(
+                    "trollInputUnavailable",
+                    "Windows refuses input or the streamer holds Shift, Ctrl or Alt",
+                ));
             }
             match action {
                 Action::Hold { key, .. } | Action::Tap { key } | Action::Dance { key, .. } => {
-                    let key = Key::owner_binding(key).ok_or("trollInputUnavailable")?;
+                    let key = Key::owner_binding(key).ok_or_else(|| {
+                        refused(
+                            "trollInputUnavailable",
+                            "a key of the effect has no allowed binding",
+                        )
+                    })?;
                     if self.device.down(key) != Some(false)
                         || (MODIFIERS.contains(&key)
                             && self.device.other_key_down(&[]) != Some(false))
                     {
-                        return Err("trollInputUnavailable");
+                        return Err(refused(
+                            "trollInputUnavailable",
+                            "the streamer already holds a key of the effect",
+                        ));
                     }
                 }
                 Action::Look { dy }
@@ -495,7 +545,10 @@ impl<D: Device + 'static> Runner<D> {
                     return Err("trollForeground");
                 }
                 Action::Shake { strength, .. } if !safe_shake(*strength) => {
-                    return Err("trollInputUnavailable");
+                    return Err(refused(
+                        "trollInputUnavailable",
+                        "the shake strength is outside the safe range",
+                    ));
                 }
                 Action::Shake { strength: s, .. }
                     if ![(-s, 0), (*s, 0), (0, -s), (0, *s)]
@@ -604,7 +657,10 @@ impl<D: Device + 'static> Runner<D> {
         if clean {
             Ok(())
         } else {
-            Err("trollInputUnavailable")
+            Err(refused(
+                "trollInputUnavailable",
+                "a key could not be released at the end",
+            ))
         }
     }
 
@@ -631,7 +687,10 @@ impl<D: Device + 'static> Runner<D> {
                 || (keys.iter().any(|key| MODIFIERS.contains(key))
                     && self.device.other_key_down(&keys) != Some(false)))
         {
-            return Err("trollInputUnavailable");
+            return Err(refused(
+                "trollInputUnavailable",
+                "the streamer pressed Shift, Ctrl or Alt during the effect",
+            ));
         }
         if self.foreground().as_ref() != Some(target) {
             return Err("trollForeground");
@@ -702,7 +761,7 @@ impl<D: Device + 'static> Runner<D> {
                         .filter(|e| matches!(e, Input::Down(_)))
                         .count(),
                 )
-                .map_err(|_| "trollInputUnavailable")?;
+                .map_err(|_| refused("trollInputUnavailable", "no memory to track the keys"))?;
             let sent = self.device.send(target, events, &owned, &active);
             for event in events.iter().take(sent.accepted) {
                 match *event {
@@ -715,13 +774,19 @@ impl<D: Device + 'static> Runner<D> {
                 self.started.store(true, Ordering::Release);
             }
             if !sent.target_unchanged {
-                return Err("trollForeground");
+                return Err(refused(
+                    "trollForeground",
+                    "the game left the foreground during the input",
+                ));
             }
             if !active() {
                 return Err("trollCancelled");
             }
             if sent.accepted != events.len() {
-                return Err("trollInputUnavailable");
+                return Err(refused(
+                    "trollInputUnavailable",
+                    "Windows accepted only part of the input",
+                ));
             }
             Ok(())
         });
@@ -742,7 +807,10 @@ impl<D: Device + 'static> Runner<D> {
     ) -> Result<(), &'static str> {
         let active = || gate.open(target);
         if self.foreground().as_ref() != Some(target) {
-            return Err("trollForeground");
+            return Err(refused(
+                "trollForeground",
+                "the game is not in front before closing it",
+            ));
         }
         // Serialized with Panic/exit like an input batch.
         let state = self.state();
@@ -755,7 +823,10 @@ impl<D: Device + 'static> Runner<D> {
         } else if !active() {
             Err("trollCancelled")
         } else if self.foreground().as_ref() != Some(target) {
-            Err("trollForeground")
+            Err(refused(
+                "trollForeground",
+                "the game left the foreground while closing it",
+            ))
         } else {
             Err("trollUnavailable")
         }
@@ -769,27 +840,39 @@ impl<D: Device + 'static> Runner<D> {
     ) -> Result<(), &'static str> {
         let moves = events.iter().all(|e| matches!(e, Input::Move(..)));
         if !self.device.input_available() || (!moves && !self.modifiers_clear(owned)) {
-            return Err("trollInputUnavailable");
+            return Err(refused(
+                "trollInputUnavailable",
+                "Windows refuses input or the streamer holds Shift, Ctrl or Alt",
+            ));
         }
         if events
             .iter()
             .any(|event| matches!(event,Input::Down(key) if MODIFIERS.contains(key)))
             && self.device.other_key_down(owned) != Some(false)
         {
-            return Err("trollInputUnavailable");
+            return Err(refused(
+                "trollInputUnavailable",
+                "the streamer holds another key with a modifier",
+            ));
         }
         let mut expected = owned.to_vec();
         for event in events {
             match *event {
                 Input::Down(k) => {
                     if expected.contains(&k) || self.device.down(k) != Some(false) {
-                        return Err("trollInputUnavailable");
+                        return Err(refused(
+                            "trollInputUnavailable",
+                            "the streamer already holds a key the effect presses",
+                        ));
                     }
                     expected.push(k);
                 }
                 Input::Up(k) => {
                     let Some(index) = expected.iter().position(|&held| held == k) else {
-                        return Err("trollInputUnavailable");
+                        return Err(refused(
+                            "trollInputUnavailable",
+                            "the effect releases a key it does not hold",
+                        ));
                     };
                     expected.remove(index);
                 }
@@ -844,7 +927,10 @@ impl<D: Device + 'static> Runner<D> {
             if !state.keys.is_empty() {
                 self.release(&mut state);
                 if !state.keys.is_empty() {
-                    return Err("trollInputUnavailable");
+                    return Err(refused(
+                        "trollInputUnavailable",
+                        "keys from an earlier effect could not be released",
+                    ));
                 }
             }
             if matches!(action, Action::CloseGame)

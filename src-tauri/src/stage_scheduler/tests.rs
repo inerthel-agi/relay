@@ -621,7 +621,8 @@ async fn paused_time_adds_up_across_pauses() {
 async fn timing_requires_first_display_of_the_current_discord_part() {
     let (tx, mut rx) = broadcast::channel(16);
     let stage = StageScheduler::new(tx);
-    let posted = 1_800_000_000_123;
+    // Posted before Relay reserved it, as on a PC whose clock agrees with Discord.
+    let posted = now_ms() - 10_000;
     let id = ((posted - 1_420_070_400_000_u64) << 22).to_string();
     let ticket = stage.reserve(posted, &id, 200, StageLane::Media).await;
     let RelayEvent::Media(mut item) = media(posted, &id) else {
@@ -635,7 +636,10 @@ async fn timing_requires_first_display_of_the_current_discord_part() {
         None
     );
     assert_eq!(
-        stage.media_display_delay(ticket.0, posted + 125).await,
+        stage
+            .media_display_delay(ticket.0, posted + 125)
+            .await
+            .map(|delay| delay.total_ms),
         Some(125)
     );
     assert_eq!(
@@ -671,7 +675,10 @@ async fn delayed_display_still_counts_after_the_claim_timeout() {
     .await
     .unwrap();
     assert_eq!(
-        stage.media_display_delay(ticket.0, now + 5_000).await,
+        stage
+            .media_display_delay(ticket.0, now + 5_000)
+            .await
+            .map(|delay| delay.total_ms),
         Some(5_000)
     );
 }
@@ -1012,4 +1019,134 @@ async fn a_sticker_shows_at_once_beside_media_and_music_and_waits_only_for_stick
     scheduler.lanes_state(true, true, false, false).await;
     assert!(matches!(rx.try_recv(), Ok(RelayEvent::Sticker(event)) if event.id == "3"));
     assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn the_display_delay_splits_into_steps_without_content() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    let posted = now_ms() - 1_000;
+    let message_id = |posted: u64| ((posted - 1_420_070_400_000_u64) << 22).to_string();
+    let (first_id, second_id) = (message_id(posted), message_id(posted + 1));
+    let first = stage
+        .reserve(posted, &first_id, 200, StageLane::Media)
+        .await;
+    let second = stage
+        .reserve_waiting(posted + 1, &second_id, 200, StageLane::Media)
+        .await;
+    // The second media waits for a download slot, then for the first one to leave the screen.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let second = second.begin();
+    for (ticket, id, kind) in [
+        (first, &first_id, MediaKind::Video),
+        (second, &second_id, MediaKind::Gif),
+    ] {
+        let RelayEvent::Media(mut item) = media(posted, id) else {
+            unreachable!()
+        };
+        item.kind = kind;
+        item.display_ticket = Some(ticket.0);
+        stage.ready(ticket, RelayEvent::Media(item)).await;
+    }
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    stage.skip_active().await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+
+    let delay = stage
+        .media_display_delay(second.0, now_ms() + 40)
+        .await
+        .unwrap();
+    assert_eq!((delay.what, delay.ready_behind), ("gif", Some("media")));
+    assert!(delay.to_relay_ms >= 999, "{delay:?}");
+    assert!(delay.slot_ms >= 25, "{delay:?}");
+    assert!(delay.queue_ms >= 25, "{delay:?}");
+    assert!(delay.page_ms >= 40, "{delay:?}");
+    assert_eq!(
+        delay.to_relay_ms + delay.slot_ms + delay.checks_ms + delay.queue_ms + delay.page_ms,
+        delay.total_ms
+    );
+    let line = delay.to_string();
+    assert!(
+        line.starts_with(&format!(
+            "{} ms (gif, media place; to Relay ",
+            delay.total_ms
+        )),
+        "{line}"
+    );
+    assert!(
+        !line.contains(&second_id) && !line.contains("cdn.discordapp.com"),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn a_small_image_is_timed_on_the_sticker_place() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    let posted = now_ms();
+    let id = ((posted - 1_420_070_400_000_u64) << 22).to_string();
+    let ticket = stage.reserve(posted, &id, 200, StageLane::Sticker).await;
+    let RelayEvent::Sticker(mut item) = sticker(posted, &id) else {
+        unreachable!()
+    };
+    item.format = "image".into();
+    item.display_ticket = Some(ticket.0);
+    stage.ready(ticket, RelayEvent::Sticker(item)).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Sticker(_))));
+    let delay = stage.media_display_delay(ticket.0, now_ms()).await.unwrap();
+    assert_eq!(
+        (delay.what, delay.lane),
+        ("small image", StageLane::Sticker)
+    );
+    assert!(delay.to_string().contains("(small image, sticker place;"));
+}
+
+#[tokio::test]
+async fn a_discord_clock_ahead_of_this_pc_still_adds_up() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    let posted = now_ms() + 400;
+    let id = ((posted - 1_420_070_400_000_u64) << 22).to_string();
+    let ticket = stage.reserve(posted, &id, 200, StageLane::Media).await;
+    let RelayEvent::Media(mut item) = media(posted, &id) else {
+        unreachable!()
+    };
+    item.display_ticket = Some(ticket.0);
+    stage.ready(ticket, RelayEvent::Media(item)).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    let delay = stage
+        .media_display_delay(ticket.0, now_ms() + 60)
+        .await
+        .unwrap();
+    assert_eq!(delay.to_relay_ms, 0);
+    assert_eq!(
+        delay.slot_ms + delay.checks_ms + delay.queue_ms + delay.page_ms,
+        delay.total_ms
+    );
+}
+
+#[tokio::test]
+async fn a_media_ready_during_music_is_logged_behind_music() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    stage.stage_state(false, true, false).await;
+    let posted = now_ms();
+    let id = ((posted - 1_420_070_400_000_u64) << 22).to_string();
+    let ticket = stage.reserve(posted, &id, 200, StageLane::Media).await;
+    let RelayEvent::Media(mut item) = media(posted, &id) else {
+        unreachable!()
+    };
+    item.display_ticket = Some(ticket.0);
+    stage.ready(ticket, RelayEvent::Media(item)).await;
+    assert!(rx.try_recv().is_err());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    stage.stage_state(false, false, false).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    let delay = stage.media_display_delay(ticket.0, now_ms()).await.unwrap();
+    assert!(delay.queue_ms >= 15, "{delay:?}");
+    assert!(
+        delay.to_string().contains(" behind music, page "),
+        "{delay}"
+    );
 }

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const source = fs.readFileSync(__dirname + "/../overlay/overlay.js", "utf8");
-const ducking = source.slice(source.indexOf("let reactionMusicFactor ="), source.indexOf("function handleMessage(event)"));
+const ducking = source.slice(source.indexOf("let reactionMusicFactor ="), source.indexOf("let outputsPaused ="));
 const youtube = source.slice(source.indexOf("function applyYoutubeAudioSettings()"), source.indexOf("function allowYoutubeAutoplay()"));
 test("audio and YouTube restore the latest chosen volume after reaction completion or timeout", () => {
   let youtubeVolume, timeout;

@@ -1241,3 +1241,46 @@ fn ordinary_process_exit_runs_key_only_cleanup_without_tauri_or_tokio() {
         assert_eq!(std::fs::read(marker).unwrap(), b"released");
     }
 }
+
+#[test]
+fn running_cooldowns_survive_a_restart_on_the_wall_clock() {
+    let mut settings = settings(&[Kind::Ink]);
+    settings.global_cooldown_seconds = 0;
+    settings.member_cooldown_seconds = 7 * 86_400;
+    settings.effects[0].cooldown_seconds = 60;
+    settings.validate().unwrap();
+    let catalogue = Catalogue {
+        settings: &settings,
+        game: &settings.games[0],
+        input: true,
+    };
+    let ink = Choice::Named(Kind::Ink);
+    let mut before = Ledger::default();
+    before.charge(catalogue, ink, Some(Kind::Ink), MEMBER, 5_000);
+    // Saved 1 s after the charge, restored on a fresh clock 2 s later on the wall clock.
+    let saved = before.saved(6_000, 1_000_000_000);
+    let saved: policy::SavedCooldowns =
+        serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    let mut after = Ledger::default();
+    after.restore(saved, 0, 1_000_002_000);
+    let select = |book: &mut Ledger, member, now| {
+        book.select(catalogue, ink, member, now, &mut StdRng::seed_from_u64(0))
+            .map(|_| ())
+    };
+    let week = 7 * 86_400_000;
+    assert_eq!(
+        select(&mut after, MEMBER, 0).unwrap_err(),
+        Error::Cooldown(5_000 + week - 6_000 - 2_000)
+    );
+    // Another member waits only for the rest of the effect's own minute.
+    assert_eq!(
+        select(&mut after, MEMBER + 1, 0).unwrap_err(),
+        Error::Cooldown(5_000 + 60_000 - 8_000)
+    );
+    assert!(select(&mut after, MEMBER + 1, 60_000).is_ok());
+    // Deadlines already over are not saved.
+    assert_eq!(
+        before.saved(5_000 + week, 0),
+        policy::SavedCooldowns::default()
+    );
+}

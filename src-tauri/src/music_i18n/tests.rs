@@ -27,6 +27,8 @@ fn every_language_says_how_long_the_search_limit_lasts() {
         assert!(strings.quota_exceeded.contains("Google Cloud"));
         assert!(language == "en" || strings.quota_exceeded != EN.quota_exceeded);
         assert!(language == "en" || strings.search_hourly_limit != EN.search_hourly_limit);
+        assert!(strings.search_daily_limit.contains("YouTube"), "{language}");
+        assert!(language == "en" || strings.search_daily_limit != EN.search_daily_limit);
     }
 }
 

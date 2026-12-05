@@ -5,6 +5,7 @@ use super::{
     settings::{Effect, Game, Kind, MAX_CAMERA, Settings, allowed_key},
 };
 use rand::{Rng, seq::IndexedRandom};
+use serde::{Deserialize, Serialize};
 
 pub(super) const WINDOW_MS: u64 = 600_000;
 
@@ -65,7 +66,64 @@ pub(super) struct Ledger {
     spins: VecDeque<(u64, u64)>,
 }
 
+/// The cooldowns still running, on the wall clock, so a Relay restart does not reset them.
+/// The roulette's recent spins are not kept: they only matter for ten minutes.
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct SavedCooldowns {
+    ready: u64,
+    members: HashMap<u64, u64>,
+    effects: BTreeMap<Kind, u64>,
+    roulette_ready: u64,
+    roulette_members: HashMap<u64, u64>,
+}
+
+/// Moves the deadlines still ahead of `from` onto a clock that reads `to` at the same moment.
+fn shifted<K: Copy + Ord + std::hash::Hash, M: FromIterator<(K, u64)>>(
+    deadlines: impl IntoIterator<Item = (K, u64)>,
+    from: u64,
+    to: u64,
+) -> M {
+    deadlines
+        .into_iter()
+        .filter(|(_, until)| *until > from)
+        .map(|(key, until)| (key, to.saturating_add(until - from)))
+        .collect()
+}
+
+fn shifted_one(until: u64, from: u64, to: u64) -> u64 {
+    if until > from {
+        to.saturating_add(until - from)
+    } else {
+        0
+    }
+}
+
 impl Ledger {
+    /// The running cooldowns, from Relay's own clock (`now`) to the wall clock (`wall`).
+    pub fn saved(&self, now: u64, wall: u64) -> SavedCooldowns {
+        SavedCooldowns {
+            ready: shifted_one(self.ready, now, wall),
+            members: shifted(self.members.iter().map(|(k, u)| (*k, *u)), now, wall),
+            effects: shifted(self.effects.iter().map(|(k, u)| (*k, *u)), now, wall),
+            roulette_ready: shifted_one(self.roulette_ready, now, wall),
+            roulette_members: shifted(
+                self.roulette_members.iter().map(|(k, u)| (*k, *u)),
+                now,
+                wall,
+            ),
+        }
+    }
+
+    /// Takes back the saved cooldowns still running on the wall clock.
+    pub fn restore(&mut self, saved: SavedCooldowns, now: u64, wall: u64) {
+        self.ready = shifted_one(saved.ready, wall, now);
+        self.members = shifted(saved.members, wall, now);
+        self.effects = shifted(saved.effects, wall, now);
+        self.roulette_ready = shifted_one(saved.roulette_ready, wall, now);
+        self.roulette_members = shifted(saved.roulette_members, wall, now);
+    }
+
     fn prune(&mut self, now: u64) {
         while self
             .spins

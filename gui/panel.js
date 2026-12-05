@@ -66,6 +66,8 @@ const clientIdElement = $("#client-id");
 const tokenElement = $("#discord-token");
 const youtubeApiKeyElement = $("#youtube-api-key");
 const youtubeKeyStatusElement = $("#youtube-key-status");
+const youtubeDailyQuotaElement = $("#youtube-daily-quota");
+const youtubeDailyQuotaHelpElement = $("#youtube-daily-quota-help");
 const musicSaveStateElement = $("#music-save-state");
 const credentialStateElement = $("#credential-state");
 const botOnlineStatusElement = $("#bot-online-status");
@@ -322,6 +324,9 @@ function applyTranslations(root = document) {
   }
   for (const element of $$("[data-i18n-title]", root)) {
     element.title = t(element.dataset.i18nTitle);
+  }
+  for (const element of $$("[data-i18n-label]", root)) {
+    element.label = t(element.dataset.i18nLabel);
   }
   // Compact sidebars show icons only; keep each page name available on hover.
   for (const button of $$(".navigation__item", root)) {
@@ -739,7 +744,7 @@ function geometryControl(field, labelKey, minimum, maximum) {
 
 function initializePresets(card, target) {
   initializePresetControls(card, target, { payload: outputGeometryPayload, persist: persistOutputGeometry,
-    state: (kind, message) => setSaveState(card.querySelector("[data-geometry-state]"), kind, message), storage: localStorage });
+    state: (kind, message) => setSaveState(card.querySelector("[data-geometry-state]"), kind, message), storage: localStorage, t });
 }
 
 function initializeOutputGeometryControls() {
@@ -757,13 +762,14 @@ function initializeOutputGeometryControls() {
     return `
       <details class="output-geometry-card geometry-disclosure" data-geometry-target="${target}">
         <summary><h4 data-i18n="${metadata.titleKey}"></h4><span class="save-state" data-geometry-state role="status"></span></summary>
+        <div class="output-geometry-card__body">
         <div class="geometry-preview">
           <span data-i18n="geometryPreview"></span>
           <iframe data-geometry-preview title="Relay output preview"></iframe>
         </div>
         ${sizeControls}
         ${ratioControl}
-<div class="preset-controls"><label class="field"><span data-i18n="presets"></span><select data-preset></select></label><label class="field"><span data-i18n="presetName"></span><input data-preset-name maxlength="64"></label><div class="section-actions"><button type="button" class="button button--quiet" data-save-preset data-i18n="savePreset"></button><button type="button" class="button button--quiet" data-apply-preset data-i18n="applyPreset"></button><button type="button" class="button button--quiet" data-delete-preset data-i18n="deletePreset"></button></div></div>
+<div class="preset-controls"><label class="field"><span data-i18n="presets"></span><select data-preset></select></label><label class="field"><span data-i18n="presetName"></span><input data-preset-name type="text" maxlength="64" autocomplete="off"></label><div class="section-actions"><button type="button" class="button button--quiet" data-save-preset data-i18n="savePreset"></button><button type="button" class="button button--quiet" data-apply-preset data-i18n="applyPreset"></button><button type="button" class="button button--quiet" data-delete-preset data-i18n="deletePreset"></button></div></div>
         <div class="geometry-controls">
           <label class="field"><span data-i18n="outputAnchor"></span><select data-output-anchor><option value="legacy" data-i18n="anchorLegacy"></option><option value="topLeft" data-i18n="anchorTopLeft"></option><option value="topCenter" data-i18n="anchorTopCenter"></option><option value="topRight" data-i18n="anchorTopRight"></option><option value="center" data-i18n="anchorCenter"></option><option value="bottomLeft" data-i18n="anchorBottomLeft"></option><option value="bottomCenter" data-i18n="anchorBottomCenter"></option><option value="bottomRight" data-i18n="anchorBottomRight"></option></select></label>
 ${geometryControl("marginX", "marginX", 0, 200)}
@@ -776,6 +782,7 @@ ${geometryControl("contentScale", "contentScale", metadata.minScale ?? 50, MAX_C
           ${geometryControl("cropLeft", "cropLeft", 0, 40)}`}
         </div>
         <button class="button button--quiet" data-reset-geometry type="button" data-i18n="resetOutput"></button>
+        </div>
       </details>`;
   }).join("");
 
@@ -1370,6 +1377,7 @@ function applyConfig(config) {
   gifDurationElement.value = String((config.gifDurationMs ?? config.displayDurationMs) / 1000);
   stickerDurationElement.value = String((config.stickerDurationMs ?? 8000) / 1000);
   portElement.value = String(config.port);
+  youtubeDailyQuotaElement.value = String(config.youtubeDailyQuota ?? 10000);
   mediaVolumeElement.value = String(config.mediaVolume ?? 50);
   mediaVolumeValueElement.value = `${mediaVolumeElement.value}%`;
   mediaVolumeValueElement.textContent = `${mediaVolumeElement.value}%`;
@@ -1443,6 +1451,7 @@ function applyConfig(config) {
   mediaVolumeValueElement.value = `${mediaVolumeElement.value}%`;
   mediaVolumeValueElement.textContent = `${mediaVolumeElement.value}%`;
   updateBotActivityAvailability();
+  updateYoutubeQuotaHelp();
 }
 
 /** Two different former channels (media, messages) wait for the user's choice.
@@ -2140,8 +2149,8 @@ function readConfigDraft(form, filterOnly = false) {
     return { port: Number(portElement.value) };
   }
   if (form === musicForm) {
-    // The music form only stores the YouTube key; its channel lives on the Discord page.
-    return {};
+    // The YouTube key goes to Windows Credential Manager; the channel lives on the Discord page.
+    return { youtubeDailyQuota: Number(youtubeDailyQuotaElement.value) };
   }
   if (form === moderationForm) {
     return {
@@ -2625,6 +2634,15 @@ musicForm.addEventListener("submit", async (event) => {
     youtubeApiKeyElement.value = "";
   }
 });
+
+// Same budget as `searches_per_day` in music.rs: nine tenths of the quota, 101 units a search.
+function updateYoutubeQuotaHelp() {
+  const quota = Math.trunc(Number(youtubeDailyQuotaElement.value)) || 10000;
+  const searches = Math.max(0, Math.floor((quota - Math.floor(quota / 10)) / 101));
+  youtubeDailyQuotaHelpElement.textContent = formatTranslation("youtubeDailyQuotaHelp", { searches });
+}
+youtubeDailyQuotaElement.addEventListener("input", updateYoutubeQuotaHelp);
+window.addEventListener("relay-language-change", updateYoutubeQuotaHelp);
 
 for (const control of [channelElement, mediaCleanupEnabledElement]) {
   control.addEventListener("change", () => { if (bootstrap?.bot) setBotStatus(bootstrap.bot); });

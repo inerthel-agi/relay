@@ -567,7 +567,7 @@
                       <span class="switch__track" aria-hidden="true"></span>
                     </span>
                   </label>
-                  <div class="field field--wide">
+                  <div class="field field--wide cleanup-now">
                     <p id="channel-cleanup-status" role="status"></p>
                     <button id="channel-cleanup-now" class="button button--quiet" type="button" data-i18n="cleanNow" disabled>Clean now</button>
                   </div>
@@ -721,8 +721,8 @@
                   <label class="field"><span data-i18n="customAllowedChannels"></span><input type="text" id="troll-channels" data-troll-field="allowedChannelIds" autocomplete="off"></label>
                   <div class="field id-picker-field"><strong id="troll-roles-label" data-i18n="customAllowedRoles"></strong><input type="text" id="troll-roles" data-troll-field="allowedRoleIds" autocomplete="off"></div>
                   <p class="section-copy" data-i18n="trollAccessHelp"></p>
-                  <label class="setting-row"><strong data-i18n="modGlobalCooldown"></strong><input id="troll-global" type="number" min="0" max="86400" step="1" required data-troll-field="globalCooldownSeconds"></label>
-                  <label class="setting-row"><strong data-i18n="modMemberCooldown"></strong><input id="troll-member" type="number" min="0" max="86400" step="1" required data-troll-field="memberCooldownSeconds"></label>
+                  <label class="setting-row"><strong data-i18n="trollGlobalCooldown"></strong><span class="troll-cooldown"><input id="troll-global" type="number" min="0" step="1" required><select id="troll-global-unit"></select></span></label>
+                  <label class="setting-row"><strong data-i18n="trollMemberCooldown"></strong><span class="troll-cooldown"><input id="troll-member" type="number" min="0" step="1" required><select id="troll-member-unit"></select></span></label>
                 </div>
               </details>
               <details id="troll-game-settings" class="settings-disclosure" data-setting-route="trollGames">
@@ -763,7 +763,7 @@
                       <div class="section-actions"><button type="button" class="button button--quiet" id="troll-rain-load" data-i18n="trollRainLoad"></button></div>
                       <div id="troll-rain-server" class="troll-rain__grid"></div>
                       <label class="field"><span data-i18n="trollRainCodes"></span><input type="text" id="troll-rain-emojis" autocomplete="off" spellcheck="false"></label>
-                      <p id="troll-rain-state" class="save-state" role="status"></p>
+                      <p id="troll-rain-state" class="save-state field-error" role="status"></p>
                     </div>
                   </fieldset>
                 </div>
@@ -773,17 +773,19 @@
                 <div class="settings-disclosure__content">
                   <label class="setting-row"><strong data-i18n="trollEnableRoulette"></strong><span class="switch"><input id="troll-roulette-enabled" type="checkbox" data-troll-field="rouletteEnabled"><span class="switch__track" aria-hidden="true"></span></span></label>
                   <label class="field"><span data-i18n="trollDiscordName"></span><input id="troll-roulette-name" type="text" maxlength="80" data-troll-field="rouletteName" data-i18n-placeholder="trollRoulette"></label>
-                  <label class="setting-row"><strong data-i18n="modGlobalCooldown"></strong><input id="troll-roulette-global" type="number" min="0" max="86400" step="1" required data-troll-field="rouletteGlobalCooldownSeconds"></label>
-                  <label class="setting-row"><strong data-i18n="modMemberCooldown"></strong><input id="troll-roulette-member" type="number" min="0" max="86400" step="1" required data-troll-field="rouletteMemberCooldownSeconds"></label>
-                  <label class="setting-row"><strong data-i18n="trollCloseChance"></strong><input id="troll-close-chance" type="number" min="0" max="1" step="any" required data-troll-field="rouletteClosePercent"></label>
+                  <label class="setting-row"><strong data-i18n="trollGlobalCooldown"></strong><span class="troll-cooldown"><input id="troll-roulette-global" type="number" min="0" step="1" required><select id="troll-roulette-global-unit"></select></span></label>
+                  <label class="setting-row"><strong data-i18n="trollMemberCooldown"></strong><span class="troll-cooldown"><input id="troll-roulette-member" type="number" min="0" step="1" required><select id="troll-roulette-member-unit"></select></span></label>
+                  <label class="setting-row"><strong data-i18n="trollCloseChance"></strong><input id="troll-close-chance" type="number" min="0" max="10" step="any" required data-troll-field="rouletteClosePercent"></label>
                   <p class="section-copy" data-i18n="trollRouletteRules"></p>
                   <p class="section-copy" data-i18n="trollCloseRisk"></p>
                   <p id="troll-roulette-input-notice" class="section-copy" data-i18n="trollRouletteInputUnavailable" hidden></p>
                 </div>
               </details>
-              <p class="section-copy" data-i18n="trollFocusGuard"></p>
-              <p class="section-copy" data-i18n="trollSystemLimits"></p>
-              <p class="section-copy" data-i18n="trollVisualLimits"></p>
+              <div class="troll-notes">
+                <p class="section-copy" data-i18n="trollFocusGuard"></p>
+                <p class="section-copy" data-i18n="trollSystemLimits"></p>
+                <p class="section-copy" data-i18n="trollVisualLimits"></p>
+              </div>
               <div class="section-actions troll-actions">
                 <button type="button" class="button button--quiet" data-go-to-page="trollLive" data-i18n="navGroupLive"></button>
                 <p class="autosave-note" data-i18n="autosaveNote">Changes are saved automatically.</p>
@@ -1090,6 +1092,11 @@
                     <small data-i18n="youtubeApiKeyHelp">Stored in Windows Credential Manager and never shown again.</small>
                   </label>
                   <p id="youtube-key-status" class="section-copy" role="status"></p>
+                  <label class="field field--wide">
+                    <span data-i18n="youtubeDailyQuota">Daily quota of your Google Cloud project (units)</span>
+                    <input id="youtube-daily-quota" name="youtubeDailyQuota" type="number" min="1000" max="10000000" step="1" required>
+                    <small id="youtube-daily-quota-help"></small>
+                  </label>
                   <button class="button button--primary field--wide" type="submit" data-i18n="saveMusic">Save music settings</button>
                 </form>
               </details>
@@ -1189,11 +1196,9 @@
             </div>
 
             <button type="button" class="button button--quiet media-history-link" data-go-to-page="history"><svg class="shell-icon" aria-hidden="true"><use href="#nav-icon-history"></use></svg><span data-i18n="historyTitle">Media history</span></button>
-            <details class="settings-disclosure advanced-disclosure" data-advanced>
-              <summary><span data-i18n="modLibrary"></span><i aria-hidden="true"></i></summary>
-              <div class="settings-disclosure__content">
-                <section class="panel-section panel-section--wide" id="library-module"></section>
-              </div>
+            <details class="panel-section panel-section--wide panel-disclosure" id="disclosure-media-library" data-advanced>
+              <summary class="section-heading"><h3 data-i18n="modLibrary"></h3></summary>
+              <section id="library-module"></section>
             </details>
 
             <section class="panel-section panel-section--wide">
@@ -1601,7 +1606,7 @@
               <details class="panel-section panel-disclosure panel-section--wide notification-output-card" data-output="windows" id="disclosure-overlay-5" data-advanced>
                 <summary class="section-heading">
                   <div>
-                    <h3 data-i18n="windowsNotificationWidget">Windows Notification Widget</h3>
+                    <h3 data-i18n="windowsNotificationWidget">Windows notification widget</h3>
                   </div>
                 </summary>
                 <p id="notification-widget-state" class="section-copy">Widget hidden</p>
@@ -1656,53 +1661,48 @@
             </details>
 
             <h3 class="output-group" data-i18n="outputsAll">All outputs</h3>
-            <details class="settings-disclosure advanced-disclosure" data-advanced>
-              <summary><span data-i18n="streamStyleTitle"></span><i aria-hidden="true"></i></summary>
-              <div class="settings-disclosure__content">
-                <section class="panel-section panel-section--wide personalization-card" id="stream-style">
-                  <h3 data-i18n="streamStyleTitle">Notification style</h3>
-                  <p class="section-copy" data-i18n="streamStyleCopy">Applies to notifications, the music card and media captions on your stream and widgets. Automatic follows the Relay design and theme.</p>
-                  <div class="stream-style">
-                    <div class="stream-style__controls">
-                      <fieldset class="stream-style__group">
-                        <legend data-i18n="streamStyleLabel">Style</legend>
-                        <div class="choice-chips">
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="auto" checked><span data-i18n="streamStyleAuto">Automatic</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="graphite"><span>Graphite</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="paper"><span>Paper</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="neo-brutalism"><span>Neo-Brutalism</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="gridline"><span>Gridline</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="lumen"><span>Lumen</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="signal"><span>Signal</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="midnight"><span>Midnight</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="ember"><span>Ember</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="dawn"><span>Dawn</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="cloud"><span>Cloud</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="titanium"><span>Titanium</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="aether"><span>Aether</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="orbital"><span>Orbital</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="oled"><span>Oled</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="afterglow"><span>Afterglow</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-style" value="subtitle"><span data-i18n="streamStyleSubtitle">Subtitle</span></label>
-                        </div>
-                      </fieldset>
-                      <fieldset class="stream-style__group">
-                        <legend data-i18n="streamBackgroundLabel">Background</legend>
-                        <div class="choice-chips">
-                          <label class="choice-chip"><input type="radio" name="stream-background" value="auto" checked><span data-i18n="streamBackgroundAuto">Automatic</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-background" value="light"><span data-i18n="light">Light</span></label>
-                          <label class="choice-chip"><input type="radio" name="stream-background" value="dark"><span data-i18n="dark">Dark</span></label>
-                        </div>
-                      </fieldset>
-                      <p id="stream-style-status" class="stream-style__status" role="status"></p>
-                      <button id="stream-style-reset" class="button button--quiet" type="button" data-i18n="streamStyleReset" hidden>Back to automatic</button>
+            <details class="panel-section panel-section--wide panel-disclosure" id="stream-style" data-advanced>
+              <summary class="section-heading"><h3 data-i18n="streamStyleTitle">Notification style</h3></summary>
+              <p class="section-copy" data-i18n="streamStyleCopy">Applies to notifications, the music card and media captions on your stream and widgets. Automatic follows the Relay design and theme.</p>
+              <div class="stream-style">
+                <div class="stream-style__controls">
+                  <fieldset class="stream-style__group">
+                    <legend data-i18n="streamStyleLabel">Style</legend>
+                    <div class="choice-chips">
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="auto" checked><span data-i18n="streamStyleAuto">Automatic</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="graphite"><span>Graphite</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="paper"><span>Paper</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="neo-brutalism"><span>Neo-Brutalism</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="gridline"><span>Gridline</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="lumen"><span>Lumen</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="signal"><span>Signal</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="midnight"><span>Midnight</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="ember"><span>Ember</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="dawn"><span>Dawn</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="cloud"><span>Cloud</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="titanium"><span>Titanium</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="aether"><span>Aether</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="orbital"><span>Orbital</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="oled"><span>Oled</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="afterglow"><span>Afterglow</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-style" value="subtitle"><span data-i18n="streamStyleSubtitle">Subtitle</span></label>
                     </div>
-                    <div class="stream-style__preview">
-                      <span class="kicker" data-i18n="livePreview">Live preview</span>
-                      <iframe id="stream-style-preview" title="Notification preview" data-i18n-title="streamStyleTitle"></iframe>
+                  </fieldset>
+                  <fieldset class="stream-style__group">
+                    <legend data-i18n="streamBackgroundLabel">Background</legend>
+                    <div class="choice-chips">
+                      <label class="choice-chip"><input type="radio" name="stream-background" value="auto" checked><span data-i18n="streamBackgroundAuto">Automatic</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-background" value="light"><span data-i18n="light">Light</span></label>
+                      <label class="choice-chip"><input type="radio" name="stream-background" value="dark"><span data-i18n="dark">Dark</span></label>
                     </div>
-                  </div>
-                </section>
+                  </fieldset>
+                  <p id="stream-style-status" class="stream-style__status" role="status"></p>
+                  <button id="stream-style-reset" class="button button--quiet" type="button" data-i18n="streamStyleReset" hidden>Back to automatic</button>
+                </div>
+                <div class="stream-style__preview">
+                  <span class="kicker" data-i18n="livePreview">Live preview</span>
+                  <iframe id="stream-style-preview" title="Notification preview" data-i18n-title="streamStyleTitle"></iframe>
+                </div>
               </div>
             </details>
 
@@ -1726,7 +1726,7 @@
 
             <section class="panel-section panel-section--wide moderation-toolbar" data-focus="moderation" aria-labelledby="moderation-presets-title">
               <div class="moderation-toolbar__presets">
-                <h3 id="moderation-presets-title" data-i18n="moderationProtectionLevel">Protection level</h3>
+                <h3 id="moderation-presets-title" class="visually-hidden" data-i18n="moderationProtectionLevel">Protection level</h3>
                 <div id="moderation-preset-bar" class="choice-chips preset-cards" role="group" aria-labelledby="moderation-presets-title">
                   <button class="choice-chip preset-card" type="button" data-moderation-preset="relaxed"><span class="preset-card__body"><strong data-i18n="presetRelaxed">Relaxed</strong><small data-i18n="presetRelaxedHelp">Nothing waits for you. Personal data is still scanned.</small></span></button>
                   <button class="choice-chip preset-card" type="button" data-moderation-preset="standard"><span class="preset-card__body"><strong data-i18n="presetStandard">Standard</strong><small data-i18n="presetStandardHelp">Images wait for your approval. Hate and scam words are blocked.</small></span></button>
@@ -1754,8 +1754,8 @@
               </div>
             </section>
 
-            <details class="panel-section panel-section--wide moderation-tools" data-focus="moderation" data-advanced>
-              <summary data-i18n="moderationToolsTitle">Statistics, test a message, my presets</summary>
+            <details class="panel-section panel-section--wide panel-disclosure moderation-tools" data-focus="moderation" data-advanced>
+              <summary class="section-heading"><h3 data-i18n="moderationToolsTitle">Statistics, test a message, my presets</h3></summary>
               <div class="moderation-tools__body">
                 <div id="moderation-ai-settings" class="moderation-ai-settings" hidden>
                   <label class="field">
@@ -2563,25 +2563,18 @@
               </form>
             </section>
 
-            <details class="settings-disclosure advanced-disclosure" data-focus="moderation" data-advanced>
-              <summary><span data-i18n="moderationLog"></span><i aria-hidden="true"></i></summary>
-              <div class="settings-disclosure__content">
-                <section class="panel-section panel-section--wide moderation-log" aria-labelledby="moderation-log-title">
-                  <div class="section-heading">
-                    <div>
-                      <h3 id="moderation-log-title" data-i18n="moderationLog">Decision log</h3>
-                    </div>
-                    <button id="moderation-log-clear" class="button button--quiet" type="button" data-i18n="moderationLogClear">Clear log</button>
-                  </div>
-                  <p class="section-copy" data-i18n="moderationLogHelp">What Relay blocked, held, ignored or approved over the last 7 days. Message content is never saved, only the rule and the author's ID.</p>
-                  <label class="field">
-                    <span data-i18n="moderationLogFilter">Filter by member ID</span>
-                    <input id="moderation-log-filter" inputmode="numeric" autocomplete="off" placeholder="123456789012345678">
-                  </label>
-                  <p id="moderation-log-empty" class="empty-state" data-i18n="moderationLogEmpty">No decision yet.</p>
-                  <ol id="moderation-log-list" class="moderation-log__list"></ol>
-                </section>
+            <details class="panel-section panel-section--wide panel-disclosure moderation-log" data-focus="moderation" data-advanced>
+              <summary class="section-heading"><h3 id="moderation-log-title" data-i18n="moderationLog">Decision log</h3></summary>
+              <p class="section-copy" data-i18n="moderationLogHelp">What Relay blocked, held, ignored or approved over the last 7 days. Message content is never saved, only the rule and the author's ID.</p>
+              <div class="moderation-log__tools">
+                <label class="field">
+                  <span data-i18n="moderationLogFilter">Filter by member ID</span>
+                  <input id="moderation-log-filter" inputmode="numeric" autocomplete="off" placeholder="123456789012345678">
+                </label>
+                <button id="moderation-log-clear" class="button button--quiet" type="button" data-i18n="moderationLogClear">Clear log</button>
               </div>
+              <p id="moderation-log-empty" class="empty-state" data-i18n="moderationLogEmpty">No decision yet.</p>
+              <ol id="moderation-log-list" class="moderation-log__list"></ol>
             </details>
           </section>
 
@@ -2595,7 +2588,7 @@
             <section class="panel-section panel-section--wide">
               <div class="section-heading">
                 <div>
-                  <h3 data-i18n="defaultCommands">Default Commands</h3>
+                  <h3 data-i18n="defaultCommands">Default commands</h3>
                 </div>
                 <span id="commands-save-state" class="save-state" role="status"></span>
               </div>
@@ -2650,7 +2643,7 @@
             <section class="panel-section panel-section--wide custom-commands-section">
               <div class="section-heading custom-commands-heading">
                 <div>
-                  <h3 data-i18n="customCommands">Custom Commands</h3>
+                  <h3 data-i18n="customCommands">Custom commands</h3>
                 </div>
                 <div class="section-actions">
                   <strong id="custom-command-count" class="custom-command-count">0 / 16</strong>

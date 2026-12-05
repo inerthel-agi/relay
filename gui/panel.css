@@ -966,11 +966,13 @@ h3 {
   border-radius: var(--radius-xl);
 }
 
+/* One row height for every card title, open, closed or with a button beside it: the title keeps
+   its place and buttons or status text share its centre line. */
 .section-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  min-height: 40px;
+  min-height: 39px;
   gap: 16px;
   margin-bottom: 18px;
 }
@@ -998,7 +1000,6 @@ h3 {
 }
 
 .section-copy {
-  min-height: 38px;
   margin-bottom: 20px;
 }
 
@@ -1032,6 +1033,17 @@ h3 {
   gap: 7px;
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
+}
+
+/* A hint under a field reads at the field's own size, not the browser's smaller one. */
+:is(.field, .source-field, .module-field) > small {
+  font-size: inherit;
+  line-height: 1.5;
+}
+
+/* A quota fits in a short box; its hint keeps the card width. */
+#youtube-daily-quota {
+  width: min(100%, 220px);
 }
 
 .field--wide {
@@ -1094,10 +1106,10 @@ textarea:focus {
   background: color-mix(in oklch, var(--accent) 84%, var(--canvas));
 }
 
+/* Same width as the cards on every other page. */
 .personalization-card {
   display: grid;
   gap: 22px;
-  max-width: 780px;
 }
 
 .personalization-card + .personalization-card {
@@ -1153,7 +1165,7 @@ textarea:focus {
 }
 
 .design-picker__content {
-  padding: 0 14px 14px;
+  padding: 14px;
   border-top: 1px solid var(--line);
 }
 
@@ -1453,6 +1465,7 @@ textarea:focus {
 
 .font-scale-control input {
   width: 100%;
+  margin: 0;
   accent-color: var(--accent);
 }
 
@@ -1612,6 +1625,11 @@ textarea:focus {
 
 .invite-row {
   margin-top: 16px;
+}
+
+#disclosure-discord-connection > .settings-disclosure {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
 }
 
 .url-field {
@@ -2262,10 +2280,6 @@ input[type="range"] {
   margin-bottom: 18px;
 }
 
-.output-readiness-section .section-copy {
-  min-height: 0;
-}
-
 .output-readiness-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
@@ -2322,7 +2336,8 @@ input[type="range"] {
   margin-top: auto;
 }
 
-.output-readiness-card__test:disabled {
+.output-readiness-card__test:disabled,
+.preset-controls .button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -2341,22 +2356,24 @@ input[type="range"] {
   flex-direction: column;
 }
 
-.notification-output-card::before {
+/* The output dot sits on the title's centre line, just left of the + toggle. */
+.notification-output-card > summary::before {
   position: absolute;
-  top: 33px;
-  right: 54px;
+  top: 50%;
+  right: 30px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--faint);
   content: "";
+  transform: translateY(-50%);
 }
 
-.notification-output-card[data-output="obs"]::before {
+.notification-output-card[data-output="obs"] > summary::before {
   background: #7aa8ff;
 }
 
-.notification-output-card[data-output="windows"]::before {
+.notification-output-card[data-output="windows"] > summary::before {
   background: var(--success);
 }
 
@@ -2407,6 +2424,18 @@ input[type="range"] {
   margin: 0 0 20px;
 }
 
+.notification-output-actions + .notification-output-actions {
+  margin-top: 14px;
+}
+
+.notification-sound-files + .notification-output-copy {
+  margin-top: 10px;
+}
+
+.notification-output-copy:last-child {
+  margin-bottom: 0;
+}
+
 .output-geometry-section {
   margin-top: 18px;
 }
@@ -2439,6 +2468,16 @@ input[type="range"] {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+/* Details content is not a grid item, so the card's own gap cannot space it. */
+.output-geometry-card__body {
+  display: grid;
+  gap: 14px;
+}
+
+.output-geometry-card__body > .preset-controls {
+  padding-top: 0;
+}
+
 .output-geometry-card h4 {
   margin: 0;
   font-size: calc(13px * var(--text-scale));
@@ -2466,11 +2505,13 @@ input[type="range"] {
 .panel-disclosure > summary::after,
 .geometry-disclosure > summary::after {
   position: absolute;
-  top: 1px;
+  top: 50%;
   right: 0;
   color: var(--muted);
   font-size: calc(18px * var(--text-scale));
+  line-height: 1;
   content: "+";
+  transform: translateY(-50%);
 }
 
 .panel-disclosure[open] > summary::after,
@@ -2479,7 +2520,6 @@ input[type="range"] {
 }
 
 .panel-disclosure:not([open]) > summary {
-  min-height: 24px;
   margin-bottom: 0;
 }
 
@@ -2492,13 +2532,21 @@ input[type="range"] {
   align-self: start;
 }
 
+/* The live preview header reads like the other section headers. */
 .preview-section > summary {
-  padding-right: 44px;
+  min-height: 0;
+  padding: 24px 50px 24px 24px;
+}
+
+.preview-section > summary > span:first-child {
+  color: var(--ink);
+  font-size: calc(18px * var(--text-scale));
+  font-weight: 550;
+  letter-spacing: -0.03em;
 }
 
 .preview-section > summary::after {
-  top: 12px;
-  right: 16px;
+  right: 24px;
 }
 
 .panel-disclosure > summary:focus-visible,
@@ -2631,8 +2679,46 @@ input[type="range"] {
   line-height: 1.45;
 }
 
+/* The on/off badge sits on the title line instead of a line of its own. */
+.moderation-disclosure__summary:has(> .state-badge) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.moderation-disclosure__summary:has(> .state-badge) > small {
+  flex-basis: 100%;
+}
+
+.moderation-disclosure__summary > .state-badge {
+  margin-left: 0;
+}
+
 .moderation-disclosure__content {
   padding: 0 18px 18px 56px;
+}
+
+/* Between setting rows, the trap channel and its exempt roles form one block with the same rule
+   and spacing as a row. */
+.moderation-disclosure__content > .channel-link {
+  margin: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.moderation-disclosure__content > .channel-link + .id-picker-field {
+  padding: 14px 0 18px;
+}
+
+/* Among setting rows, a member or role list reads as one more row: same rule, same spacing. */
+.moderation-disclosure__content:not(.moderation-disclosure__content--fields) > :is(.setting-row, .id-picker-field) + .id-picker-field {
+  padding-block: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.moderation-disclosure__content:not(.moderation-disclosure__content--fields) > .id-picker-field:last-child {
+  padding-bottom: 0;
 }
 
 .moderation-disclosure__content--fields {
@@ -2978,12 +3064,15 @@ button.choice-chip:focus-visible span {
   font-variant-numeric: tabular-nums;
 }
 
-/* The unit column always exists, so fields with and without a unit line up. */
+/* A shared minimum width keeps the inputs in one column; a longer unit widens its own row
+   instead of running past the card. */
 .number-with-unit {
   display: inline-grid;
-  grid-template-columns: 96px 14px;
+  grid-template-columns: 96px auto;
+  justify-content: start;
   align-items: center;
   gap: 8px;
+  min-width: 152px;
   white-space: nowrap;
 }
 
@@ -3089,6 +3178,19 @@ button.choice-chip:focus-visible span {
   align-items: start;
 }
 
+.moderation-log__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.moderation-log__tools > .field {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
 .moderation-log__list {
   display: grid;
   gap: 0;
@@ -3165,10 +3267,6 @@ button.choice-chip:focus-visible span {
 
 .history-item:first-child {
   border-top: 0;
-}
-
-.help-page {
-  max-width: 980px;
 }
 
 .help-accordions {
@@ -3325,14 +3423,6 @@ button.choice-chip:focus-visible span {
 
 .help-link:hover {
   text-decoration-color: currentColor;
-}
-
-.about-page {
-  max-width: 980px;
-}
-
-.changelog-page {
-  max-width: 980px;
 }
 
 .changelog-releases {
@@ -3750,6 +3840,30 @@ video.history-item__thumb:not([src]) {
 
 .shortcut-capture {
   min-width: 124px;
+}
+
+/* Keyboard controls: every shortcut, with or without Unassign, uses the same three columns. */
+#keyboard-settings > .settings-disclosure__content {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 12px;
+}
+
+#keyboard-settings .setting-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+#keyboard-settings .shortcut-capture {
+  grid-column: 2;
+}
+
+#keyboard-settings [data-clear-shortcut] {
+  grid-column: 3;
+}
+
+#keyboard-settings .settings-disclosure__content > .save-state {
+  grid-column: 1 / -1;
 }
 
 .empty-state {
@@ -4726,6 +4840,11 @@ video.history-item__thumb:not([src]) {
   margin-top: 18px;
 }
 
+/* Bordered cards stacked on a page never touch. */
+.page > :is(.panel-section--wide, .preview-section) + :is(.panel-section--wide, .preview-section) {
+  margin-top: 18px;
+}
+
 /* The container keeps overflow visible for menus, so children carry its rounded corners. */
 .split-layout:has(> .panel-disclosure) > .panel-section:first-child {
   border-top-left-radius: calc(var(--radius-xl) - 1px);
@@ -4944,6 +5063,16 @@ video.history-item__thumb:not([src]) {
   border-bottom: 1px solid var(--line);
 }
 
+/* An empty list reads as a note, not as a row with a divider; the card's padding ends it. */
+.module-list > .module-list__empty {
+  border-bottom: 0;
+  color: var(--muted);
+}
+
+.module-list:last-child {
+  margin-bottom: 0;
+}
+
 .module-list > li > span {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
@@ -5089,6 +5218,9 @@ video.history-item__thumb:not([src]) {
 }
 
 .reaction-disclosure > summary {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
   color: var(--ink);
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
@@ -5121,8 +5253,13 @@ video.history-item__thumb:not([src]) {
   min-width: 160px;
 }
 
+/* The name takes the spare width, so a row spans the card like its divider. */
+.reaction-list > li > .module-field:first-child {
+  flex: 1 1 150px;
+}
+
 .reaction-list > li > .module-field input[type="text"] {
-  width: 150px;
+  width: 100%;
 }
 
 .reaction-list > li > .module-field input[type="number"] {
@@ -5130,13 +5267,27 @@ video.history-item__thumb:not([src]) {
   min-width: 0;
 }
 
+/* The switch fills the same 40px band as the inputs beside it, so every label in a row starts on one line. */
 .reaction-list > li > .module-field .switch {
-  margin: 11px 0;
+  margin: 9px 0;
+}
+
+/* An empty status line takes no room, so the card starts with its first control. */
+#reaction-module > p[role="status"]:empty {
+  margin: 0;
+}
+
+.reaction-editor > .module-field:first-child {
+  margin-top: 0;
+}
+
+/* The protected message is its own setting, apart from the access note above it. */
+.reaction-disclosure-content > .fine-print + .module-field {
+  margin-top: 18px;
 }
 
 /* Keep generated module cards and their local controls visually separated. */
 #music-queue-module,
-#library-module,
 #message-module {
   margin-bottom: 28px;
 }
@@ -5156,7 +5307,6 @@ video.history-item__thumb:not([src]) {
   gap: 12px;
 }
 
-#library-module > h3,
 #library-module > p {
   margin: 0;
 }
@@ -5423,8 +5573,19 @@ button.status:hover {
   background: var(--surface-subtle);
 }
 
+/* "Extra channels" toggles read like the field labels around them. */
+.channel-group > .settings-disclosure > summary {
+  min-height: 36px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 550;
+}
+
+/* The group title sits inside its box (a floated legend is laid out as content) instead of
+   straddling the border. */
 .channel-group > legend {
-  padding: 0 6px;
+  float: left;
+  padding: 0;
   color: var(--ink);
   font-size: calc(13px * var(--text-scale));
   font-weight: 650;
@@ -5511,6 +5672,20 @@ button.status:hover {
 }
 
 /* Settings save themselves; this note replaces the old Save buttons. */
+/* Cleanup status and its button share one row, like a setting. */
+.cleanup-now {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.cleanup-now > p {
+  margin: 0;
+}
+
 .autosave-note {
   margin: 0;
   color: var(--muted);
@@ -5929,15 +6104,9 @@ button.choice-chip.preset-card span.preset-card__body {
   margin-bottom: 22px;
 }
 
-.moderation-tools > summary {
-  font-weight: 650;
-  cursor: pointer;
-}
-
 .moderation-tools__body {
   display: grid;
   gap: 18px;
-  margin-top: 16px;
 }
 
 .state-badge {
@@ -7197,8 +7366,9 @@ html, body { min-width: 0; }
 :root .setup-checklist { margin: 0 0 18px; }
 :root .setup-checklist:not([open]) { padding-block: 12px; }
 :root .setup-checklist:not([open]) .section-heading { margin: 0; }
-.setup-checklist > summary::after { content: "⌄"; color: var(--muted); font-size: calc(15px * var(--text-scale)); }
-.setup-checklist[open] > summary::after { transform: rotate(180deg); }
+/* Same + / − toggle as the other cards. */
+.setup-checklist > summary::after { content: "+"; color: var(--muted); font-size: calc(18px * var(--text-scale)); line-height: 1; }
+.setup-checklist[open] > summary::after { content: "−"; }
 :root .overview-dashboard__grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .overview-dashboard .dashboard-tile > span::before {
   content: ""; display: inline-block; vertical-align: middle; width: 7px; height: 7px;
@@ -7208,7 +7378,8 @@ html, body { min-width: 0; }
 :root .live-readings { grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 14px; }
 .advanced-disclosure { grid-column: 1 / -1; }
 .shell-card--wide { grid-column: 1 / -1; min-height: 0; }
-.media-history-link { margin: 0 0 12px; gap: 7px; }
+.media-history-link { display: inline-flex; align-items: center; margin: 0 0 12px; gap: 7px; }
+.media-history-link .shell-icon { width: 16px; height: 16px; flex: none; }
 .media-history { margin-top: 20px; }
 @media (prefers-reduced-motion: no-preference) {
   .shell-card { transition: transform 140ms ease, border-color 140ms ease; }
@@ -7692,6 +7863,23 @@ label:hover .switch input:not(:disabled) + .switch__track {
   padding-bottom: 14px;
 }
 
+/* Game Troll safety notes: one block under the settings. */
+.troll-notes {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.troll-notes > .section-copy {
+  margin: 0;
+}
+
+.troll-notes + .troll-actions {
+  margin-top: 16px;
+}
+
 #troll-form .settings-disclosure__content > :is(.field, .section-actions, .section-copy, .setting-group),
 #troll-bindings > :is(.field, .section-copy, .setting-group) {
   margin-block: 8px;
@@ -7819,7 +8007,7 @@ label:hover .switch input:not(:disabled) + .switch__track {
 
 .troll-tuning__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, 1.4fr) 80px 96px;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 1.4fr) 80px 196px;
   align-items: center;
   gap: 10px;
   padding-block: 6px;
@@ -7832,7 +8020,7 @@ label:hover .switch input:not(:disabled) + .switch__track {
 
 @media (max-width: 560px) {
   .troll-tuning__row {
-    grid-template-columns: minmax(0, 1fr) 72px 88px;
+    grid-template-columns: minmax(0, 1fr) 72px 176px;
   }
 
   .troll-tuning__row > :nth-child(2) {
@@ -7871,6 +8059,29 @@ label:hover .switch input:not(:disabled) + .switch__track {
 #troll-form .setting-row > input[type="number"] {
   flex: 0 0 96px;
   width: 96px;
+}
+
+/* A cooldown: its number and unit side by side, in a table cell or at the right of a row. */
+.troll-cooldown {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.troll-cooldown > input {
+  flex: 0 0 80px;
+  width: 80px;
+  min-width: 0;
+}
+
+.troll-cooldown > select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#troll-form .setting-row > .troll-cooldown {
+  flex: 0 0 196px;
+  width: 196px;
 }
 
 /* Disclosure header: an inset rounded row instead of a flush band; the open state is marked

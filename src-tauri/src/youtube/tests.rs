@@ -149,6 +149,15 @@ fn repeated_searches_reuse_cached_results_until_they_expire() {
         SearchCache::key("  Red   Velvet PSYCHO "),
         "red velvet psycho"
     );
+    // Punctuation does not change the answer, so it does not spend quota either.
+    assert_eq!(
+        SearchCache::key("Red Velvet - Psycho!"),
+        SearchCache::key("red velvet psycho")
+    );
+    assert_eq!(SearchCache::key("米津玄師 – Lemon"), "米津玄師 lemon");
+    // A query of symbols only keeps its own key.
+    assert_eq!(SearchCache::key(" ?!  ?! "), "?! ?!");
+    assert_ne!(SearchCache::key("!!!"), SearchCache::key("???"));
     cache.insert(
         SearchCache::key("red velvet psycho"),
         vec![track("a")],

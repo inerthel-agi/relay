@@ -65,22 +65,44 @@ Notes:
 - Search prefers **relevance** (like youtube.com). Newest uploads only fill gaps afterward.
 - Results shorter than **60 seconds** or longer than **5 minutes** are filtered out (cuts Shorts spam; keeps jukebox-length tracks).
 - Titles with Shorts/fyp hashtag spam are dropped.
-- Add **Relay Visual** from the OBS & widgets page (`http://localhost:<port>/obs/visual`, suggested 1920×1080) and enable **Control audio via OBS**. Use `localhost` (not `127.0.0.1`) so YouTube allows the embed. Jukebox video is included in that composite — remove any old separate `/youtube` source to avoid double audio.
+- Add **Relay Visual** from the Outputs page (`http://localhost:<port>/obs/visual`, suggested 1920×1080) and enable **Control audio via OBS**. Use `localhost` (not `127.0.0.1`) so YouTube allows the embed. Jukebox video is included in that composite — remove any old separate `/youtube` source to avoid double audio.
 - Also add **Relay Audio** (`http://127.0.0.1:<port>/obs/audio`) for Discord audio files.
-- Size the YouTube video and its **Now playing** card for OBS under OBS & widgets → **Size and crop** (YouTube video in OBS, YouTube card in OBS).
+- Size the YouTube video and its **Now playing** card for OBS under Outputs → **Size and crop** (YouTube video in OBS, YouTube card in OBS).
 - Stop with Discord **Skip**, the panel skip control, or your global skip shortcut.
 
 ---
 
-## 5. Troubleshooting
+## 5. Quota
+
+Google gives each project **10,000 units a day**, reset at midnight Pacific time.
+
+| Request | Cost |
+|---|---|
+| A search typed in Discord | 101 units (`search.list` 100 + `videos.list` 1) |
+| A pasted YouTube link | 1 unit (`videos.list`) |
+| The same search again within 24 hours | Nothing: Relay reuses its answer (case, spacing and punctuation ignored) |
+
+Relay spends at most nine tenths of the daily quota on searches (89 a day by default) and keeps the rest for pasted links. Each member may search 10 times per rolling hour. When the day's searches are used up, Relay asks members to paste a link instead.
+
+To get more:
+
+1. Ask members to paste YouTube links: a link costs a hundredth of a search.
+2. Ask Google for more quota with the [YouTube API quota extension form](https://support.google.com/youtube/contact/yt_api_form). Google first checks the project against its policies.
+3. Once Google grants it, enter the new daily quota on the Music page (**Daily quota of your Google Cloud project**). Relay then allows more searches.
+
+Do not create several projects or keys to add their quotas together, and do not scrape youtube.com: both break the [YouTube API Services Developer Policies](https://developers.google.com/youtube/terms/developer-policies), and Google can then cut off the project's API access.
+
+---
+
+## 6. Troubleshooting
 
 | Symptom | Check |
 |---|---|
 | “YouTube is not configured” | Key saved on the Music page; restart Relay after saving if needed |
 | `403` / accessNotConfigured | API enabled on the **same** project as the key |
-| Quota errors | [YouTube Data API quotas](https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas) |
+| Quota errors | See [Quota](#5-quota); usage per day in [YouTube Data API quotas](https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas) |
 | Empty results | Query too vague, or only videos outside the 60s–5min jukebox window matched |
-| OBS YouTube / Visual black or silent | Use `http://localhost:<port>/obs/visual` (not `127.0.0.1`); copy the URL from OBS & widgets. Enable **Control audio via OBS**. Remove duplicate old `/youtube` sources. |
+| OBS YouTube / Visual black or silent | Use `http://localhost:<port>/obs/visual` (not `127.0.0.1`); copy the URL from the Outputs page. Enable **Control audio via OBS**. Remove duplicate old `/youtube` sources. |
 | Leaked key | Create a **new** key in Google Cloud, save it in Relay, delete the old key |
 
 The free quota is usually enough for personal streaming.

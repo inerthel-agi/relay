@@ -50,7 +50,7 @@ function fixture() {
     renderVoiceScanStatus() {},
     applyNotificationSoundConfig() {}, updateBotActivityAvailability() {},
     customCommandsUi: undefined, liveComfortUi: undefined, screenUi: undefined, gameTrollUi: undefined, updateLiveShortcutDisplay() {},
-    applyOutputGeometryConfig() {}, updateSkipShortcutDisplay() {}, updatePanicShortcutDisplay() {}, moderationUi: { applyAdvancedEdits: (concepts) => concepts, readDraft: (settings) => settings, readAiDraft: (settings) => settings, fillForm() {}, pendingTextCount: () => 0, decorateQueueItem() {}, renderTexts() {} }, obsSetup: undefined,
+    applyOutputGeometryConfig() {}, updateSkipShortcutDisplay() {}, updatePanicShortcutDisplay() {}, updateYoutubeQuotaHelp() {}, moderationUi: { applyAdvancedEdits: (concepts) => concepts, readDraft: (settings) => settings, readAiDraft: (settings) => settings, fillForm() {}, pendingTextCount: () => 0, decorateQueueItem() {}, renderTexts() {} }, obsSetup: undefined,
   };
   for (const match of source.matchAll(/const (\w+) = \$\("#([^"]+)"\);/g)) {
     context[match[1]] = forms.get(match[2]) || element(match[2]);
@@ -404,4 +404,20 @@ test("a moderation alias edited during a save survives the rebuilt list", async 
   assert.equal(await pending, true);
   assert.notEqual(alias(), original);
   assert.equal(alias().value, "new draft");
+});
+
+test("the quota hint counts the same daily searches as the bot", () => {
+  const help = { textContent: "" };
+  const quota = { value: "" };
+  const context = vm.createContext({
+    youtubeDailyQuotaElement: quota, youtubeDailyQuotaHelpElement: help,
+    formatTranslation: (key, values) => `${key}:${values.searches}`,
+  });
+  vm.runInContext(source.slice(source.indexOf("function updateYoutubeQuotaHelp"), source.indexOf('youtubeDailyQuotaElement.addEventListener("input"')), context);
+  // Same figures as `the_daily_search_budget_follows_the_project_quota` in music/tests.rs.
+  for (const [value, searches] of [["10000", 89], ["1000", 8], ["50000", 445], ["", 89]]) {
+    quota.value = value;
+    context.updateYoutubeQuotaHelp();
+    assert.equal(help.textContent, `youtubeDailyQuotaHelp:${searches}`);
+  }
 });

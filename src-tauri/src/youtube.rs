@@ -14,9 +14,12 @@ const VIDEOS_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/videos";
 const MAX_TRACK_DURATION_SECONDS: u64 = 300;
 /// Drop Shorts-length edits; most spam clips land under a minute.
 const MIN_TRACK_DURATION_SECONDS: u64 = 60;
-const RELEVANCE_CANDIDATE_LIMIT: usize = 40;
+/// search.list costs 100 units whatever the page size: take the 50 it allows,
+/// so more tracks survive the duration and spam filters.
+const RELEVANCE_CANDIDATE_LIMIT: usize = 50;
 /// Repeated searches within this window reuse the first answer (no quota).
-const SEARCH_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+/// YouTube's developer policies let a client keep such data up to 30 days.
+const SEARCH_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const SEARCH_CACHE_LIMIT: usize = 200;
 const RESULT_LIMIT: usize = 15;
 const MAX_QUERY_CHARS: usize = 200;
@@ -113,13 +116,22 @@ struct SearchCache {
 }
 
 impl SearchCache {
-    /// Same words, case and spacing ignored.
+    /// Same words, case, spacing and punctuation ignored: "Artist - Title"
+    /// and "artist title" share one answer.
     fn key(query: &str) -> String {
-        query
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
+        let words = query
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>();
+        // A query of symbols only keeps its own key instead of sharing an empty one.
+        if words.is_empty() {
+            return query
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+        }
+        words.join(" ").to_lowercase()
     }
 
     fn get(&mut self, key: &str, now: Instant) -> Option<Vec<YouTubeTrack>> {

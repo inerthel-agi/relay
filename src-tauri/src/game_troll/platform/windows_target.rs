@@ -1207,29 +1207,40 @@ impl PointerProof {
 
     pub(super) fn still_over(self, target: &Target) -> bool {
         self.over(target)
-            .map_err(|reason| noted(false, reason))
-            .is_ok()
+            .map_or_else(|reason| self.refuse(reason), |()| true)
     }
 
     pub(super) fn current(self, target: &Target) -> bool {
         self.unchanged(target)
-            .map_err(|reason| noted(false, reason))
-            .is_ok()
+            .map_or_else(|reason| self.refuse(reason), |()| true)
+    }
+
+    /// The cursor is no longer where this proof was checked from.
+    pub(super) fn moved(self) -> bool {
+        cursor() != Some(self.start)
+    }
+
+    /// Logs a refusal, except a moved cursor: the input is then checked again from there.
+    fn refuse(self, reason: String) -> bool {
+        if !self.moved() {
+            noted(false, reason);
+        }
+        false
     }
 }
 
 /// A free cursor, as in Minecraft, moves with the player and the game recentres it once a frame,
 /// so a pointer check can fail for a moment. Every check runs again from where the cursor is now
 /// until one passes or this time runs out.
-const RECHECK_MS: u64 = 50;
+pub(super) const RECHECK_MS: u64 = 50;
 
 /// Runs `attempt` until it passes, waiting `pause` between tries, and gives up with the last
 /// refusal once `limit` has passed.
-fn until_passes<T>(
+pub(super) fn until_passes<T, E>(
     limit: std::time::Duration,
     pause: std::time::Duration,
-    mut attempt: impl FnMut() -> Result<T, String>,
-) -> Result<T, String> {
+    mut attempt: impl FnMut() -> Result<T, E>,
+) -> Result<T, E> {
     let deadline = std::time::Instant::now() + limit;
     loop {
         match attempt() {

@@ -921,8 +921,8 @@ async fn handle_socket(
                             OutputClientMessage::MediaDisplayed(ticket) if output.is_some_and(|o|
                                 matches!(o.client, OutputClient::Obs | OutputClient::Widget)
                                 && matches!(o.source, OutputSource::Visual | OutputSource::Audio | OutputSource::All | OutputSource::Sticker)) => {
-                                if let Some(ms) = state.core.stage_scheduler.media_display_delay(ticket, now_ms()).await {
-                                    crate::app_log::info(format_args!("Discord media to first display: {ms} ms"));
+                                if let Some(delay) = state.core.stage_scheduler.media_display_delay(ticket, now_ms()).await {
+                                    crate::app_log::info(format_args!("Discord media to first display: {delay}"));
                                 }
                             }
                             OutputClientMessage::MediaClock(clock)

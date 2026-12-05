@@ -250,6 +250,11 @@ fn other_with(keys: &impl Keys, owned: &[Key]) -> Option<bool> {
 }
 
 fn state_allows(keys: &impl Keys, events: &[Input], owned: &[Key]) -> Option<bool> {
+    // A relative move presses no key, so a Shift, Ctrl or Alt the streamer holds while playing
+    // (sprint, crouch) cannot turn it into a shortcut: the executor admits it the same way.
+    if events.iter().all(|event| matches!(event, Input::Move(..))) {
+        return Some(true);
+    }
     for m in [
         Key::Shift,
         Key::Control,
@@ -591,58 +596,93 @@ mod live {
             [Input::Wheel(_)] => Some((0, 0)),
             _ => None,
         };
-        let origin = std::cell::Cell::new(None);
-        let safe = || {
-            if let Some((x, y)) = pointer {
-                let Some(point) = windows_target::checked_pointer(target, x, y) else {
-                    return false;
-                };
-                origin.set(Some(point));
-            }
-            true
-        };
-        let mut first_full = true;
-        let unchanged = || {
-            let preparing = std::mem::take(&mut first_full);
-            windows_target::noted(
-                device.foreground().as_ref() == Some(target),
-                "the game left the foreground",
-            ) && if preparing {
-                origin.get().is_none_or(|proof| proof.current(target))
-            } else {
-                pointer.is_none_or(|_| windows_target::pointer_allows(target, 0, 0))
-            } && windows_target::noted(
-                Desktop::capture() == Some(context),
-                "the input desktop changed",
-            )
-        };
-        let mut before = true;
-        guarded_send(
-            events,
-            owned,
-            safe,
-            unchanged,
-            || state_allows(&context, events, owned) == Some(true) && active(),
+        // A free cursor moves with the player, as in Minecraft menus: when it moves between the
+        // check and the input, nothing is sent and the check runs again from where it is now.
+        windows_target::until_passes(
+            std::time::Duration::from_millis(windows_target::RECHECK_MS),
+            std::time::Duration::from_millis(2),
             || {
-                let window = || {
+                let origin = std::cell::Cell::new(None);
+                // Set when the pointer proof itself fails, as opposed to the game or the desktop.
+                let stale = std::cell::Cell::new(false);
+                let fresh = |ok: bool| {
+                    stale.set(stale.get() || !ok);
+                    ok
+                };
+                let safe = || {
+                    if let Some((x, y)) = pointer {
+                        let Some(point) = windows_target::checked_pointer(target, x, y) else {
+                            return false;
+                        };
+                        origin.set(Some(point));
+                    }
+                    true
+                };
+                let mut first_full = true;
+                let unchanged = || {
+                    let preparing = std::mem::take(&mut first_full);
                     windows_target::noted(
-                        windows_target::current_window(target),
-                        "the game window changed",
+                        device.foreground().as_ref() == Some(target),
+                        "the game left the foreground",
+                    ) && if preparing {
+                        origin
+                            .get()
+                            .is_none_or(|proof| fresh(proof.current(target)))
+                    } else {
+                        pointer.is_none_or(|_| windows_target::pointer_allows(target, 0, 0))
+                    } && windows_target::noted(
+                        Desktop::capture() == Some(context),
+                        "the input desktop changed",
                     )
                 };
-                let route =
-                    || windows_target::noted(context.route_current(), "the input route changed");
-                if std::mem::take(&mut before) {
-                    origin.get().is_none_or(|proof| proof.still_over(target))
-                        && route()
-                        && active()
-                        && window()
-                } else {
-                    window() && route()
+                let mut before = true;
+                let dispatch = guarded_send(
+                    events,
+                    owned,
+                    safe,
+                    unchanged,
+                    || state_allows(&context, events, owned) == Some(true) && active(),
+                    || {
+                        let window = || {
+                            windows_target::noted(
+                                windows_target::current_window(target),
+                                "the game window changed",
+                            )
+                        };
+                        let route = || {
+                            windows_target::noted(
+                                context.route_current(),
+                                "the input route changed",
+                            )
+                        };
+                        if std::mem::take(&mut before) {
+                            origin
+                                .get()
+                                .is_none_or(|proof| fresh(proof.still_over(target)))
+                                && route()
+                                && active()
+                                && window()
+                        } else {
+                            window() && route()
+                        }
+                    },
+                    submit,
+                );
+                match origin.get() {
+                    Some(proof) if dispatch.accepted == 0 && stale.get() && proof.moved() => {
+                        Err(dispatch)
+                    }
+                    _ => Ok(dispatch),
                 }
             },
-            submit,
         )
+        .unwrap_or_else(|dispatch| {
+            windows_target::noted(
+                false,
+                "the cursor kept moving between the check and the input",
+            );
+            dispatch
+        })
     }
 
     pub(in crate::game_troll::platform) fn release(owned: &[Key]) -> usize {
@@ -860,6 +900,26 @@ mod tests {
         layout.pressed.clear();
         layout.unreadable = Some(0xa3);
         assert_eq!(state_allows(&layout, &[Input::Down(Key::Tab)], &[]), None);
+    }
+
+    #[test]
+    fn a_held_modifier_lets_mouse_moves_through_but_not_the_wheel_or_keys() {
+        let mut layout = Layout::us();
+        for modifier in [0x10, 0xa2, 0xa4] {
+            layout.pressed = vec![modifier];
+            assert_eq!(
+                state_allows(&layout, &[Input::Move(0, 40)], &[]),
+                Some(true)
+            );
+            assert_eq!(
+                state_allows(&layout, &[Input::Wheel(120)], &[]),
+                Some(false)
+            );
+            assert_eq!(
+                state_allows(&layout, &[Input::Down(Key::Space)], &[]),
+                Some(false)
+            );
+        }
     }
 
     #[test]

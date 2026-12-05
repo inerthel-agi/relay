@@ -212,6 +212,7 @@ impl AppCore {
         let interface_preferences = config.interface_preferences.clone();
         let (relay_tx, _) = broadcast::channel(2_048);
         let moderation_log_path = data_directory.join("moderation-log.json");
+        let troll_cooldowns_path = data_directory.join("game-troll-cooldowns.json");
         let stage_scheduler = StageScheduler::new(relay_tx.clone());
         Ok(Arc::new(Self {
             media_library: Arc::new(crate::media_library::MediaLibrary::open_or_unavailable(
@@ -229,7 +230,8 @@ impl AppCore {
             review_changed: Default::default(),
             reactions: Mutex::new(crate::reactions::ReactionRuntime::default()),
             poll: crate::poll::Runtime::new(&config),
-            game_troll: crate::game_troll::Runtime::new(&config),
+            game_troll: crate::game_troll::Runtime::new(&config)
+                .keep_cooldowns(troll_cooldowns_path),
             reaction_trim: Mutex::new(crate::reaction_trim::ReactionTrimState::default()),
             message_pin: Mutex::new(message_pin::MessagePinRuntime::default()),
             config: RwLock::new(config),

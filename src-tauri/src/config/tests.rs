@@ -14,6 +14,7 @@ fn creates_and_round_trips_default_config() {
         live_comfort: LiveComfortSettings::default(),
         music_max_pending_per_user: 3,
         music_reject_duplicate_pending: true,
+        youtube_daily_quota: 50_000,
         reactions: crate::reactions::ReactionSettings::default(),
         watched_channel_id: "123456789012345678".into(),
         extra_relay_channel_ids: vec!["723456789012345678".into()],

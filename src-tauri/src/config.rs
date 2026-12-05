@@ -84,6 +84,10 @@ pub struct OutputGeometry {
 /// Smallest share of the source a media may be limited to.
 pub const MIN_MEDIA_MAX_SIZE: u8 = 10;
 
+/// Range of the YouTube daily quota setting, in units.
+pub const MIN_YOUTUBE_DAILY_QUOTA: u32 = 1_000;
+pub const MAX_YOUTUBE_DAILY_QUOTA: u32 = 10_000_000;
+
 impl Default for OutputGeometry {
     fn default() -> Self {
         Self {
@@ -229,6 +233,9 @@ pub struct AppConfig {
     pub live_comfort: LiveComfortSettings,
     pub music_max_pending_per_user: u8,
     pub music_reject_duplicate_pending: bool,
+    /// Daily quota of the streamer's Google Cloud project for the YouTube Data
+    /// API, in units. Raise it only after Google grants more.
+    pub youtube_daily_quota: u32,
     pub reactions: crate::reactions::ReactionSettings,
     /// The Relay channel: its messages become notifications and its media go to OBS.
     pub watched_channel_id: String,
@@ -350,6 +357,7 @@ impl Default for AppConfig {
             live_comfort: LiveComfortSettings::default(),
             music_max_pending_per_user: 3,
             music_reject_duplicate_pending: true,
+            youtube_daily_quota: crate::music::DEFAULT_YOUTUBE_DAILY_QUOTA,
             reactions: crate::reactions::ReactionSettings::default(),
             watched_channel_id: String::new(),
             extra_relay_channel_ids: Vec::new(),
@@ -495,6 +503,10 @@ impl AppConfig {
         }
         if self.music_max_pending_per_user > 10 {
             bail!("Music requests per member must be between 0 and 10.");
+        }
+        if !(MIN_YOUTUBE_DAILY_QUOTA..=MAX_YOUTUBE_DAILY_QUOTA).contains(&self.youtube_daily_quota)
+        {
+            bail!("The YouTube daily quota must be between 1,000 and 10,000,000 units.");
         }
         self.reactions.validate()?;
         if self.reactions.enabled

@@ -99,6 +99,9 @@ const MAIN_WINDOW_TITLE: &str = "Relay";
 const MAIN_WINDOW_LABEL: &str = "main";
 const MAIN_WINDOW_RELEASE_DELAY: Duration = Duration::from_secs(5);
 const STARTUP_ARGUMENT: &str = "--startup";
+/// `relay.exe --quit` closes the running Relay like its tray menu does. Closing the
+/// window only hides it, so this is the clean way to stop Relay from a script.
+const QUIT_ARGUMENT: &str = "--quit";
 const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
 #[expect(
@@ -117,15 +120,23 @@ pub fn run() {
     if let Some(app_data) = env::var_os("APPDATA") {
         app_log::init(&PathBuf::from(app_data).join(APP_IDENTIFIER));
     }
-    app_log::info(format_args!("Relay {} started", env!("CARGO_PKG_VERSION")));
+    if !env::args().any(|argument| argument == QUIT_ARGUMENT) {
+        app_log::info(format_args!("Relay {} started", env!("CARGO_PKG_VERSION")));
+    }
     copy_previous_webview_storage();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !is_startup_launch(&args) {
+            if args.iter().any(|argument| argument == QUIT_ARGUMENT) {
+                exit_application(|| app.exit(0));
+            } else if !is_startup_launch(&args) {
                 show_main_window(app, None);
             }
         }))
         .setup(|app| {
+            // No Relay was running: there is nothing to close, and nothing to start.
+            if env::args().any(|argument| argument == QUIT_ARGUMENT) {
+                std::process::exit(0);
+            }
             load_dotenv();
             let startup_launch = is_startup_launch(&env::args().collect::<Vec<_>>());
             let config_directory = app.path().app_config_dir()?;

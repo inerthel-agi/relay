@@ -16,6 +16,16 @@ export const trollCatalog = {
   blackScreen: { label: "trollBlackScreen", seconds: 10, control: "visual", timed: true, min: 5 },
 };
 
+// Cooldowns are saved in seconds and shown with a unit, so the owner can space effects out by days.
+export const MAX_COOLDOWN_SECONDS = 365 * 86400;
+export const cooldownUnits = [["trollUnitSeconds", 1], ["trollUnitMinutes", 60], ["trollUnitHours", 3600], ["trollUnitDays", 86400]];
+
+/** The unit to show `seconds` in: `preferred` while it keeps the number whole, else the largest that does. */
+export function cooldownUnit(seconds, preferred) {
+  if (preferred && seconds % preferred === 0) return preferred;
+  return [...cooldownUnits].reverse().find(([, size]) => seconds > 0 && seconds % size === 0)?.[1] ?? 1;
+}
+
 export const gameKeys = [
   ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "Space", "Shift", "Control", "Tab", "Escape",
@@ -103,8 +113,10 @@ export function emojiImage(code) {
   const match = /^<(a?):\w{2,32}:(\d{17,20})>$/.exec(code);
   return match && `https://cdn.discordapp.com/emojis/${match[2]}.webp?size=128&animated=${match[1] ? "true" : "false"}`;
 }
-// Keeps the valid codes of pasted text, without duplicates, up to the 20 Relay accepts.
-export const emojiCodes = text => [...new Set(String(text).match(/<a?:\w{2,32}:\d{17,20}>/g) || [])].slice(0, 20);
+// Mirrors MAX_RAIN_EMOJIS in settings.rs.
+export const MAX_RAIN_EMOJIS = 50;
+// Keeps the valid codes of pasted text, without duplicates, up to the number Relay accepts.
+export const emojiCodes = text => [...new Set(String(text).match(/<a?:\w{2,32}:\d{17,20}>/g) || [])].slice(0, MAX_RAIN_EMOJIS);
 
 export function trollReady(settings, inputAvailable) {
   if (!settings?.enabled || !settings.allowedChannelIds?.length || !settings.allowedRoleIds?.length) return false;
@@ -206,6 +218,33 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     return label;
   }
 
+  const units = new Map();
+  // A number and a unit for a cooldown saved in seconds; `key` remembers a unit the owner edited in.
+  function cooldownControl(key, input, unit, label, get, set) {
+    const show = () => {
+      const seconds = get(), size = cooldownUnit(seconds, units.get(key));
+      unit.replaceChildren(...cooldownUnits.map(([name, value]) => {
+        const option = node("option", "", t(name));
+        option.value = String(value);
+        return option;
+      }));
+      unit.value = String(size);
+      unit.ariaLabel = label() + " · " + t("trollCooldownUnit");
+      Object.assign(input, { type: "number", min: "0", step: "1", required: true, max: String(MAX_COOLDOWN_SECONDS / size), value: String(seconds / size) });
+    };
+    const update = () => {
+      const size = Number(unit.value);
+      units.set(key, size);
+      input.max = String(MAX_COOLDOWN_SECONDS / size);
+      set(input.valueAsNumber * size);
+      mark();
+    };
+    input.addEventListener("input", update);
+    unit.addEventListener("change", update);
+    show();
+    return show;
+  }
+
   function tuningInput(props, label, set) {
     const field = node("input", "");
     Object.assign(field, { required: true, ...props });
@@ -226,9 +265,18 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
         tuningInput({ type: "text", maxLength: 80, value: item.name }, title + " · " + t("trollDiscordName"), value => { item.name = value; }),
         timed ? tuningInput(number(item.durationSeconds, min, max), `${title} · ${t("trollDuration")} (${min}–${max})`, value => { item.durationSeconds = value; })
           : node("span", "troll-tuning__fixed"),
-        tuningInput(number(item.cooldownSeconds, 0, 86400), title + " · " + t("trollEffectCooldown"), value => { item.cooldownSeconds = value; }));
+        cooldownCell(item, title));
       return row;
     }));
+  }
+
+  function cooldownCell(item, title) {
+    const cell = node("span", "troll-cooldown"), input = node("input", ""), unit = node("select", "");
+    input.ariaLabel = title + " · " + t("trollEffectCooldown");
+    cooldownControl("effect:" + item.kind, input, unit, () => title + " · " + t("trollEffectCooldown"),
+      () => item.cooldownSeconds, value => { item.cooldownSeconds = value; });
+    cell.append(input, unit);
+    return cell;
   }
 
   // Emoji rain: standard emojis, or Discord emojis picked from Relay's servers or pasted as codes.
@@ -245,8 +293,9 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       button.addEventListener("click", () => {
         const at = draft.rainEmojis.indexOf(code);
         if (at >= 0) draft.rainEmojis.splice(at, 1);
-        else if (draft.rainEmojis.length < 20) draft.rainEmojis.push(code);
+        else if (draft.rainEmojis.length < MAX_RAIN_EMOJIS) draft.rainEmojis.push(code);
         else { setSaveState(rainState, "error", t("trollInvalidEmoji")); return; }
+        if (rainState.dataset.state === "error") { rainState.textContent = ""; rainState.dataset.state = ""; }
         button.ariaPressed = String(at < 0);
         rainCodes.value = draft.rainEmojis.join(" ");
         mark();
@@ -356,10 +405,12 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       if (field.type === "checkbox") field.checked = value;
       else field.value = Array.isArray(value) ? value.join(", ") : String(value);
     }
+    cooldownFields.forEach(show => show());
     fillGame(); renderTuning(); renderRain(); renderStatus();
   }
 
   function applyLanguage() {
+    cooldownFields.forEach(show => show());
     fillGame(); renderTuning(); renderStatus();
   }
 
@@ -441,6 +492,12 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     };
     field.addEventListener(field.type === "checkbox" ? "change" : "input", update);
   }
+
+  const cooldownFields = [
+    ["#troll-global", "globalCooldownSeconds", "trollGlobalCooldown"], ["#troll-member", "memberCooldownSeconds", "trollMemberCooldown"],
+    ["#troll-roulette-global", "rouletteGlobalCooldownSeconds", "trollGlobalCooldown"],
+    ["#troll-roulette-member", "rouletteMemberCooldownSeconds", "trollMemberCooldown"],
+  ].map(([id, name, label]) => cooldownControl(name, $(id), $(id + "-unit"), () => t(label), () => draft[name], value => { draft[name] = value; }));
 
   rainStyle.addEventListener("input", renderRain);
   rainCodes.addEventListener("input", () => {

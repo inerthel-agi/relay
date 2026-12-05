@@ -15,10 +15,18 @@ const PREVIEW_DURATION_SECONDS: u64 = 30;
 /// Mid-range of 5–8s — slows quota spam without blocking pick/play after results.
 pub const MUSIC_SEARCH_COOLDOWN: Duration = Duration::from_secs(6);
 /// YouTube searches (search.list, 100 units each) one member may send per rolling hour.
-pub const MEMBER_SEARCHES_PER_HOUR: usize = 8;
-/// Searches for every member per rolling day: 6,000 of the default 10,000 daily units.
+pub const MEMBER_SEARCHES_PER_HOUR: usize = 10;
+/// Quota units one search spends: search.list (100) and the videos.list that reads durations (1).
+pub const SEARCH_COST_UNITS: u32 = 101;
+/// Daily quota Google gives a new project for the YouTube Data API.
+pub const DEFAULT_YOUTUBE_DAILY_QUOTA: u32 = 10_000;
+
+/// Searches for every member per rolling day. A tenth of the project's daily
+/// quota stays free for pasted links (1 unit each): 89 searches by default.
 // shortcut: counted in memory, so a restart resets it; persist it if restarts during a stream become common.
-pub const SEARCHES_PER_DAY: usize = 60;
+pub const fn searches_per_day(daily_quota: u32) -> usize {
+    ((daily_quota - daily_quota / 10) / SEARCH_COST_UNITS) as usize
+}
 const SEARCH_HOUR: Duration = Duration::from_secs(60 * 60);
 const SEARCH_DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -327,11 +335,13 @@ impl MusicState {
     /// Counts one search.list (100 quota units) about to be sent for
     /// `user_id`, or says why none may be sent. A cached answer costs no
     /// quota and is not counted; a pasted link never comes here.
+    /// `daily_quota` is the project's daily quota in units.
     pub fn admit_search(
         &mut self,
         user_id: u64,
         now: Instant,
         cached: bool,
+        daily_quota: u32,
     ) -> Result<(), SearchRefusal> {
         let age = |at: &Instant| now.saturating_duration_since(*at);
         while self
@@ -350,7 +360,7 @@ impl MusicState {
         if cached {
             return Ok(());
         }
-        if self.day_searches.len() >= SEARCHES_PER_DAY {
+        if self.day_searches.len() >= searches_per_day(daily_quota) {
             return Err(SearchRefusal::Daily);
         }
         let searches = self.member_searches.entry(user_id).or_default();

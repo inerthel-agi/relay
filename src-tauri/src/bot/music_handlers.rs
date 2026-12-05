@@ -79,14 +79,16 @@ pub(super) async fn handle_music_message(
         Some(video_id) => youtube::lookup(&video_id, &api_key).await,
         None => {
             let cached = youtube::cached_search(query);
-            let admitted =
-                core.music
-                    .lock()
-                    .await
-                    .admit_search(user_id, Instant::now(), cached.is_some());
+            let admitted = core.music.lock().await.admit_search(
+                user_id,
+                Instant::now(),
+                cached.is_some(),
+                scoped_config.youtube_daily_quota,
+            );
             match (admitted, cached) {
+                // Links cost 1 unit and keep working: the reserve is kept for them.
                 (Err(SearchRefusal::Daily), _) => {
-                    music_notice(core, http, message.channel_id, strings.quota_exceeded).await;
+                    music_notice(core, http, message.channel_id, strings.search_daily_limit).await;
                     return;
                 }
                 (Err(SearchRefusal::Member(wait)), _) => {
