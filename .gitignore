@@ -10,9 +10,7 @@ src-tauri/target-*/
 src-tauri/gen/
 *.log
 
-# AI agent / assistant files (local-only)
-AGENTS.md
-CLAUDE.md
+# AI agent / assistant files (local-only); AGENTS.md and CLAUDE.md are shared
 REMNANT.md
 GEMINI.md
 .agents/
