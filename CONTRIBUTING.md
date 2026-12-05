@@ -2,6 +2,8 @@
 
 Relay is a Windows Tauri application. Read [the architecture map](docs/architecture.md) before changing Discord handling, local output routes, moderation, privacy, or widgets.
 
+If you work with a coding agent, also read [AGENTS.md](AGENTS.md). It covers build and relaunch steps, test pitfalls and the security rules every change must keep.
+
 ## Requirements
 
 - Windows 10 or Windows 11
