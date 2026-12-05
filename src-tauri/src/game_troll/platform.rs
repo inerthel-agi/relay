@@ -192,9 +192,19 @@ fn forbidden_name(name: &str) -> bool {
                 | "devenv"
                 | "code"
                 | "codex"
+                | "cursor"
+                | "windsurf"
+                | "zed"
+                | "sublime_text"
+                | "notepad++"
+                | "obsidian"
+                | "notion"
                 | "slack"
                 | "teams"
                 | "ms-teams"
+                | "telegram"
+                | "whatsapp"
+                | "signal"
                 | "steam"
                 | "steamwebhelper"
                 | "epicgameslauncher"
@@ -580,6 +590,12 @@ mod tests {
             "Relay.exe",
             "javaw.exe",
             "mshta.exe",
+            "Cursor.exe",
+            "Obsidian.exe",
+            "Notion.exe",
+            "Telegram.exe",
+            "WhatsApp.exe",
+            "Signal.exe",
         ] {
             assert!(forbidden_name(name), "{name}");
         }
