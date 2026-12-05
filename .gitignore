@@ -11,6 +11,7 @@ src-tauri/gen/
 *.log
 
 # AI agent / assistant files (local-only); AGENTS.md and CLAUDE.md are shared
+**/.impeccable/hook.cache.json
 REMNANT.md
 GEMINI.md
 .agents/

@@ -32,7 +32,7 @@ node --test "gui-tests/*.test.cjs" "overlay/*.test.cjs" "notifications/*.test.cj
 ```
 
 - Always include `reactions/*.test.cjs`, which is easy to forget.
-- Baseline at commit `46ca459`: `cargo test` gives 793 passed and 5 ignored, and Node gives 409 passed.
+- Baseline at commit `171f329`: `cargo test` gives 793 passed and 5 ignored, and Node gives 409 passed.
 - Panel tests read slices of `gui/panel.js` between function names and markers, such as `// Page modules` and `function formSaveState` to `function setCredentials` (see `gui-tests/panel-save-state.test.cjs`). If you move or rename code, or add top-level code inside a slice, the tests can fail with "X is not defined". Put new top-level code outside the slices, or add a stub to the test fixture.
 - For a security fix, add a regression test. Make sure it fails without the fix and passes with it.
 
@@ -40,7 +40,7 @@ node --test "gui-tests/*.test.cjs" "overlay/*.test.cjs" "notifications/*.test.cj
 
 - Write code, comments, docs and commit messages in English.
 - Use Conventional Commits, such as `fix(troll): ...`. Do not add attribution lines.
-- The repository is local only (branch `main`, no remote). Do not push.
+- GitHub: `inerthel-agi/relay`, public, remote `origin`, branch `main`. Push only when the owner asks, and never force-push `main`.
 - Make the smallest correct change and reuse existing helpers and patterns.
 - Do not add a dependency or change `Cargo.lock` without the owner's approval.
 - Keep each file's line endings: some files use CRLF and others LF. For multi-line edits, read the file and write it back with the same endings.
@@ -51,7 +51,7 @@ node --test "gui-tests/*.test.cjs" "overlay/*.test.cjs" "notifications/*.test.cj
   - Every `###` heading must be `### English`, followed by `####` groups (Added, Changed, Fixed, Security, ...).
   - The first released section must match the app version, unless `Unreleased` contains `Target version: X.Y.Z.`.
   - The in-app renderer (`gui/changelog-markdown.mjs`) shows neither links nor nested lists. Use backticks for names and paths.
-- `.impeccable/hook.cache.json` is a tool cache. Never commit it.
+- `.impeccable/hook.cache.json` files are tool caches that hold local paths. They are ignored. Never commit them.
 
 ## Security rules to keep
 
