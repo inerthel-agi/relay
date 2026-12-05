@@ -162,6 +162,32 @@ async fn discord_poll_posts_votes_and_keeps_final_result_without_mentions_or_vot
 }
 
 #[tokio::test]
+async fn an_ignored_member_cannot_change_the_tally() {
+    let (_dir, core, http, _requests, server) = fixture().await;
+    let active = start(core.clone(), http.clone(), draft(30), None)
+        .await
+        .unwrap();
+    let feed = core.poll.subscribe();
+    core.config
+        .write()
+        .await
+        .moderation
+        .blocked_user_ids
+        .push("27".into());
+    handle_vote(&core, &http, &vote_click(&active)).await;
+    assert_eq!(feed.borrow().as_ref().unwrap().total_votes, 0);
+    core.config
+        .write()
+        .await
+        .moderation
+        .blocked_user_ids
+        .clear();
+    handle_vote(&core, &http, &vote_click(&active)).await;
+    assert_eq!(feed.borrow().as_ref().unwrap().total_votes, 1);
+    server.abort();
+}
+
+#[tokio::test]
 async fn poll_text_and_all_answers_pass_the_actual_notification_filters_before_discord() {
     use crate::ai::advice::{AiAdvice, AiVerdict};
     let (_dir, core, http, mut requests, server) = fixture().await;

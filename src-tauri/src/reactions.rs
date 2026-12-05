@@ -396,8 +396,15 @@ pub async fn trigger(
     if core.outputs_paused() {
         bail!("Relay is paused.");
     }
-    if let Some((_, channel, roles)) = &member
-        && !settings.authorize(channel, roles)
+    if let Some((user, channel, roles)) = &member
+        && (!settings.authorize(channel, roles)
+            || core
+                .config
+                .read()
+                .await
+                .moderation
+                .blocked_user_ids
+                .contains(&user.to_string()))
     {
         bail!("This channel or your roles cannot trigger reactions.");
     }
@@ -786,6 +793,28 @@ mod tests {
             .reaction
             .widget_clients = 1;
         (directory, core, definitions)
+    }
+
+    #[tokio::test]
+    async fn an_ignored_member_cannot_trigger_a_reaction() {
+        let (directory, core, definitions) = fifo_fixture().await;
+        let member = |id: u64| Some((id, "1".to_owned(), vec!["2".to_owned()]));
+        core.config
+            .write()
+            .await
+            .moderation
+            .blocked_user_ids
+            .push("10".into());
+        assert!(
+            trigger(&core, &definitions[0].id, member(10))
+                .await
+                .is_err()
+        );
+        assert!(core.reactions.lock().await.active.is_none());
+        trigger(&core, &definitions[0].id, member(11))
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[tokio::test]

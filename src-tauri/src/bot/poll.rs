@@ -145,6 +145,13 @@ pub(super) async fn handle_vote(core: &AppCore, http: &Http, click: &ComponentIn
             && click.member.is_some()
             && !click.user.bot
             && !core.outputs_paused()
+            && !core
+                .config
+                .read()
+                .await
+                .moderation
+                .blocked_user_ids
+                .contains(&click.user.id.to_string())
             && core.poll.vote(
                 id,
                 index,
