@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "ルーレットを有効にする",
   "trollCloseChance": "ゲームを閉じる基本確率（0～10%）",
   "trollArmed": "このセッションで待機中",
+  "trollArmNeeds": "待機を開始するには、Game Troll を有効にし、チャンネルとロールを 1 つ以上許可して、いずれかのゲームで使えるエフェクトをオンにしてください。",
   "trollStatusUnknown": "Game Troll の状態を取得できません。",
   "trollCommand": "有効なゲームエフェクトを実行",
   "trollChoice": "ゲーム操作",

@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "启用轮盘",
   "trollCloseChance": "关闭游戏的基础概率（0–10%）",
   "trollArmed": "本次会话已待命",
+  "trollArmNeeds": "要启用待命，请启用 Game Troll，至少允许一个频道和一个身份组，并开启一个能在你的某个游戏中使用的效果。",
   "trollStatusUnknown": "无法获取 Game Troll 状态。",
   "trollCommand": "触发已启用的游戏效果",
   "trollChoice": "游戏操作",

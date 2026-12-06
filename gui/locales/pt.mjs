@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "Ativar roleta",
   "trollCloseChance": "Chance base de fechar o jogo (0–10%)",
   "trollArmed": "Armado para esta sessão",
+  "trollArmNeeds": "Para armar, ative o Game Troll, permita pelo menos um canal e um cargo e ative um efeito que funcione em um dos seus jogos.",
   "trollStatusUnknown": "O estado do Game Troll está indisponível.",
   "trollCommand": "Acionar um efeito de jogo habilitado",
   "trollChoice": "Ação de jogo",

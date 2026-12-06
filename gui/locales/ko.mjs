@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "룰렛 켜기",
   "trollCloseChance": "게임 종료 기본 확률(0~10%)",
   "trollArmed": "이 세션에서 준비됨",
+  "trollArmNeeds": "준비하려면 Game Troll을 켜고, 채널과 역할을 하나 이상 허용한 뒤, 게임 중 하나에서 작동하는 효과를 켜세요.",
   "trollStatusUnknown": "Game Troll 상태를 확인할 수 없습니다.",
   "trollCommand": "활성화된 게임 효과 실행",
   "trollChoice": "게임 동작",

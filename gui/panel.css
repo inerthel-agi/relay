@@ -1097,6 +1097,13 @@ textarea:focus {
   transform: translateY(0);
 }
 
+/* A disabled button must not look clickable. */
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .button--primary {
   color: var(--accent-ink);
   background: var(--accent);
@@ -7844,7 +7851,8 @@ label:hover .switch input:not(:disabled) + .switch__track {
 }
 
 /* Game Troll: status under the title, room between the controls of each section. */
-#troll-live-state {
+#troll-live-state,
+#troll-arm-hint {
   margin: 4px 0 0;
   color: var(--muted);
   font-size: calc(13px * var(--text-scale));

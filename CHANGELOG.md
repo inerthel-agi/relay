@@ -13,6 +13,12 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+### English
+
+#### Fixed
+
+- **Game Troll arming.** When Game Troll cannot be armed, the Arm button now looks disabled and Live says what is missing: an allowed channel and role, an enabled effect that works in one of your games, or the end of Panic. Disabled buttons now look disabled everywhere in the panel.
+
 ## [1.6.0] - 2026-12-05
 
 ### English

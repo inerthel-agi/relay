@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "Aktifkan rolet",
   "trollCloseChance": "Peluang dasar menutup game (0–10%)",
   "trollArmed": "Siaga untuk sesi ini",
+  "trollArmNeeds": "Untuk menyiagakan, aktifkan Game Troll, izinkan minimal satu kanal dan satu peran, lalu aktifkan efek yang berfungsi di salah satu game Anda.",
   "trollStatusUnknown": "Status Game Troll tidak tersedia.",
   "trollCommand": "Picu efek gim yang diaktifkan",
   "trollChoice": "Aksi gim",

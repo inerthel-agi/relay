@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "Activar ruleta",
   "trollCloseChance": "Probabilidad base de cerrar el juego (0–10 %)",
   "trollArmed": "Armado para esta sesión",
+  "trollArmNeeds": "Para armarlo, activa Game Troll, permite al menos un canal y un rol, y activa un efecto que funcione en uno de tus juegos.",
   "trollStatusUnknown": "El estado de Game Troll no está disponible.",
   "trollCommand": "Activar un efecto de juego habilitado",
   "trollChoice": "Acción de juego",

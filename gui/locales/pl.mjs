@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "Włącz ruletkę",
   "trollCloseChance": "Bazowa szansa na zamknięcie gry (0–10%)",
   "trollArmed": "Uzbrojony na tę sesję",
+  "trollArmNeeds": "Aby uzbroić, włącz Game Troll, zezwól na co najmniej jeden kanał i jedną rolę oraz włącz efekt, który działa w jednej z twoich gier.",
   "trollStatusUnknown": "Stan Game Troll jest niedostępny.",
   "trollCommand": "Uruchom włączony efekt gry",
   "trollChoice": "Akcja w grze",

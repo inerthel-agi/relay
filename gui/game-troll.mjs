@@ -186,6 +186,12 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     if (!available) capability.textContent = t(status ? "trollNoInput" : "trollStatusUnknown");
     arm.disabled = !status || commanding || saving || edited || !ready ||
       Boolean(data?.outputsPaused) || status.armed || status.busy;
+    // A blocked Arm button says why instead of ignoring the click.
+    const hint = $("#troll-arm-hint");
+    const reason = !status || status.armed || status.busy ? "" :
+      data?.outputsPaused ? "livePanicActive" : ready ? "" : "trollArmNeeds";
+    hint.hidden = !reason;
+    hint.textContent = reason ? t(reason) : "";
     stop.disabled = commanding || Boolean(status && !status.armed && !status.busy);
     $("#troll-roulette-input-notice").hidden = status?.inputAvailable !== false;
   }

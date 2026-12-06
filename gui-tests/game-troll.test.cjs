@@ -138,6 +138,7 @@ test("local arming, stopping and Panic use volatile state and keep unsaved owner
   await ui.refresh();
   assert.equal($("#troll-capability").textContent, "trollNoInput");
   assert.equal($("#troll-arm").disabled, false);
+  assert.equal($("#troll-arm-hint").hidden, true);
   $("#troll-arm").listeners.click();
   await new Promise(setImmediate);
   assert.deepEqual(calls.at(-1), ["set_game_troll_armed", { armed: true }]);
@@ -159,8 +160,18 @@ test("local arming, stopping and Panic use volatile state and keep unsaved owner
   const [, saved] = calls.find(([name]) => name === "save_game_troll_settings");
   assert.equal(saved.settings.enabled, false);
   assert.equal(ui.dirty(), false);
+  assert.equal($("#troll-arm").disabled, true);
+  assert.equal($("#troll-arm-hint").hidden, false, "a blocked Arm button says why");
+  assert.equal($("#troll-arm-hint").textContent, "trollArmNeeds");
+  boot.outputsPaused = true; await ui.refresh(true);
+  assert.equal($("#troll-arm-hint").textContent, "livePanicActive");
+  delete boot.outputsPaused;
+  // This simulated panel has no access fields; fill them so the save keeps a ready profile.
+  $("#troll-channels").value = "345678901234567890"; $("#troll-roles").value = "234567890123456789";
   enabled.checked = true; enabled.listeners.change(); flush();
-  await new Promise(setImmediate);
+  for (let tick = 0; tick < 3; tick++) await new Promise(setImmediate);
+  assert.equal($("#troll-arm-hint").hidden, true);
+  assert.equal($("#troll-arm").disabled, false);
   let resolveArm;
   delayedArm = new Promise(resolve => { resolveArm = resolve; });
   $("#troll-arm").listeners.click();

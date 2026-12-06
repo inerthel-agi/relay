@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "Ruleti etkinleştir",
   "trollCloseChance": "Oyunu kapatma temel olasılığı (%0–10)",
   "trollArmed": "Bu oturum için hazır",
+  "trollArmNeeds": "Hazırlamak için Game Troll’u etkinleştirin, en az bir kanala ve bir role izin verin ve oyunlarınızdan birinde çalışan bir efekti açın.",
   "trollStatusUnknown": "Game Troll durumu alınamıyor.",
   "trollCommand": "Etkin bir oyun efektini tetikle",
   "trollChoice": "Oyun eylemi",

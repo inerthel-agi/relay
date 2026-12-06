@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "Activer la roulette",
   "trollCloseChance": "Probabilité de base de fermer le jeu (0 à 10 %)",
   "trollArmed": "Armé pour cette session",
+  "trollArmNeeds": "Pour l’armer, active Game Troll, autorise au moins un salon et un rôle, et active un effet qui fonctionne dans un de tes jeux.",
   "trollStatusUnknown": "L’état de Game Troll est indisponible.",
   "trollCommand": "Déclencher un effet de jeu activé",
   "trollChoice": "Action de jeu",

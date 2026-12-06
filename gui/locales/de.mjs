@@ -73,6 +73,7 @@ export default {
   "trollEnableRoulette": "Roulette aktivieren",
   "trollCloseChance": "Grundwahrscheinlichkeit, das Spiel zu schließen (0–10 %)",
   "trollArmed": "Für diese Sitzung scharfgeschaltet",
+  "trollArmNeeds": "Zum Scharfschalten Game Troll aktivieren, mindestens einen Kanal und eine Rolle zulassen und einen Effekt einschalten, der in einem deiner Spiele funktioniert.",
   "trollStatusUnknown": "Der Status von Game Troll ist nicht verfügbar.",
   "trollCommand": "Einen aktivierten Spieleffekt auslösen",
   "trollChoice": "Spielaktion",
