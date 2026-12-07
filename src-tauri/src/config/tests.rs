@@ -1560,3 +1560,13 @@ fn a_migration_that_cannot_be_saved_does_not_stop_the_load() {
     fs::create_dir(directory.path().join("config.json.tmp")).unwrap();
     assert_eq!(ConfigStore::new(path).load().unwrap().port, 4601);
 }
+
+#[test]
+fn a_failed_save_leaves_no_temporary_copy() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    // A folder in place of the settings file makes the final rename fail.
+    fs::create_dir(&path).unwrap();
+    assert!(ConfigStore::new(path).save(&AppConfig::default()).is_err());
+    assert!(!directory.path().join("config.json.tmp").exists());
+}

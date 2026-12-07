@@ -228,3 +228,15 @@ fn the_panel_config_carries_the_youtube_daily_quota() {
     let panel: PanelConfig = serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
     assert_eq!(panel.youtube_daily_quota, Some(50_000));
 }
+
+#[test]
+fn a_failed_sound_copy_leaves_no_incoming_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = directory.path().join("store");
+    let source = directory.path().join("ping.wav");
+    std::fs::write(&source, b"RIFF").unwrap();
+    // A folder with the sound's name makes the final rename fail.
+    std::fs::create_dir_all(store.join("ping.wav")).unwrap();
+    assert!(store_custom_sound(&store, &source).is_err());
+    assert!(!store.join(".incoming").exists());
+}

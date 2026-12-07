@@ -95,9 +95,10 @@ pub(super) async fn handle_music_message(
         }
         None => {
             let cached = youtube::cached_search(query);
+            let now = Instant::now();
             let admitted = core.music.lock().await.admit_search(
                 user_id,
-                Instant::now(),
+                now,
                 cached.is_some(),
                 scoped_config.youtube_daily_quota,
             );
@@ -115,7 +116,14 @@ pub(super) async fn handle_music_message(
                     return;
                 }
                 (Ok(()), Some(tracks)) => Ok(tracks),
-                (Ok(()), None) => youtube::search(query, &api_key).await,
+                (Ok(()), None) => {
+                    let found = youtube::search(query, &api_key).await;
+                    if found.is_err() {
+                        // Owner's choice: a search that fails gives its slots back.
+                        core.music.lock().await.refund_search(user_id, now);
+                    }
+                    found
+                }
             }
         }
     };

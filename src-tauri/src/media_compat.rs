@@ -26,7 +26,7 @@ static FRAMES_SLOT: Semaphore = Semaphore::const_new(1);
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
 static TRANSCRIBE_SLOT: Semaphore = Semaphore::const_new(1);
 /// Written by FFmpeg in the transcription's own folder, read, then deleted with it.
-const TRANSCRIPT_FILE: &str = "transcript.txt";
+pub(crate) const TRANSCRIPT_FILE: &str = "transcript.txt";
 
 pub enum VideoCompatibility {
     Unchanged,

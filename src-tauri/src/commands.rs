@@ -1589,8 +1589,12 @@ fn store_custom_sound(directory: &Path, source: &Path) -> anyhow::Result<std::pa
     std::fs::create_dir_all(directory)?;
     let target = directory.join(name);
     let incoming = directory.join(".incoming");
-    std::fs::copy(source, &incoming)?;
-    std::fs::rename(&incoming, &target)?;
+    if let Err(error) =
+        std::fs::copy(source, &incoming).and_then(|_| std::fs::rename(&incoming, &target))
+    {
+        let _ = std::fs::remove_file(&incoming);
+        return Err(error.into());
+    }
     for entry in std::fs::read_dir(directory)? {
         let path = entry?.path();
         if path != target {

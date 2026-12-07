@@ -1170,14 +1170,21 @@ impl ConfigStore {
             app_version: env!("CARGO_PKG_VERSION"),
             config,
         })?;
-        let mut file = fs::File::create(&temporary_path)
-            .with_context(|| format!("failed to create {}", temporary_path.display()))?;
-        file.write_all(&bytes)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary_path, &self.path)
-            .with_context(|| format!("failed to replace {}", self.path.display()))?;
+        let written = (|| -> Result<()> {
+            let mut file = fs::File::create(&temporary_path)
+                .with_context(|| format!("failed to create {}", temporary_path.display()))?;
+            file.write_all(&bytes)?;
+            file.write_all(b"\n")?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary_path, &self.path)
+                .with_context(|| format!("failed to replace {}", self.path.display()))
+        })();
+        if written.is_err() {
+            // A failed save leaves no partial copy of the settings beside them.
+            let _ = fs::remove_file(&temporary_path);
+        }
+        written?;
         // The saved file is complete: keep a copy for `recover`. Losing it is
         // not worth failing the save.
         let _ = fs::copy(&self.path, self.backup_path());

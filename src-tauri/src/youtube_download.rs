@@ -77,7 +77,7 @@ pub async fn download(
         ffmpeg.as_deref(),
         format,
     );
-    run_ytdlp(tool_path, args).await?;
+    run_ytdlp(tool_path, args, temporary.path().to_path_buf()).await?;
 
     let source = find_downloaded_file(temporary.path(), format)?;
     let source_for_copy = source.clone();
@@ -663,13 +663,24 @@ fn atomic_copy(directory: &Path, name: &str, source: &Path) -> Result<PathBuf, S
     result
 }
 
-async fn run_ytdlp(executable: PathBuf, args: Vec<OsString>) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || run_ytdlp_blocking(&executable, &args))
-        .await
-        .map_err(|_| "The YouTube download could not be started.".to_string())?
+async fn run_ytdlp(
+    executable: PathBuf,
+    args: Vec<OsString>,
+    workspace: PathBuf,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        run_ytdlp_blocking(&executable, &args, &workspace, MAX_VIDEO_BYTES)
+    })
+    .await
+    .map_err(|_| "The YouTube download could not be started.".to_string())?
 }
 
-fn run_ytdlp_blocking(executable: &Path, args: &[OsString]) -> Result<(), String> {
+fn run_ytdlp_blocking(
+    executable: &Path,
+    args: &[OsString],
+    workspace: &Path,
+    limit: u64,
+) -> Result<(), String> {
     let mut command = Command::new(executable);
     command
         .args(args)
@@ -700,8 +711,24 @@ fn run_ytdlp_blocking(executable: &Path, args: &[OsString]) -> Result<(), String
         if Instant::now() >= deadline {
             return Err("The YouTube download timed out.".into());
         }
+        // --max-filesize trusts the size YouTube announces: a file past the cap stops it.
+        if oversized(workspace, limit) {
+            return Err("The downloaded video is too large or empty.".into());
+        }
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn oversized(directory: &Path, limit: u64) -> bool {
+    fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry
+                .metadata()
+                .is_ok_and(|metadata| metadata.len() > limit)
+        })
 }
 
 struct KillOnDrop(Option<Child>);
@@ -823,6 +850,17 @@ impl Drop for TemporaryDirectory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_that_grows_past_the_cap_is_stopped() {
+        let workspace = tempfile::tempdir().unwrap();
+        fs::write(workspace.path().join("download.mp4"), b"too big").unwrap();
+        let started = Instant::now();
+        // A stand-in for yt-dlp that runs about 30 s and succeeds.
+        let args = ["-n", "30", "127.0.0.1"].map(OsString::from);
+        assert!(run_ytdlp_blocking(Path::new("ping"), &args, workspace.path(), 4).is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 
     #[test]
     fn accepts_only_strict_youtube_ids() {

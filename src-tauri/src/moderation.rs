@@ -784,22 +784,32 @@ impl ModerationRuntime {
             .retain(|_, at| now_ms.saturating_sub(*at) < WARNING_INTERVAL_MS);
         self.verdicts
             .retain(|_, verdict| now_ms.saturating_sub(verdict.at_ms) < VERDICT_TTL_MS);
-        while self.last_accepted.len() > RUNTIME_ENTRY_LIMIT {
-            if let Some((&oldest, _)) = self.last_accepted.iter().min_by_key(|(_, at)| **at) {
-                self.last_accepted.remove(&oldest);
-            }
-        } // Blocks are kept a day: a wave of distinct blocked accounts must not
-        // grow the map without bound. The least recently blocked go first.
-        while self.blocks.len() > RUNTIME_ENTRY_LIMIT {
-            let oldest = self
-                .blocks
-                .iter()
-                .min_by_key(|(_, blocks)| blocks.back().copied().unwrap_or_default())
-                .map(|(&user, _)| user);
-            match oldest {
-                Some(user) => self.blocks.remove(&user),
-                None => break,
-            };
-        }
+        // A wave of distinct members or messages inside these windows must not
+        // grow the maps without bound: the oldest entries go first.
+        keep_newest(&mut self.last_accepted, |at| *at);
+        keep_newest(&mut self.blocks, |blocks| {
+            blocks.back().copied().unwrap_or_default()
+        });
+        keep_newest(&mut self.warned, |at| *at);
+        keep_newest(&mut self.verdicts, |verdict| verdict.at_ms);
+    }
+}
+
+/// Removes the oldest entries past `RUNTIME_ENTRY_LIMIT`.
+fn keep_newest<K: Clone + Eq + std::hash::Hash, V>(
+    map: &mut HashMap<K, V>,
+    at: impl Fn(&V) -> u64,
+) {
+    let excess = map.len().saturating_sub(RUNTIME_ENTRY_LIMIT);
+    if excess == 0 {
+        return;
+    }
+    let mut ages: Vec<(u64, K)> = map
+        .iter()
+        .map(|(key, value)| (at(value), key.clone()))
+        .collect();
+    ages.select_nth_unstable_by_key(excess - 1, |(at, _)| *at);
+    for (_, key) in ages.drain(..excess) {
+        map.remove(&key);
     }
 }

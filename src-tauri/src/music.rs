@@ -378,6 +378,19 @@ impl MusicState {
         Ok(())
     }
 
+    /// Gives back the slots of a search that failed (network or Google error).
+    pub fn refund_search(&mut self, user_id: u64, at: Instant) {
+        let forget = |searches: &mut VecDeque<Instant>| {
+            if let Some(index) = searches.iter().rposition(|time| *time == at) {
+                searches.remove(index);
+            }
+        };
+        forget(&mut self.day_searches);
+        if let Some(searches) = self.member_searches.get_mut(&user_id) {
+            forget(searches);
+        }
+    }
+
     /// Counts one pasted link about to be looked up (1 unit). Links may use the
     /// tenth of the quota kept from searches, never more than the whole quota.
     pub fn admit_link(&mut self, now: Instant, daily_quota: u32) -> Result<(), SearchRefusal> {

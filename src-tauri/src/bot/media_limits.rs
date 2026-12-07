@@ -139,7 +139,6 @@ pub(super) async fn admit_visual_post(
     if units == 0 {
         return Ok(None);
     }
-    let mut limits = core.member_media_limits.lock().await;
     let limit = config.live_comfort.media_member_max_pending;
     let mut waiting = HashMap::new();
     if limit != 0 {
@@ -156,6 +155,8 @@ pub(super) async fn admit_visual_post(
             }
         }
     }
+    // Taken after the queue reads, so a slow read never makes other posts wait.
+    let mut limits = core.member_media_limits.lock().await;
     let untracked = waiting
         .iter()
         .filter(|(id, _)| {

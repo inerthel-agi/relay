@@ -598,3 +598,29 @@ fn search_cooldown_is_per_user_and_ignores_select_play() {
             .is_none()
     );
 }
+
+#[test]
+fn a_failed_search_gives_back_its_daily_and_member_slots() {
+    let now = Instant::now();
+    let mut state = MusicState::default();
+    for _ in 0..MEMBER_SEARCHES_PER_HOUR {
+        state.admit_search(1, now, false, 100_000).unwrap();
+    }
+    assert!(matches!(
+        state.admit_search(1, now, false, 100_000),
+        Err(SearchRefusal::Member(_))
+    ));
+    state.refund_search(1, now);
+    state.admit_search(1, now, false, 100_000).unwrap();
+    // 8 searches fit in 1,000 units; a refunded one frees its place for the day.
+    let mut state = MusicState::default();
+    for member in 0..8 {
+        state.admit_search(member, now, false, 1_000).unwrap();
+    }
+    assert_eq!(
+        state.admit_search(100, now, false, 1_000),
+        Err(SearchRefusal::Daily)
+    );
+    state.refund_search(0, now);
+    state.admit_search(100, now, false, 1_000).unwrap();
+}

@@ -53,6 +53,12 @@ This changelog is maintained in English. Interface translations are maintained i
 - **Audio card.** The audio card now stays on screen when it appears. On `/youtube` it uses the size and the anchor of the YouTube page settings.
 - **Soft pause.** When the soft-pause buffer is full, `relay.log` now records each dropped media, without its text.
 - **Game Troll and the mouse.** Holding the left or right mouse button no longer makes effects that press Shift, Ctrl or Alt refuse. Any other held key or button still refuses them.
+- **YouTube searches.** A search that fails because of the network or Google now gives back its place in the daily and hourly limits.
+- **YouTube downloads.** A download now stops as soon as a file passes 4 GiB. Before, yt-dlp could write past the limit when YouTube did not announce the size.
+- **Memory during a flood.** Relay now keeps at most 2,000 message verdicts and 2,000 warnings in memory. Before, a flood of messages within 10 minutes could grow them without limit.
+- **Voice check after a crash.** A transcript that a crash left in the Whisper folder is removed when Relay starts.
+- **Failed saves.** A failed save of the settings or of a custom notification sound no longer leaves a temporary file behind.
+- **Media limits and slow queues.** A slow queue read no longer makes the media posts of other members wait.
 
 #### Security
 
@@ -64,6 +70,8 @@ This changelog is maintained in English. Interface translations are maintained i
 - **Music titles.** The music title filter now applies to every requester, including members with an exempt role.
 - **Logs.** A page error that quotes a Browser Source URL is written to `relay.log` without its secret.
 - **Game Troll.** The input layer can no longer encode Alt+F4 or any other key combination.
+- **Show on stream from other channels.** **Show on stream** now works only on a message from the Relay channel or an extra Relay channel. Before, it worked on a message from any channel of the server.
+- **Custom commands.** Ignored members can no longer run or confirm custom `/relay` commands. They get the usual refusal.
 
 ## [1.6.0] - 2026-12-05
 

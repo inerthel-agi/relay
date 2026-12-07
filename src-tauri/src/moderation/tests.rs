@@ -678,3 +678,24 @@ fn the_block_history_keeps_a_bounded_number_of_members() {
     assert!(runtime.blocks.contains_key(&(count - 1)));
     assert!(!runtime.blocks.contains_key(&0));
 }
+
+#[test]
+fn verdicts_and_warnings_keep_a_bounded_number_of_entries() {
+    let settings = ModerationSettings {
+        warn_on_block: true,
+        ..Default::default()
+    };
+    let mut runtime = ModerationRuntime::default();
+    let count = RUNTIME_ENTRY_LIMIT as u64 + 100;
+    // A flood inside the 10-minute memory: nothing expires.
+    for id in 0..count {
+        runtime.remember_verdict(&id.to_string(), MessageVerdict::default(), 1_000 + id);
+        runtime.record_block(id, &settings, 1_000 + id);
+    }
+    runtime.prune(1_000 + count);
+    assert_eq!(runtime.verdicts.len(), RUNTIME_ENTRY_LIMIT);
+    assert_eq!(runtime.warned.len(), RUNTIME_ENTRY_LIMIT);
+    // The newest are the ones kept.
+    assert!(runtime.verdicts.contains_key(&(count - 1).to_string()));
+    assert!(!runtime.verdicts.contains_key("0"));
+}

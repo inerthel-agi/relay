@@ -50,6 +50,8 @@ pub fn remove_old_models(data_directory: &Path) {
         let _ = std::fs::remove_file(directory.join(file));
     }
     let _ = std::fs::remove_file(directory.join(format!("{MODEL_FILE}.part")));
+    // A crash during a check leaves the member's words on disk.
+    let _ = std::fs::remove_file(directory.join(crate::media_compat::TRANSCRIPT_FILE));
 }
 
 fn model_ready(directory: &Path) -> bool {

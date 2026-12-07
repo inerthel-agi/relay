@@ -3240,3 +3240,31 @@ async fn media_limits_count_every_gif_link_and_spare_posts_that_are_not_shown() 
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn admitting_a_media_post_does_not_hold_the_limits_while_it_reads_the_queues() {
+    let mut config = relay_config();
+    config.live_comfort.media_member_max_pending = 2;
+    let (_directory, core) = relay_core(config).await;
+    let config = core.config.read().await.clone();
+    let held = core.pending_media.write().await;
+    let admit = {
+        let core = core.clone();
+        tokio::spawn(async move {
+            let message =
+                relay_message(1_000_000_000_000_000_201, "https://tenor.com/view/a-gif-1");
+            admit_visual_post(&core, &Http::new(""), &message, &config, &[], false)
+                .await
+                .is_ok()
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // While that post waits for the queue, the others can still use the limits.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), core.member_media_limits.lock())
+            .await
+            .is_ok()
+    );
+    drop(held);
+    assert!(admit.await.unwrap());
+}
