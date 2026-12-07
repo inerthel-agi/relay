@@ -3268,3 +3268,71 @@ async fn admitting_a_media_post_does_not_hold_the_limits_while_it_reads_the_queu
     drop(held);
     assert!(admit.await.unwrap());
 }
+
+#[tokio::test]
+async fn a_post_that_reaches_the_queue_while_another_is_admitted_still_counts() {
+    use crate::stage_scheduler::StageLane;
+    let mut config = relay_config();
+    config.live_comfort.media_member_max_pending = 1;
+    let (_directory, core) = relay_core(config).await;
+    let config = core.config.read().await.clone();
+    let first_id = 1_000_000_000_000_000_301_u64;
+    let first = relay_message(first_id, "https://tenor.com/view/a-gif-1");
+    let slot = admit_visual_post(&core, &Http::new(""), &first, &config, &[], false)
+        .await
+        .unwrap();
+    // An earlier message not ready yet keeps the first post waiting in the queue.
+    core.stage_scheduler
+        .reserve(1, "1", 0, StageLane::Media)
+        .await;
+    let held = core.pending_media.write().await;
+    let second = {
+        let core = core.clone();
+        let config = config.clone();
+        tokio::spawn(async move {
+            let message =
+                relay_message(1_000_000_000_000_000_302, "https://tenor.com/view/b-gif-2");
+            admit_visual_post(&core, &Http::new(""), &message, &config, &[], false)
+                .await
+                .is_ok()
+        })
+    };
+    // The second post has read the stage queue and waits for the review queue.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Meanwhile the first post reaches the stage queue and its processing ends.
+    let ticket = core
+        .stage_scheduler
+        .reserve(2, &first_id.to_string(), 0, StageLane::Media)
+        .await;
+    let media = crate::model::RelayEvent::Media(crate::model::MediaEvent {
+        display_ticket: None,
+        ends_at: None,
+        kind: MediaKind::Image,
+        guild_tag: None,
+        url: "https://relay.invalid/first.png".into(),
+        proxy_url: String::new(),
+        filename: "first.png".into(),
+        content_type: "image/png".into(),
+        artwork_id: None,
+        audio_id: None,
+        cached_media_id: None,
+        title: None,
+        artist: None,
+        text: None,
+        author: crate::model::AuthorIdentity {
+            username: "viewer".into(),
+            display_avatar_url: String::new(),
+        },
+        timestamp: 2,
+        message_id: first_id.to_string(),
+    });
+    core.stage_scheduler.ready(ticket, media).await;
+    assert_eq!(
+        core.stage_scheduler.waiting_media().await.get(&first_id),
+        Some(&1)
+    );
+    drop(slot);
+    drop(held);
+    // The first post still waits: the second one is over the maximum of one.
+    assert!(!second.await.unwrap());
+}

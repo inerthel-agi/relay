@@ -72,6 +72,7 @@ This changelog is maintained in English. Interface translations are maintained i
 - **Game Troll.** The input layer can no longer encode Alt+F4 or any other key combination.
 - **Show on stream from other channels.** **Show on stream** now works only on a message from the Relay channel or an extra Relay channel. Before, it worked on a message from any channel of the server.
 - **Custom commands.** Ignored members can no longer run or confirm custom `/relay` commands. They get the usual refusal.
+- **Media limit race.** A post that reaches the screen queue while another post of the same member is checked now still counts toward the per-member maximum. Before, the second post could pass the maximum.
 
 ## [1.6.0] - 2026-12-05
 

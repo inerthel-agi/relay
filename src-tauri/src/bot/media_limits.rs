@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Weak;
 
 #[derive(Default)]
@@ -27,6 +27,7 @@ impl MemberMediaLimits {
         cooldown: u32,
         limit: u16,
         waiting: &HashMap<u64, usize>,
+        settled: &HashSet<u64>,
         untracked: usize,
         now: Instant,
     ) -> Result<Arc<()>, bool> {
@@ -50,7 +51,9 @@ impl MemberMediaLimits {
             .iter()
             .filter(|(_, post)| post.member == member)
             .map(|(id, post)| {
-                if post.processing.strong_count() > 0 {
+                // A post whose processing ended after the queue reads may have
+                // reached a queue they did not see: it counts in full.
+                if post.processing.strong_count() > 0 || !settled.contains(id) {
                     post.units
                 } else {
                     waiting.get(id).copied().unwrap_or(0).min(post.units)
@@ -82,6 +85,16 @@ impl MemberMediaLimits {
             self.last.insert(member, now);
         }
         Ok(work)
+    }
+
+    /// The member's posts already out of processing. A post reaches its queue
+    /// before its processing ends, so the queue reads that follow see each of them.
+    fn settled(&self, member: u64) -> HashSet<u64> {
+        self.posts
+            .iter()
+            .filter(|(_, post)| post.member == member && post.processing.strong_count() == 0)
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// A post the moderation gate refused is never shown: it gives back its
@@ -141,7 +154,9 @@ pub(super) async fn admit_visual_post(
     }
     let limit = config.live_comfort.media_member_max_pending;
     let mut waiting = HashMap::new();
+    let mut settled = HashSet::new();
     if limit != 0 {
+        settled = core.member_media_limits.lock().await.settled(member);
         waiting = core.stage_scheduler.waiting_media().await;
         for pending in core
             .pending_media
@@ -174,6 +189,7 @@ pub(super) async fn admit_visual_post(
         config.live_comfort.media_member_cooldown_seconds,
         limit,
         &waiting,
+        &settled,
         untracked,
         Instant::now(),
     );
@@ -201,34 +217,75 @@ mod tests {
     fn concurrent_parts_held_items_and_late_embeds_share_the_limit() {
         let now = Instant::now();
         let empty = HashMap::new();
+        let none = HashSet::new();
         let mut limits = MemberMediaLimits::default();
-        let work = limits.admit(1, 10, 2, 0, 2, &empty, 0, now).unwrap();
-        assert!(limits.admit(1, 10, 2, 0, 2, &empty, 0, now).is_ok());
-        assert_eq!(limits.admit(1, 11, 1, 0, 2, &empty, 0, now), Err(true));
-        assert_eq!(limits.admit(1, 11, 1, 0, 2, &empty, 0, now), Err(false));
-        assert!(limits.admit(2, 12, 1, 0, 2, &empty, 0, now).is_ok());
+        let work = limits.admit(1, 10, 2, 0, 2, &empty, &none, 0, now).unwrap();
+        assert!(limits.admit(1, 10, 2, 0, 2, &empty, &none, 0, now).is_ok());
+        assert_eq!(
+            limits.admit(1, 11, 1, 0, 2, &empty, &none, 0, now),
+            Err(true)
+        );
+        assert_eq!(
+            limits.admit(1, 11, 1, 0, 2, &empty, &none, 0, now),
+            Err(false)
+        );
+        assert!(limits.admit(2, 12, 1, 0, 2, &empty, &none, 0, now).is_ok());
         drop(work);
+        // Ended before the queue reads: the reads say what still waits.
+        let settled = HashSet::from([10]);
+        let waiting = HashMap::from([(10, 1)]);
         assert!(
             limits
-                .admit(1, 13, 1, 0, 2, &HashMap::from([(10, 1)]), 0, now)
+                .admit(1, 13, 1, 0, 2, &waiting, &settled, 0, now)
                 .is_ok()
         );
-        assert!(limits.admit(1, 14, 2, 0, 2, &empty, 0, now).is_ok());
+        // Ended after them: it counts in full.
+        assert_eq!(
+            limits.admit(1, 14, 2, 0, 2, &empty, &settled, 0, now),
+            Err(true)
+        );
+        let settled = HashSet::from([10, 13]);
+        assert!(
+            limits
+                .admit(1, 15, 2, 0, 2, &empty, &settled, 0, now)
+                .is_ok()
+        );
     }
     #[test]
     fn cooldown_starts_only_after_admission_and_exempt_members_bypass_both_limits() {
         let now = Instant::now();
         let empty = HashMap::new();
+        let none = HashSet::new();
         let mut limits = MemberMediaLimits::default();
-        assert!(limits.admit(1, 1, 1, 5, 0, &empty, 0, now).is_ok());
+        assert!(limits.admit(1, 1, 1, 5, 0, &empty, &none, 0, now).is_ok());
         assert!(
             limits
-                .admit(1, 2, 1, 5, 0, &empty, 0, now + Duration::from_secs(4))
+                .admit(
+                    1,
+                    2,
+                    1,
+                    5,
+                    0,
+                    &empty,
+                    &none,
+                    0,
+                    now + Duration::from_secs(4)
+                )
                 .is_err()
         );
         assert!(
             limits
-                .admit(1, 3, 1, 5, 0, &empty, 0, now + Duration::from_secs(5))
+                .admit(
+                    1,
+                    3,
+                    1,
+                    5,
+                    0,
+                    &empty,
+                    &none,
+                    0,
+                    now + Duration::from_secs(5)
+                )
                 .is_ok()
         );
         let mut cfg = AppConfig::default();
