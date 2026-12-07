@@ -67,3 +67,33 @@ test("leaving shortcut capture restores the button and saves nothing", () => {
   key("F24");
   assert.equal(saves[0][1].shortcut, "F24");
 });
+
+test("an output geometry answer never overwrites a newer edit of the same output", async () => {
+  const vm = require("node:vm");
+  const panel = fs.readFileSync(__dirname + "/../gui/panel.js", "utf8");
+  const source = panel.slice(panel.indexOf("async function persistOutputGeometry"), panel.indexOf("function setOutputGeometryDefaults"));
+  const state = {}, applied = [], answers = [];
+  const context = vm.createContext({
+    outputGeometryTimers: new Map(), outputGeometrySaves: new Map(), bootstrap: {},
+    outputGeometryGridElement: { querySelector: () => state },
+    window: { clearTimeout() {} }, t: key => key, translatedError: String,
+    outputGeometryPayload: () => ({}), queueConfigSave: job => job(),
+    invoke: () => new Promise(resolve => answers.push(resolve)),
+    applyOutputGeometryTarget: config => applied.push(config.id),
+  });
+  vm.runInContext(source + ";this.persist = persistOutputGeometry;", context);
+
+  // Two saves of the same output: only the latest answer goes into the card.
+  const first = context.persist("media"), second = context.persist("media");
+  answers[0]({ id: "first" }); await first;
+  assert.deepEqual(applied, []);
+  answers[1]({ id: "second" }); await second;
+  assert.deepEqual(applied, ["second"]);
+  assert.equal(context.bootstrap.config.id, "second");
+
+  // An edit waiting for its 80 ms timer keeps the card too.
+  const third = context.persist("media");
+  context.outputGeometryTimers.set("media", 1);
+  answers[2]({ id: "third" }); await third;
+  assert.deepEqual(applied, ["second"]);
+});

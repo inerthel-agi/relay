@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord bazı silme isteklerini reddetti. Mesajları Yönet iznini kontrol edin.",
   "discordReconnecting": "Discord bağlantısı kesildi. Yeniden bağlanılıyor…",
   "previousUncleanExit": "Relay önceki oturumda düzgün kapanmadı.",
+  "settingsNewerVersion": "Bu ayarlar daha yeni bir Relay sürümüyle kaydedildi. Bir kopyası config.json dosyasının yanında saklanıyor. Değiştirmeden önce Relay’i güncelleyin.",
+  "settingsPartReset": "config.json içindeki bir ayar geçersizdi ve varsayılan değerine döndürüldü. Özgün dosya yanında saklanıyor.",
   "dismissSessionAlert": "Önceki oturum uyarısını kapat",
   "imageCheckUnavailable": "Görsel denetimi tamamlanamadı. Medya elle incelenmeyi bekliyor.",
   "legacyCleanup": "Önceki mesaj kanalı",

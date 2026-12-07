@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord에서 일부 삭제를 거부했습니다. 메시지 관리 권한을 확인하세요.",
   "discordReconnecting": "Discord 연결이 끊겼습니다. 다시 연결 중…",
   "previousUncleanExit": "지난번에 Relay가 정상적으로 종료되지 않았습니다.",
+  "settingsNewerVersion": "이 설정은 더 최신 버전의 Relay에서 저장되었습니다. 사본을 config.json 옆에 보관합니다. 변경하기 전에 Relay를 업데이트하세요.",
+  "settingsPartReset": "config.json의 설정 하나가 올바르지 않아 기본값으로 되돌렸습니다. 원본 파일은 옆에 보관합니다.",
   "dismissSessionAlert": "이전 세션 알림 닫기",
   "imageCheckUnavailable": "이미지 검사를 완료하지 못했습니다. 미디어가 수동 검토를 기다리고 있습니다.",
   "legacyCleanup": "이전 메시지 채널",

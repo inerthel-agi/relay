@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord ha rifiutato alcune eliminazioni. Controlla il permesso Gestire i messaggi.",
   "discordReconnecting": "Discord si è disconnesso. Riconnessione in corso…",
   "previousUncleanExit": "L’ultima volta Relay non si è chiuso correttamente.",
+  "settingsNewerVersion": "Queste impostazioni sono state salvate da una versione più recente di Relay. Una copia è conservata accanto a config.json. Aggiorna Relay prima di modificarle.",
+  "settingsPartReset": "Un’impostazione di config.json non era valida ed è tornata al valore predefinito. Il file originale è conservato accanto.",
   "dismissSessionAlert": "Chiudi l’avviso della sessione precedente",
   "imageCheckUnavailable": "Il controllo dell’immagine non è stato completato. Il contenuto è in attesa di revisione manuale.",
   "legacyCleanup": "Vecchio canale dei messaggi",

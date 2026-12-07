@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "一部の削除が Discord に拒否されました。「メッセージの管理」権限を確認してください。",
   "discordReconnecting": "Discord との接続が切れました。再接続中…",
   "previousUncleanExit": "前回、Relay は正常に終了しませんでした。",
+  "settingsNewerVersion": "この設定は新しいバージョンの Relay で保存されました。コピーを config.json の隣に保存しています。変更する前に Relay を更新してください。",
+  "settingsPartReset": "config.json の設定の 1 つが無効だったため、既定値に戻しました。元のファイルは隣に保存しています。",
   "dismissSessionAlert": "前回の終了に関する通知を閉じる",
   "imageCheckUnavailable": "画像のチェックが完了しませんでした。メディアは手動確認待ちです。",
   "legacyCleanup": "以前のメッセージチャンネル",

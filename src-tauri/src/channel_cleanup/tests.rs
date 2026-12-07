@@ -375,3 +375,29 @@ async fn read_failure_preserves_the_cursor_and_another_channels_alert() {
     assert!(status.alert("cleanup").is_none());
     assert_eq!(status.alert("formerCleanup"), Some("cleanupDeleteFailed"));
 }
+
+#[tokio::test]
+async fn the_running_poll_message_is_never_swept() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = AppCore::load(dir.path().join("config.json")).unwrap();
+    *core.config.write().await = config();
+    core.bot_status.write().await.connected = true;
+    let now = crate::clock::now_ms();
+    let ids = [2, 3].map(|days| at(now - days * 86_400_000));
+    let draft = crate::poll::Draft::new("Q".into(), vec!["A".into(), "B".into()], 30).unwrap();
+    let poll = crate::poll::Snapshot::new("id".into(), &draft, now);
+    let _stop = core.poll.activate(0, poll, 2, ids[0].get()).unwrap();
+    let discord = FakeDiscord {
+        page: ids.map(|id| Candidate { id, pinned: false }).to_vec(),
+        ..Default::default()
+    };
+    run_sweep(
+        &core,
+        &discord,
+        ChannelKind::Media,
+        &mut Scan::default(),
+        None,
+    )
+    .await;
+    assert_eq!(*discord.calls.lock().unwrap(), vec![vec![ids[1]]]);
+}

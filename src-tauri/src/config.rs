@@ -1008,14 +1008,39 @@ pub fn migrate_legacy_config(config_directory: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The saved file starts with the Relay version that wrote it. Versions
+/// before 1.6.1 wrote none and ignore it.
+#[derive(Serialize)]
+struct Stamped<'a> {
+    #[serde(rename = "appVersion")]
+    app_version: &'a str,
+    #[serde(flatten)]
+    config: &'a AppConfig,
+}
+
+#[derive(Deserialize)]
+struct Stamp {
+    #[serde(rename = "appVersion", default)]
+    app_version: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct ConfigStore {
     path: PathBuf,
+    /// What `load` had to do with the saved file, for an alert in the panel.
+    notice: std::sync::OnceLock<&'static str>,
 }
 
 impl ConfigStore {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            notice: Default::default(),
+        }
+    }
+
+    pub fn notice(&self) -> Option<&'static str> {
+        self.notice.get().copied()
     }
 
     pub fn load(&self) -> Result<AppConfig> {
@@ -1027,13 +1052,78 @@ impl ConfigStore {
 
         match read_config(&self.path) {
             Ok((config, migrated)) => {
-                if migrated {
-                    self.save(&config)?;
+                self.keep_newer_file();
+                // A failed rewrite must not stop Relay: the migration runs again next time.
+                if migrated && let Err(error) = self.save(&config) {
+                    crate::app_log::warn(format_args!(
+                        "Migrated settings could not be saved: {error:#}"
+                    ));
                 }
                 Ok(config)
             }
-            Err(error) => self.recover(error),
+            Err(error) => match self.repair() {
+                Some(config) => Ok(config),
+                None => self.recover(error),
+            },
         }
+    }
+
+    /// A file saved by a newer Relay holds settings this version drops on its
+    /// next save: the file is copied to `config.v<version>.json` first.
+    fn keep_newer_file(&self) {
+        let Some(version) = fs::read(&self.path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Stamp>(&bytes).ok())
+            .map(|stamp| stamp.app_version)
+            .filter(|version| {
+                crate::updater::is_newer_version(version, env!("CARGO_PKG_VERSION"))
+                    .unwrap_or(false)
+            })
+        else {
+            return;
+        };
+        let copy = self.path.with_file_name(format!("config.v{version}.json"));
+        match fs::copy(&self.path, &copy) {
+            Ok(_) => crate::app_log::warn(format_args!(
+                "Settings were saved by Relay {version}, newer than this one: a copy is kept as {}.",
+                copy.display()
+            )),
+            Err(error) => crate::app_log::warn(format_args!(
+                "Settings were saved by Relay {version}, newer than this one, and could not be copied: {error}"
+            )),
+        }
+        let _ = self.notice.set("settingsNewerVersion");
+    }
+
+    /// One bad value must not cost every setting: the first top-level key
+    /// whose removal makes the file valid goes back to its default. The file
+    /// as it was is kept as `config.broken-<time>.json`.
+    fn repair(&self) -> Option<AppConfig> {
+        let bytes = fs::read(&self.path).ok()?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        let object = value.as_object()?;
+        let (config, key) = object.keys().find_map(|key| {
+            let mut candidate = object.clone();
+            candidate.remove(key);
+            let (config, _) = deserialize_config(&serde_json::to_vec(&candidate).ok()?).ok()?;
+            config.validate().ok()?;
+            Some((config, key))
+        })?;
+        let broken = self
+            .path
+            .with_file_name(format!("config.broken-{}.json", crate::clock::now_ms()));
+        fs::copy(&self.path, &broken).ok()?;
+        crate::app_log::error(format_args!(
+            "The setting `{key}` was invalid and is back to its default. The file as it was is kept as {}.",
+            broken.display()
+        ));
+        if let Err(error) = self.save(&config) {
+            crate::app_log::warn(format_args!(
+                "Repaired settings could not be saved: {error:#}"
+            ));
+        }
+        let _ = self.notice.set("settingsPartReset");
+        Some(config)
     }
 
     /// A damaged settings file must not stop Relay from starting: it is set
@@ -1076,7 +1166,10 @@ impl ConfigStore {
         }
 
         let temporary_path = temporary_path(&self.path);
-        let bytes = serde_json::to_vec_pretty(config)?;
+        let bytes = serde_json::to_vec_pretty(&Stamped {
+            app_version: env!("CARGO_PKG_VERSION"),
+            config,
+        })?;
         let mut file = fs::File::create(&temporary_path)
             .with_context(|| format!("failed to create {}", temporary_path.display()))?;
         file.write_all(&bytes)?;

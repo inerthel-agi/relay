@@ -710,21 +710,45 @@ fn split_at_char_boundary(value: &str, char_count: usize) -> (&str, &str) {
     }
 }
 
+/// What a purge of this channel must leave: the reaction message, the
+/// channel's welcome message and the running poll.
+pub(super) fn protected_messages(config: &AppConfig, channel: u64, poll: Option<u64>) -> Vec<u64> {
+    let welcome = |channel_id: &str, message_id: &str| {
+        (channel_id.parse() == Ok(channel))
+            .then(|| message_id.parse::<u64>().ok())
+            .flatten()
+    };
+    [
+        crate::reaction_protection::protected_message_for_channel(
+            &config.reactions.protected_channel_id,
+            &config.reactions.protected_message_id,
+            channel,
+        ),
+        welcome(&config.watched_channel_id, &config.media_welcome_message_id),
+        welcome(
+            &config.former_message_channel_id,
+            &config.former_message_welcome_message_id,
+        ),
+        welcome(&config.music_channel_id, &config.music_welcome_message_id),
+        poll,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 pub(crate) async fn clear_selected_channel(
     core: &AppCore,
     http: &Http,
     channel_id: ChannelId,
     count: usize,
 ) -> Result<String> {
-    let protected = {
-        let config = core.config.read().await;
-        crate::reaction_protection::protected_message_for_channel(
-            &config.reactions.protected_channel_id,
-            &config.reactions.protected_message_id,
-            channel_id.get(),
-        )
-    };
-    let deleted = clear_channel_messages(http, channel_id, count, protected).await?;
+    let protected = protected_messages(
+        &*core.config.read().await,
+        channel_id.get(),
+        core.poll.active_message(channel_id.get()),
+    );
+    let deleted = clear_channel_messages(http, channel_id, count, &protected).await?;
     Ok(format!(
         "Cleared {deleted} message(s) from <#{channel_id}>."
     ))
@@ -838,7 +862,7 @@ async fn clear_channel_messages(
     http: &Http,
     channel_id: ChannelId,
     limit: usize,
-    protected: Option<u64>,
+    protected: &[u64],
 ) -> Result<usize> {
     let mut before = None;
     let mut deleted = 0;
@@ -904,8 +928,8 @@ pub(crate) fn is_unknown_message(error: &serenity::Error) -> bool {
     )
 }
 
-pub(super) fn clear_candidate(message_id: MessageId, protected: Option<u64>) -> bool {
-    Some(message_id.get()) != protected
+pub(super) fn clear_candidate(message_id: MessageId, protected: &[u64]) -> bool {
+    !protected.contains(&message_id.get())
 }
 
 pub(crate) fn deletion_groups(

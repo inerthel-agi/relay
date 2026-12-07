@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord odmówił usunięcia części wiadomości. Sprawdź uprawnienie Zarządzanie wiadomościami.",
   "discordReconnecting": "Utracono połączenie z Discordem. Ponowne łączenie…",
   "previousUncleanExit": "Relay nie zakończył poprawnie poprzedniej sesji.",
+  "settingsNewerVersion": "Te ustawienia zapisała nowsza wersja Relay. Kopia jest przechowywana obok config.json. Zaktualizuj Relay, zanim je zmienisz.",
+  "settingsPartReset": "Jedno ustawienie w config.json było nieprawidłowe i wróciło do wartości domyślnej. Oryginalny plik jest przechowywany obok.",
   "dismissSessionAlert": "Ukryj ostrzeżenie o poprzedniej sesji",
   "imageCheckUnavailable": "Nie udało się dokończyć sprawdzania obrazu. Materiał czeka na ręczną weryfikację.",
   "legacyCleanup": "Poprzedni kanał wiadomości",

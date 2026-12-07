@@ -20,6 +20,17 @@ This changelog is maintained in English. Interface translations are maintained i
 #### Fixed
 
 - **Game Troll arming.** When Game Troll cannot be armed, the Arm button now looks disabled and Live says what is missing: an allowed channel and role, an enabled effect that works in one of your games, or the end of Panic. Disabled buttons now look disabled everywhere in the panel.
+- **YouTube daily quota.** The quota typed on the Music page is now saved. Before, the panel said Saved and the field went back to 10,000.
+- **Reaction access.** Removing an allowed channel or role for reactions is now saved.
+- **Emptied number fields.** Emptying a number field on the Music, Reactions or Game Troll page keeps the last valid value. Before, Music and Reactions saved 0, and Game Troll could stop saving the whole page.
+- **Game Troll page.** A field left invalid inside a hidden block no longer stops the page from saving, and a change made just before the panel is hidden is saved at once.
+- **Welcome and poll messages.** `/relay clear` now keeps the welcome messages of its channel and the message of a running poll. The 24-hour cleanup also keeps a running poll.
+- **Settings file.** `config.json` now records the Relay version that wrote it. When a newer Relay wrote the file, this version copies it to `config.v<version>.json` before saving and shows an alert. When one setting is invalid, Relay resets that setting only, keeps a copy of the file and shows an alert. Before, it fell back to the default settings.
+- **Start after an update.** Relay now starts even when it cannot save the migrated settings file.
+- **Size and position.** An answer to an earlier save no longer puts a slider back while you keep moving it.
+- **Moderation presets.** A preset, an AI proposal or Undo is no longer partly overwritten by unsaved changes on the Moderation page. Extra channels changed on the Discord page are no longer lost when the settings reload before they are saved.
+- **Widget position.** Relay no longer saves the position of a minimized widget. Before, the widget could reopen off every screen.
+- **Game Troll cooldowns.** An unreadable cooldown file is now reported in `relay.log`, and the file is written to disk before it replaces the previous one.
 
 #### Security
 

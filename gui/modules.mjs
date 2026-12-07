@@ -59,7 +59,12 @@ export function initializeModules({ invoke, t, getBootstrap }) {
       : t("modReactionStarted");
   }
   async function run(element, action) { element.disabled = true; try { await action(element); } catch (error) { (element.closest("section")?.querySelector('[role="status"]') || reactionState).textContent = errorText(error); } finally { element.disabled = element === pin ? !messageStatus?.current || Boolean(messageStatus?.pinned) : element === unpin ? !messageStatus?.pinned : false; } }
-  function field(root, key, type, value, change, min, max) { const wrapper = node("label"); wrapper.className = "module-field"; wrapper.append(label("span", key)); const input = node("input"); input.type = type; if (type === "checkbox") input.checked = value; else input.value = value; if (min !== undefined) input.min = min; if (max !== undefined) input.max = max; input.addEventListener("input", () => change(type === "checkbox" ? input.checked : type === "number" || type === "range" ? Number(input.value) : input.value)); if (type === "checkbox") { const toggle = node("span"), track = node("span"); toggle.className = "switch"; track.className = "switch__track"; track.setAttribute("aria-hidden", "true"); toggle.append(input, track); wrapper.append(toggle); } else wrapper.append(input); root.append(wrapper); return input; }
+  function field(root, key, type, value, change, min, max) { const wrapper = node("label"); wrapper.className = "module-field"; wrapper.append(label("span", key)); const input = node("input"); input.type = type; if (type === "checkbox") input.checked = value; else input.value = value; if (min !== undefined) input.min = min; if (max !== undefined) input.max = max; input.addEventListener("input", () => {
+      const numeric = type === "number" || type === "range";
+      // An emptied or half-typed number keeps the last valid value instead of saving 0.
+      if (numeric && (String(input.value).trim() === "" || !Number.isFinite(Number(input.value)))) return;
+      change(type === "checkbox" ? input.checked : numeric ? Number(input.value) : input.value);
+    }); if (type === "checkbox") { const toggle = node("span"), track = node("span"); toggle.className = "switch"; track.className = "switch__track"; track.setAttribute("aria-hidden", "true"); toggle.append(input, track); wrapper.append(toggle); } else wrapper.append(input); root.append(wrapper); return input; }
 
   const messages = $("message-module"), messageState = status(messages), messageText = node("p");
   messages.append(messageText);
@@ -151,13 +156,13 @@ export function initializeModules({ invoke, t, getBootstrap }) {
   function renderAccess() {
     if (!channelMenu || !roleMenu) return;
     renderAccessMenu(channelMenu, { choices: accessCatalog.channels, selectedIds: reactionSettings.allowedChannelIds, kind: "channel", t,
-      onChange: ids => { reactionSettings.allowedChannelIds = ids; renderRoleAccess(); } });
+      onChange: ids => { reactionSettings.allowedChannelIds = ids; renderRoleAccess(); saveReactionsSoon(); } });
     renderRoleAccess();
     accessState.textContent = accessError ? t("modAccessUnavailable") : "";
   }
   function renderRoleAccess() {
     renderAccessMenu(roleMenu, { choices: roleChoicesForChannels(accessCatalog, reactionSettings.allowedChannelIds), selectedIds: reactionSettings.allowedRoleIds, kind: "role", t,
-      onChange: ids => { reactionSettings.allowedRoleIds = ids; } });
+      onChange: ids => { reactionSettings.allowedRoleIds = ids; saveReactionsSoon(); } });
   }
   async function loadAccess() {
     if (accessLoading) return;

@@ -218,3 +218,13 @@ fn new_global_shortcuts_require_a_modifier_except_function_keys() {
     assert!(new_shortcut("F1").is_ok());
     assert!(new_shortcut("F24").is_ok());
 }
+
+#[test]
+fn the_panel_config_carries_the_youtube_daily_quota() {
+    let saved = AppConfig {
+        youtube_daily_quota: 50_000,
+        ..AppConfig::default()
+    };
+    let panel: PanelConfig = serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+    assert_eq!(panel.youtube_daily_quota, Some(50_000));
+}

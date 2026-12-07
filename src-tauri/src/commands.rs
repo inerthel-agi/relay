@@ -138,6 +138,9 @@ pub struct PanelConfig {
     voice_scan_enabled: bool,
     privacy_allowlist: Vec<String>,
     privacy_custom_patterns: Vec<String>,
+    /// Absent from older panels: keep the saved quota then.
+    #[serde(default)]
+    youtube_daily_quota: Option<u32>,
     /// Absent from older panels: keep the saved moderation settings then.
     #[serde(default)]
     moderation: Option<crate::moderation::ModerationSettings>,
@@ -698,6 +701,9 @@ pub async fn apply_config(
             current.voice_scan_enabled = config.voice_scan_enabled;
             current.privacy_allowlist = config.privacy_allowlist;
             current.privacy_custom_patterns = config.privacy_custom_patterns;
+            if let Some(quota) = config.youtube_daily_quota {
+                current.youtube_daily_quota = quota;
+            }
             if let Some(moderation) = config.moderation {
                 // The live-mode snapshot belongs to Relay, never to the panel.
                 let live_restore = current.moderation.live_restore.take();

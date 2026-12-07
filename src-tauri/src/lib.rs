@@ -170,6 +170,11 @@ pub fn run() {
 
             let config_path = config_directory.join("config.json");
             let core = AppCore::load(config_path)?;
+            if let Some(notice) = core.config_store.notice() {
+                core.bot_status
+                    .try_write()?
+                    .set_alert("settings", Some(notice.into()));
+            }
             if previous_unclean {
                 app_log::warn("The previous Relay session did not exit cleanly.");
                 core.bot_status

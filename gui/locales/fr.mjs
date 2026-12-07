@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord a refusé certaines suppressions. Vérifie la permission Gérer les messages.",
   "discordReconnecting": "Discord est déconnecté. Reconnexion en cours…",
   "previousUncleanExit": "Relay ne s’est pas fermé normalement la dernière fois.",
+  "settingsNewerVersion": "Ces réglages ont été enregistrés par un Relay plus récent. Une copie est conservée à côté de config.json. Mets Relay à jour avant de les modifier.",
+  "settingsPartReset": "Un réglage de config.json était invalide et a repris sa valeur par défaut. Le fichier d’origine est conservé à côté.",
   "dismissSessionAlert": "Masquer l’alerte de fermeture",
   "imageCheckUnavailable": "La vérification de l’image a échoué. Le média attend une vérification manuelle.",
   "legacyCleanup": "Ancien salon de messages",

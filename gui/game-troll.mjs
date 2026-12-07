@@ -168,6 +168,17 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     timer = clock.setTimeout(() => { timer = null; void save(); }, 800);
   }
 
+  // Leaving the panel (tray, minimise) must not lose the last 800 ms of edits.
+  globalThis.document?.addEventListener?.("visibilitychange", () => {
+    if (document.visibilityState !== "hidden" || timer === null) return;
+    clock.clearTimeout(timer); timer = null; void save();
+  });
+
+  // An emptied number field reads NaN: the draft keeps its last valid value,
+  // so a field that is hidden afterwards can never block every later save.
+  const typed = field => field.type === "number" ? field.valueAsNumber : field.value;
+  const entered = value => !Number.isNaN(value);
+
   function mark() {
     edited = true; editVersion++;
     setSaveState(saveState, "unsaved");
@@ -242,7 +253,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
       const size = Number(unit.value);
       units.set(key, size);
       input.max = String(MAX_COOLDOWN_SECONDS / size);
-      set(input.valueAsNumber * size);
+      if (entered(input.valueAsNumber)) set(input.valueAsNumber * size);
       mark();
     };
     input.addEventListener("input", update);
@@ -255,7 +266,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     const field = node("input", "");
     Object.assign(field, { required: true, ...props });
     field.ariaLabel = label;
-    field.addEventListener("input", () => { set(field.type === "number" ? field.valueAsNumber : field.value); mark(); });
+    field.addEventListener("input", () => { if (entered(typed(field))) set(typed(field)); mark(); });
     return field;
   }
 
@@ -492,7 +503,8 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     const update = () => {
       const name = field.dataset.trollField;
       if (name !== "allowedChannelIds" && name !== "allowedRoleIds") {
-        draft[name] = field.type === "checkbox" ? field.checked : field.type === "number" ? field.valueAsNumber : field.value;
+        if (field.type === "checkbox") draft[name] = field.checked;
+        else if (entered(typed(field))) draft[name] = typed(field);
       }
       mark();
     };
@@ -536,7 +548,11 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     if (draft.games[selectedGame] && applyPreset(draft.games[selectedGame])) { fillGame(); mark(); }
   });
   for (const [field, prop] of [[look, "lookDistance"], [turn, "turnDistance"]]) {
-    field.addEventListener("input", () => { if (draft.games[selectedGame]) { draft.games[selectedGame][prop] = field.valueAsNumber; mark(); renderEffects(); } });
+    field.addEventListener("input", () => {
+      if (!draft.games[selectedGame]) return;
+      if (entered(field.valueAsNumber)) draft.games[selectedGame][prop] = field.valueAsNumber;
+      mark(); renderEffects();
+    });
   }
   add.addEventListener("click", async () => {
     if (add.disabled) return;
@@ -566,7 +582,8 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
   form.addEventListener("submit", event => { event.preventDefault(); void save(); });
   async function save() {
     if (!edited || saving) return;
-    if (form.querySelector("input:invalid, select:invalid")) {
+    // A hidden field cannot be corrected: only the visible ones stop the save.
+    if ([...form.querySelectorAll("input:invalid, select:invalid")].some(field => !field.closest?.("[hidden]"))) {
       setSaveState(saveState, "error", t("autosaveInvalid")); return;
     }
     const channels = parseDiscordIdList($("#troll-channels").value, "channel", 100);

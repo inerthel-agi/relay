@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord menolak beberapa penghapusan. Periksa izin Kelola Pesan.",
   "discordReconnecting": "Koneksi Discord terputus. Menghubungkan kembali…",
   "previousUncleanExit": "Relay tidak ditutup secara normal pada sesi sebelumnya.",
+  "settingsNewerVersion": "Pengaturan ini disimpan oleh Relay versi yang lebih baru. Salinannya disimpan di samping config.json. Perbarui Relay sebelum mengubahnya.",
+  "settingsPartReset": "Satu pengaturan di config.json tidak valid dan dikembalikan ke nilai bawaan. Berkas aslinya disimpan di sampingnya.",
   "dismissSessionAlert": "Tutup peringatan sesi sebelumnya",
   "imageCheckUnavailable": "Pemeriksaan gambar tidak selesai. Media menunggu peninjauan manual.",
   "legacyCleanup": "Bekas kanal pesan",

@@ -568,3 +568,33 @@ test("module polling reads only visible pages and pauses while hidden", async ()
     assert.deepEqual(ui.calls, []);
   } finally { ui.cleanup(); }
 });
+
+test("emptying a number field keeps its last valid value", async () => {
+  const harness = createHarness();
+  try {
+    await flush();
+    const root = harness.roots.get("reaction-module");
+    const cooldown = elementsByI18n(root, "modGlobalCooldown")[0].parentElement.querySelector("input");
+    await cooldown.input("");
+    const editor = root.children.find((child) => child.className === "reaction-editor");
+    await editor.dispatch("change", { target: cooldown });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await flush();
+    assert.equal(harness.calls.find(({ name }) => name === "save_reactions").args.settings.globalCooldownSeconds, 10);
+  } finally { harness.cleanup(); }
+});
+
+test("removing an allowed reaction channel saves the reactions", async () => {
+  const harness = createHarness({
+    reactions: { enabled: false, widgetEnabled: false, globalCooldownSeconds: 10, memberCooldownSeconds: 30, musicPercent: 25, allowedChannelIds: ["123"], allowedRoleIds: [], geometry: { anchor: "legacy", marginX: 0, marginY: 0, contentScale: 100 }, definitions: [] },
+  });
+  try {
+    await flush();
+    const root = harness.roots.get("reaction-module");
+    // The remove button fires no change event: the menu itself asks for the save.
+    await root.querySelectorAll("button").find((button) => button.textContent === "modRemove").click();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await flush();
+    assert.deepEqual(harness.calls.find(({ name }) => name === "save_reactions").args.settings.allowedChannelIds, []);
+  } finally { harness.cleanup(); }
+});

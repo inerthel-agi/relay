@@ -718,6 +718,8 @@ const outputGeometryTargets = {
   musicObs: { configKey: "musicObsGeometry", titleKey: "musicObsOutput", previewKey: "overlayUrl", sample: "music", noCrop: true },
 };
 const outputGeometryTimers = new Map();
+// Counts the saves started for each output, to tell the latest one apart.
+const outputGeometrySaves = new Map();
 
 // Output size (Rust `OutputGeometry::validate` uses the same bounds).
 const MAX_CONTENT_SCALE = 400;
@@ -907,9 +909,14 @@ async function persistOutputGeometry(target) {
   }
   const state = outputGeometryGridElement.querySelector(`[data-geometry-target="${target}"] [data-geometry-state]`);
   state.textContent = t("saving");
+  const save = (outputGeometrySaves.get(target) || 0) + 1;
+  outputGeometrySaves.set(target, save);
   try {
-    const config = await invoke("set_output_geometry", outputGeometryPayload(target));
+    const config = await queueConfigSave(() => invoke("set_output_geometry", outputGeometryPayload(target)));
     bootstrap.config = config;
+    // A newer edit waits or is on its way: writing this answer into the card
+    // would put the slider back, and the waiting save would send the old value.
+    if (outputGeometrySaves.get(target) !== save || outputGeometryTimers.has(target)) return;
     applyOutputGeometryTarget(config, target, true);
     state.textContent = t("geometrySaved");
   } catch (error) {
@@ -1420,7 +1427,7 @@ function applyConfig(config) {
   privacyExemptRoleIdsElement.value = filterRoleIdsToInput(config.privacyFilterExemptRoleIds);
   moderationUi?.fillForm(config);
   populateChannels(channelElement, bootstrap?.channels || [], config.watchedChannelId, t("selectChannel"));
-  renderExtraChannels(config);
+  applyExtraChannels(config);
   updateRelayChannelChoice(config);
   musicWelcomeElement.value = config.musicWelcomeMessageId || "";
   musicCleanupEnabledElement.checked = Boolean(config.musicCleanupEnabled);
@@ -1496,6 +1503,12 @@ function renderExtraChannels(lists) {
       },
     });
   }
+}
+
+/** A config reload keeps the extra channels changed here and not saved yet:
+ * they live in a variable, which the form draft does not restore. */
+function applyExtraChannels(config) {
+  renderExtraChannels(dirtyForms.has(routingForm) ? extraChannelIds : config);
 }
 
 /** Refills every channel menu from a newer channel list (the bot connected,
@@ -2817,11 +2830,17 @@ const panicUi = initializePanic({
 const discordCheck = initializeDiscordCheck({
   $, t, formatTranslation, invoke, setSaveState, getBootstrap: () => bootstrap,
 });
+/** A preset, an AI proposal or Undo is an explicit choice: it replaces the
+ * unsaved edits of the form, which a config reload would otherwise put back. */
+function applyModerationChoice(config) {
+  dirtyForms.delete(moderationForm);
+  applyConfig(config);
+}
 const moderationUi = initializeModerationUi({
   $, $$, t, formatTranslation, invoke, setSaveState, readStorage,
   getBootstrap: () => bootstrap,
   getLocale: () => locale,
-  applyConfig,
+  applyConfig: applyModerationChoice,
   saveModeration: () => saveConfig(moderationSaveStateElement, moderationForm),
   onQueueChanged: () => renderModeration(),
   onImageTrace: entries => screenUi.setTrace(entries),

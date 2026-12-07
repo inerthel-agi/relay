@@ -476,7 +476,7 @@ fn parse_version(version: &str) -> anyhow::Result<[u64; 4]> {
     ])
 }
 
-fn is_newer_version(latest: &str, current: &str) -> anyhow::Result<bool> {
+pub(crate) fn is_newer_version(latest: &str, current: &str) -> anyhow::Result<bool> {
     Ok(parse_version(latest)? > parse_version(current)?)
 }
 

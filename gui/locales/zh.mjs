@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord 拒绝了部分删除请求。请检查“管理消息”权限。",
   "discordReconnecting": "与 Discord 的连接已断开，正在重新连接…",
   "previousUncleanExit": "Relay 上次未正常退出。",
+  "settingsNewerVersion": "这些设置由较新版本的 Relay 保存。副本保存在 config.json 旁边。请先更新 Relay 再修改。",
+  "settingsPartReset": "config.json 中有一项设置无效，已恢复为默认值。原始文件保存在旁边。",
   "dismissSessionAlert": "关闭上次会话提醒",
   "imageCheckUnavailable": "图片检查未能完成，媒体正在等待人工审核。",
   "legacyCleanup": "原消息频道",

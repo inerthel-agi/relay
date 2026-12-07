@@ -421,3 +421,30 @@ test("the quota hint counts the same daily searches as the bot", () => {
     assert.equal(help.textContent, `youtubeDailyQuotaHelp:${searches}`);
   }
 });
+
+test("a preset replaces the unsaved moderation edits and a reload keeps unsaved extra channels", () => {
+  const channels = source.slice(source.indexOf("const extraChannelIds = {};"), source.indexOf("/** Refills every channel menu"));
+  const choice = source.slice(source.indexOf("function applyModerationChoice"), source.indexOf("const moderationUi = initializeModerationUi"));
+  assert.match(source, /applyConfig: applyModerationChoice,/);
+  assert.match(source, /\n  applyExtraChannels\(config\);/);
+  const routingForm = { dispatchEvent() {} }, moderationForm = {};
+  const menus = {};
+  const context = vm.createContext({
+    routingForm, moderationForm, dirtyForms: new Set([routingForm, moderationForm]), bootstrap: { channels: [] }, t: key => key, Event: class {},
+    extraChannelMenus: [{ key: "extraRelayChannelIds", element: {}, heading: "" }],
+    renderAccessMenu: (element, options) => { menus.relay = options; },
+    applyConfig: () => { context.dirtyDuringApply = context.dirtyForms.has(moderationForm); },
+  });
+  vm.runInContext(channels + choice + ";this.api = { renderExtraChannels, applyExtraChannels, applyModerationChoice };", context);
+
+  context.api.renderExtraChannels({ extraRelayChannelIds: ["1"] });
+  menus.relay.onChange(["1", "2"]);
+  context.api.applyExtraChannels({ extraRelayChannelIds: ["1"] });
+  assert.deepEqual([...menus.relay.selectedIds], ["1", "2"]);
+  context.dirtyForms.delete(routingForm);
+  context.api.applyExtraChannels({ extraRelayChannelIds: ["1"] });
+  assert.deepEqual([...menus.relay.selectedIds], ["1"]);
+
+  context.api.applyModerationChoice({});
+  assert.equal(context.dirtyDuringApply, false);
+});

@@ -227,14 +227,22 @@ impl Runtime {
     }
     /// Keeps the cooldowns in `path` across restarts and takes back the ones still running.
     pub fn keep_cooldowns(self, path: std::path::PathBuf) -> Self {
-        if let Some(saved) = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        {
-            let now = self.now();
-            self.lock()
-                .ledger
-                .restore(saved, now, crate::clock::now_ms());
+        // No file yet is the normal first run.
+        if let Ok(bytes) = std::fs::read(&path) {
+            match serde_json::from_slice(&bytes) {
+                Ok(saved) => {
+                    let now = self.now();
+                    self.lock()
+                        .ledger
+                        .restore(saved, now, crate::clock::now_ms());
+                }
+                // The position only: the message can quote the file's values.
+                Err(error) => crate::app_log::warn(format_args!(
+                    "Game Troll cooldowns could not be read (line {}, column {}): they start empty.",
+                    error.line(),
+                    error.column()
+                )),
+            }
         }
         let _ = self.cooldowns.set(path);
         self
@@ -248,7 +256,13 @@ impl Runtime {
         let temporary = path.with_extension("json.tmp");
         let written = serde_json::to_vec(&saved)
             .map_err(std::io::Error::from)
-            .and_then(|bytes| std::fs::write(&temporary, bytes))
+            .and_then(|bytes| {
+                use std::io::Write;
+                let mut file = std::fs::File::create(&temporary)?;
+                file.write_all(&bytes)?;
+                // On disk before the rename: a crash must not leave an empty file.
+                file.sync_all()
+            })
             .and_then(|()| std::fs::rename(&temporary, path));
         if let Err(error) = written {
             crate::app_log::warn(format_args!(

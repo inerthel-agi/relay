@@ -236,7 +236,11 @@ async fn sweep(
         let now = crate::clock::now_ms();
         let candidates = page
             .iter()
-            .filter(|m| current.eligible(m, now))
+            // A poll can last as long as the retention: its message stays until it ends.
+            .filter(|m| {
+                current.eligible(m, now)
+                    && core.poll.active_message(current.channel) != Some(m.id.get())
+            })
             .map(|m| m.id);
         let (mut recent, old) = deletion_groups(candidates, now / 1000);
         if recent.len() >= 2 {

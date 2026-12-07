@@ -192,6 +192,14 @@ impl Runtime {
     pub fn handles_name(&self) -> bool {
         self.native_name.load(Ordering::Acquire)
     }
+    /// The message of the poll running in this channel: a cleanup must leave it.
+    pub fn active_message(&self, channel: u64) -> Option<u64> {
+        self.lock()
+            .active
+            .as_ref()
+            .filter(|poll| poll.channel == channel)
+            .map(|poll| poll.message)
+    }
     pub fn subscribe(&self) -> watch::Receiver<Option<Snapshot>> {
         self.latest.subscribe()
     }

@@ -690,6 +690,8 @@ export default {
   "cleanupDeleteFailed": "Discord refused some deletions. Check Manage Messages.",
   "discordReconnecting": "Discord disconnected. Reconnecting…",
   "previousUncleanExit": "Relay did not close normally last time.",
+  "settingsNewerVersion": "These settings were saved by a newer Relay. A copy is kept beside config.json. Update Relay before you change them.",
+  "settingsPartReset": "One setting in config.json was invalid and was reset to its default. The file as it was is kept beside it.",
   "dismissSessionAlert": "Dismiss previous session alert",
   "imageCheckUnavailable": "The image check could not finish. The media is held for review.",
   "legacyCleanup": "Former messages channel",

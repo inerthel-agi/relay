@@ -45,6 +45,7 @@ const runtimeMessages = new Set([
   "liveShortcutUnavailable", "shortcutInvalid", "errDiscordSync", "livePaused", "liveInvalidRole",
   "discordReconnecting", "previousUncleanExit", "imageCheckUnavailable", "cleanupReadFailed",
   "cleanupDeleteFailed", "cleanupSaveFirst", "botOffline",
+  "settingsNewerVersion", "settingsPartReset",
 ]);
 
 const alertAreas = {

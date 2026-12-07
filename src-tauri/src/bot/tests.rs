@@ -645,9 +645,25 @@ fn only_a_fresh_message_update_can_show_its_gif() {
 
 #[test]
 fn clear_skips_the_optional_protected_message_and_keeps_other_messages_eligible() {
-    assert!(!clear_candidate(MessageId::new(9), Some(9)));
-    assert!(clear_candidate(MessageId::new(8), Some(9)));
-    assert!(clear_candidate(MessageId::new(9), None));
+    assert!(!clear_candidate(MessageId::new(9), &[9]));
+    assert!(clear_candidate(MessageId::new(8), &[9]));
+    assert!(clear_candidate(MessageId::new(9), &[]));
+}
+
+#[test]
+fn clear_keeps_the_welcome_messages_and_the_running_poll_of_its_channel() {
+    let mut config = AppConfig {
+        watched_channel_id: "2".into(),
+        media_welcome_message_id: "20".into(),
+        music_channel_id: "3".into(),
+        music_welcome_message_id: "30".into(),
+        ..AppConfig::default()
+    };
+    config.reactions.protected_channel_id = "2".into();
+    config.reactions.protected_message_id = "21".into();
+    assert_eq!(protected_messages(&config, 2, Some(22)), [21, 20, 22]);
+    assert_eq!(protected_messages(&config, 3, None), [30]);
+    assert!(protected_messages(&config, 4, None).is_empty());
 }
 
 #[test]

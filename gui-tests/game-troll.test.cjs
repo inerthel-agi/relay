@@ -468,3 +468,19 @@ test("cooldowns show in a whole unit up to days and save in seconds", async t =>
   assert.equal(saved.at(-1).memberCooldownSeconds, 7200);
   assert.deepEqual([member.value, unit.value], ["2", "3600"], "saving keeps the picked unit");
 });
+
+test("an emptied number keeps its last valid value, so later saves still go out", async t => {
+  const profile = readyProfile("ink");
+  const duration = profile.effects[0].durationSeconds;
+  const boot = { config: { gameTroll: profile }, bot: { connected: false } };
+  const saved = [];
+  const { $, ui, flush } = simulatedPanel(t, boot, async (name, args) => {
+    if (name === "save_game_troll_settings") { saved.push(args.settings); return { gameTroll: args.settings }; }
+    return { armed: false, busy: false, inputAvailable: true };
+  });
+  ui.apply(profile);
+  const field = $("#troll-effect-tuning-list").children[0].children[2];
+  field.valueAsNumber = NaN; field.listeners.input();
+  await flush();
+  assert.equal(saved.at(-1).effects[0].durationSeconds, duration);
+});

@@ -1496,3 +1496,67 @@ fn game_troll_shares_discords_subcommand_slots_with_polls_reactions_and_custom_c
     cfg.custom_commands.pop();
     cfg.validate().unwrap();
 }
+
+#[test]
+fn the_saved_file_names_the_relay_version_that_wrote_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let store = ConfigStore::new(path.clone());
+    store.save(&AppConfig::default()).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["appVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(store.load().unwrap(), AppConfig::default());
+    assert_eq!(store.notice(), None);
+}
+
+#[test]
+fn a_file_from_a_newer_relay_is_copied_before_this_version_saves_over_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let newer = br#"{ "appVersion": "99.0.0", "port": 4601, "futureSection": { "kept": true } }"#;
+    fs::write(&path, newer).unwrap();
+    let store = ConfigStore::new(path.clone());
+    let config = store.load().unwrap();
+    assert_eq!(config.port, 4601);
+    assert_eq!(store.notice(), Some("settingsNewerVersion"));
+    store.save(&config).unwrap();
+    assert_eq!(
+        fs::read(directory.path().join("config.v99.0.0.json")).unwrap(),
+        newer
+    );
+}
+
+#[test]
+fn one_invalid_setting_is_reset_without_losing_the_others() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(&path, br#"{ "port": 4601, "youtubeDailyQuota": 5 }"#).unwrap();
+    let store = ConfigStore::new(path.clone());
+    let config = store.load().unwrap();
+    assert_eq!(config.port, 4601);
+    assert_eq!(
+        config.youtube_daily_quota,
+        AppConfig::default().youtube_daily_quota
+    );
+    assert_eq!(store.notice(), Some("settingsPartReset"));
+    // The repaired file is saved and the original is kept beside it.
+    assert_eq!(ConfigStore::new(path).load().unwrap(), config);
+    assert!(fs::read_dir(directory.path()).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("config.broken-")
+    }));
+}
+
+#[test]
+fn a_migration_that_cannot_be_saved_does_not_stop_the_load() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    // No GIF duration: the file is migrated, then saved again.
+    fs::write(&path, br#"{ "port": 4601 }"#).unwrap();
+    // A folder where the temporary file goes makes that save fail.
+    fs::create_dir(directory.path().join("config.json.tmp")).unwrap();
+    assert_eq!(ConfigStore::new(path).load().unwrap().port, 4601);
+}
