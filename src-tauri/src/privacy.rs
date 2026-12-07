@@ -1359,7 +1359,10 @@ fn strip_invisible_characters(value: &str) -> String {
             !matches!(
                 *character,
                 '\u{00ad}'
-                    | '\u{034f}'
+                    // Combining marks: they attach to a letter without changing how it reads.
+                    | '\u{0300}'..='\u{036f}'
+                    | '\u{20d0}'..='\u{20ff}'
+                    | '\u{2800}'
                     | '\u{061c}'
                     | '\u{115f}'
                     | '\u{1160}'
@@ -1413,7 +1416,21 @@ fn mask_allowlisted_values(text: &str, allowlist: &[String]) -> String {
         if value.chars().count() < 3 {
             continue;
         }
-        let Ok(regex) = cached_regex(value, true) else {
+        // Whole words only: a short entry must not hide part of a longer word.
+        let edge = |character: Option<char>| {
+            if character.is_some_and(|character| character.is_alphanumeric() || character == '_') {
+                r"\b"
+            } else {
+                ""
+            }
+        };
+        let pattern = format!(
+            "{}{}{}",
+            edge(value.chars().next()),
+            regex::escape(value),
+            edge(value.chars().last())
+        );
+        let Ok(regex) = cached_regex(&pattern, false) else {
             continue;
         };
         masked = regex.replace_all(&masked, " ").into_owned();
@@ -2057,6 +2074,24 @@ fn normalize_compact(value: &str) -> String {
                 'х' => 'x',
                 'р' => 'p',
                 'с' => 'c',
+                'у' => 'y',
+                'к' => 'k',
+                'м' => 'm',
+                'н' | 'һ' => 'h',
+                'в' => 'b',
+                'ј' => 'j',
+                'ԁ' => 'd',
+                // Greek letters read as Latin ones.
+                'α' => 'a',
+                'β' => 'b',
+                'ε' => 'e',
+                'ζ' => 'z',
+                'ι' => 'i',
+                'κ' => 'k',
+                'ο' => 'o',
+                'ρ' => 'p',
+                'τ' => 't',
+                'χ' => 'x',
                 character if character.is_ascii_alphanumeric() => character,
                 character if character.is_alphanumeric() => character,
                 _ => return None,

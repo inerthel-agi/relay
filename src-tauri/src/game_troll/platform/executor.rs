@@ -106,7 +106,6 @@ pub(super) enum Key {
     Alt,
     LeftWin,
     RightWin,
-    F4,
 }
 
 impl Key {

@@ -1082,3 +1082,47 @@ fn filter_patterns_are_compiled_once_and_reused() {
     assert!(cached_regex("(", false).is_err());
     assert!(cached_regex("(", false).is_err());
 }
+
+#[test]
+fn marks_blanks_and_greek_or_cyrillic_letters_do_not_hide_filtered_words() {
+    let mut config = config();
+    for text in [
+        // Greek iota, tau and epsilon.
+        "h\u{03b9}\u{03c4}l\u{03b5}r",
+        // Cyrillic en, used as a capital H, and shha.
+        "\u{041d}itler",
+        "\u{04bb}itler",
+    ] {
+        assert_eq!(
+            classify_text(Some(text), &config).classification,
+            PrivacyClassification::Critical,
+            "{text}"
+        );
+    }
+    // A regular expression sees the text without combining marks or Braille blanks.
+    config.privacy_concepts[0].regexes = vec!["h[il]tler".into()];
+    config.privacy_concepts[0].canonical = "unrelatedword".into();
+    for text in ["hi\u{0301}tler", "hit\u{20dd}ler", "hi\u{2800}tler"] {
+        assert!(filter_words_match(text, &config), "{text}");
+    }
+    assert!(!filter_words_match("bonne soire\u{0301}e", &config));
+}
+
+#[test]
+fn an_allowlisted_word_does_not_hide_a_longer_word_that_contains_it() {
+    let mut config = config();
+    config.privacy_allowlist = vec!["hit".into(), "@streamer".into()];
+    assert_eq!(
+        classify_text(Some("hitler"), &config).classification,
+        PrivacyClassification::Critical
+    );
+    // The entry itself is still ignored, with or without a word character at its edge.
+    assert_eq!(
+        mask_allowlisted_values("a Hit, then", &config.privacy_allowlist),
+        "a  , then"
+    );
+    assert_eq!(
+        mask_allowlisted_values("@streamer says", &config.privacy_allowlist),
+        "  says"
+    );
+}

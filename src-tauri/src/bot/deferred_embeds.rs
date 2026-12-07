@@ -29,7 +29,7 @@ impl Handler {
         }
         // Fetched before taking a media slot, and within a time limit: two
         // slow Discord calls holding both slots would stop every media message.
-        let message = match new {
+        let mut message = match new {
             Some(message) => message,
             None => match tokio::time::timeout(
                 DISCORD_FETCH_TIMEOUT,
@@ -47,6 +47,19 @@ impl Handler {
                 }
             },
         };
+        // A message fetched over REST has no server and no member: without
+        // them the author loses their roles and the timeout is skipped.
+        message.guild_id = message.guild_id.or(event.guild_id);
+        if message.member.is_none()
+            && let Some(guild) = message.guild_id
+            && let Ok(Ok(member)) = tokio::time::timeout(
+                DISCORD_FETCH_TIMEOUT,
+                guild.member(&context, message.author.id),
+            )
+            .await
+        {
+            message.member = Some(Box::new(member.into()));
+        }
         let staff = is_server_staff(&context.cache, &message);
         submit_embedded_gifs(&self.core, &context.http, &message, staff, None).await;
     }
@@ -58,9 +71,14 @@ const GIF_PROVIDER_HOSTS: [&str; 3] = ["tenor.com", "giphy.com", "klipy.com"];
 const DISCORD_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(super) fn has_gif_link(content: &str) -> bool {
+    gif_links(content).next().is_some()
+}
+
+/// The GIF links typed in a message, before Discord adds their embeds.
+pub(super) fn gif_links(content: &str) -> impl Iterator<Item = &str> {
     content
         .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>'))
-        .any(|part| is_gif_link(part, &[]))
+        .filter(|part| is_gif_link(part, &[]))
 }
 
 pub(super) fn without_gif_links<'a>(
@@ -342,14 +360,17 @@ pub(super) async fn submit_deferred_embeds(
             artist: None,
             // Under the first GIF only: the next ones do not repeat it.
             text: if index == 0 { media_text.clone() } else { None },
-            author: AuthorIdentity {
-                username: message.author.name.clone(),
-                display_avatar_url: message
-                    .author
-                    .avatar_url()
-                    .unwrap_or_else(|| message.author.default_avatar_url()),
-            },
-            guild_tag: guild_tag_from_user(&message.author),
+            author: crate::moderation::anonymous_author(
+                AuthorIdentity {
+                    username: message.author.name.clone(),
+                    display_avatar_url: message
+                        .author
+                        .avatar_url()
+                        .unwrap_or_else(|| message.author.default_avatar_url()),
+                },
+                &config,
+            ),
+            guild_tag: guild_tag_from_user(&message.author, &config),
             timestamp: message.timestamp,
             message_id: message.message_id.clone(),
         };

@@ -102,7 +102,8 @@ const RelayConnection = {
       if (now - lastSent < 10000) return;
       lastSent = now;
       try {
-        send({ type: "clientError", payload: String(text).slice(0, 300) });
+        // An error text can quote a URL with the page secret in its query.
+        send({ type: "clientError", payload: String(text).replace(/\b(secret|token)=[^&\s]+/gi, "$1=[redacted]").slice(0, 300) });
       } catch { /* No socket yet: the error is lost, the page keeps running. */ }
     };
     window.addEventListener("error", (event) => {

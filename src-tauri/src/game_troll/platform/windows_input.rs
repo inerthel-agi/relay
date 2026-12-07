@@ -33,7 +33,6 @@ fn scan(key: Key) -> Option<Scan> {
         Tab => 0x0f,
         Escape => 0x01,
         Alt => 0x38,
-        F4 => 0x3e,
         Character(_) | LeftWin | RightWin => return None,
     };
     Some(Scan {
@@ -86,14 +85,8 @@ impl Records {
     }
 }
 
-const CLOSE: [Input; 4] = [
-    Input::Down(Key::Alt),
-    Input::Down(Key::F4),
-    Input::Up(Key::F4),
-    Input::Up(Key::Alt),
-];
 fn ordinary_key(k: Key) -> bool {
-    scan(k).is_some() && !matches!(k, Key::Alt | Key::F4)
+    scan(k).is_some() && k != Key::Alt
 }
 
 fn encode(events: &[Input], owned: &[Key]) -> Option<Records> {
@@ -108,7 +101,8 @@ fn encode(events: &[Input], owned: &[Key]) -> Option<Records> {
                 && (*y == 0 || super::executor::safe_distance(*y))
         }
         [Input::Wheel(-120 | 120)] => owned.is_empty(),
-        _ => owned.is_empty() && events == CLOSE,
+        // No key combination is ever sent: one key, one move or one wheel step.
+        _ => false,
     };
     if !valid {
         return None;
@@ -199,7 +193,6 @@ fn physical_vk(keys: &impl Keys, key: Key) -> Option<u8> {
         Key::Space => vk == 0x20,
         Key::Tab => vk == 0x09,
         Key::Escape => vk == 0x1b,
-        Key::F4 => vk == 0x73,
         Key::Shift | Key::Alt | Key::Control => {
             sides(key).is_some_and(|[generic, left, _]| vk == generic || vk == left)
         }
@@ -756,13 +749,6 @@ mod tests {
             );
             assert!(encode(&[Input::Up(key)], &[]).is_none());
         }
-        let chord = encode(&CLOSE, &[]).unwrap();
-        for (i, (code, up)) in [(0x38, false), (0x3e, false), (0x3e, true), (0x38, true)]
-            .into_iter()
-            .enumerate()
-        {
-            assert_key(&chord.slice()[i], code, false, up);
-        }
     }
 
     #[test]
@@ -794,13 +780,12 @@ mod tests {
     #[test]
     fn the_wire_rejects_unpaired_unowned_keys_arbitrary_chords_and_out_of_range_motion() {
         use Input::*;
-        use Key::{Alt, Character, Control, F4, LeftWin, RightWin, Tab};
+        use Key::{Alt, Character, Control, LeftWin, RightWin, Tab};
         for batch in [
             vec![],
             vec![Down(LeftWin)],
             vec![Up(RightWin)],
             vec![Down(Alt)],
-            vec![Down(F4)],
             vec![Down(Character(0xff))],
             vec![Down(Character(b'a'))],
             vec![Down(Alt), Down(Tab), Up(Tab), Up(Alt)],
@@ -818,7 +803,6 @@ mod tests {
         ] {
             assert!(encode(&batch, &[]).is_none(), "{batch:?}");
         }
-        assert!(encode(&CLOSE, &[Alt]).is_none());
         assert!(encode(&[Down(Tab)], &[Alt]).is_none());
         assert!(encode(&[Up(Tab)], &[Character(b'Q')]).is_none());
     }
@@ -1035,7 +1019,7 @@ mod tests {
 
         let mut first = true;
         let result = guarded_send(
-            &CLOSE,
+            &pair,
             &[],
             || true,
             || {
@@ -1048,14 +1032,14 @@ mod tests {
             || true,
             || true,
             |raw| {
-                assert_eq!(raw.len(), 4);
-                3
+                assert_eq!(raw.len(), 2);
+                1
             },
         );
         assert_eq!(
             result,
             Dispatch {
-                accepted: 3,
+                accepted: 1,
                 target_unchanged: false
             }
         );
@@ -1088,10 +1072,10 @@ mod tests {
     fn emergency_raw_submission_contains_only_balancing_key_ups_and_has_no_focus_dependency() {
         let called = Cell::new(0);
         assert_eq!(
-            release_with(&[Key::F4, Key::Alt], |batch| {
+            release_with(&[Key::Tab, Key::Alt], |batch| {
                 called.set(called.get() + 1);
                 assert_eq!(batch.len(), 2);
-                assert_key(&batch[0], 0x3e, false, true);
+                assert_key(&batch[0], 0x0f, false, true);
                 assert_key(&batch[1], 0x38, false, true);
                 1
             }),
@@ -1109,7 +1093,7 @@ mod tests {
             vec![Key::RightWin],
             vec![Key::Character(b'a')],
             vec![Key::Tab, Key::Tab],
-            vec![Key::Alt, Key::F4, Key::Control],
+            vec![Key::Alt, Key::Tab, Key::Control],
         ] {
             assert_eq!(
                 release_with(&bad, |_| {

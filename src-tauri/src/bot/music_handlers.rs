@@ -40,6 +40,11 @@ pub(super) async fn handle_music_message(
     }
 
     let strings = music_locale(core).await;
+    // Panic: a search now would spend quota on a request that cannot play.
+    if core.outputs_paused() {
+        music_notice(core, http, message.channel_id, strings.relay_paused).await;
+        return;
+    }
     let saved_key = load_youtube_api_key();
     report_action_result(
         core,
@@ -120,7 +125,12 @@ pub(super) async fn handle_music_message(
         }
     };
     // Titles and channel names end up on the music card: keep only clean results.
-    if scoped_config.moderation.filter_music_titles {
+    // They are YouTube's text, not the member's, so a role exemption does not cover them.
+    let config = crate::moderation::scope_config(
+        core.config.read().await.clone(),
+        crate::moderation::Lane::Music,
+    );
+    if config.moderation.filter_music_titles {
         results.retain(|track| {
             !privacy::filter_words_match(
                 &format!(
@@ -128,7 +138,7 @@ pub(super) async fn handle_music_message(
 {}",
                     track.title, track.channel_title
                 ),
-                scoped_config,
+                &config,
             )
         });
     }
@@ -194,11 +204,25 @@ pub(super) async fn handle_music_message(
     }
 }
 
+/// Buttons and modals outlive the checks made on the message that opened them:
+/// an ignored member, or a channel that no longer plays music, is refused.
+pub(super) fn music_interaction_allowed(config: &AppConfig, user_id: u64, channel_id: u64) -> bool {
+    config.is_music_channel(&channel_id.to_string())
+        && !config
+            .moderation
+            .blocked_user_ids
+            .contains(&user_id.to_string())
+}
+
 pub(super) async fn handle_music_component(
     core: &Arc<AppCore>,
     http: &Http,
     component: &ComponentInteraction,
 ) {
+    let config = core.config.read().await.clone();
+    if !music_interaction_allowed(&config, component.user.id.get(), component.channel_id.get()) {
+        return;
+    }
     let custom_id = component.data.custom_id.as_str();
     if !opens_clip_modal(custom_id) {
         let failed = component
@@ -229,7 +253,7 @@ pub(super) async fn handle_music_component(
         let selection = core.music.lock().await.select_search(
             search_id,
             component.user.id.get(),
-            &music_requester_name(&component.user),
+            &music_requester_name(&component.user, &config),
             &video_id,
         );
         match selection {
@@ -687,6 +711,10 @@ pub(super) async fn handle_music_custom_modal(
     let Some(selection_id) = modal.data.custom_id.strip_prefix(MUSIC_CUSTOM_PREFIX) else {
         return;
     };
+    let config = core.config.read().await.clone();
+    if !music_interaction_allowed(&config, modal.user.id.get(), modal.channel_id.get()) {
+        return;
+    }
     let failed = modal.defer_ephemeral(http).await.is_err();
     report_action_result(
         core,
@@ -951,11 +979,17 @@ pub(super) async fn respond_music_modal(
     .await;
 }
 
-pub(super) fn music_requester_name(user: &User) -> String {
-    user.global_name
+/// The requester's name goes on the music card: the name filter covers it.
+pub(super) fn music_requester_name(user: &User, config: &AppConfig) -> String {
+    let name = user
+        .global_name
         .clone()
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| user.name.clone())
+        .unwrap_or_else(|| user.name.clone());
+    if config.moderation.filter_usernames && privacy::filter_words_match(&name, config) {
+        return "Anonymous".into();
+    }
+    name
 }
 
 pub(super) fn music_playback_range_label(playback: &MusicPlaybackEvent) -> String {

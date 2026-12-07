@@ -214,7 +214,7 @@ fn extracts_only_enabled_discord_guild_tags() {
         }
     }))
     .unwrap();
-    let tag = guild_tag_from_user(&tagged_user).unwrap();
+    let tag = guild_tag_from_user(&tagged_user, &AppConfig::default()).unwrap();
     assert_eq!(tag.name, "RE");
     assert_eq!(
         tag.badge_url.as_deref(),
@@ -234,7 +234,7 @@ fn extracts_only_enabled_discord_guild_tags() {
         }
     }))
     .unwrap();
-    assert!(guild_tag_from_user(&hidden_user).is_none());
+    assert!(guild_tag_from_user(&hidden_user, &AppConfig::default()).is_none());
 }
 
 #[test]
@@ -2806,10 +2806,16 @@ async fn discord_receives_music_and_clip_acknowledgements_while_the_queue_is_loc
             .application_id(serenity::all::ApplicationId::new(72))
             .build(),
     );
-    let (_directory, core) = relay_core(relay_config()).await;
+    // The buttons only answer in the music channel.
+    let music_channel = "523456789012345678";
+    let (_directory, core) = relay_core(AppConfig {
+        music_channel_id: music_channel.into(),
+        ..relay_config()
+    })
+    .await;
     for clip in [false, true] {
         let guard = core.music.lock().await;
-        let mut wire = json!({"id":"71","application_id":"72","channel_id":RELAY_CHANNEL,
+        let mut wire = json!({"id":"71","application_id":"72","channel_id":music_channel,
             "token":"fixture","version":1,"locale":"en-US","entitlements":[],"attachment_size_limit":1024});
         let http = http.clone();
         let core = core.clone();
@@ -2939,4 +2945,139 @@ async fn opted_in_staff_and_trusted_media_with_an_unfinished_image_check_need_ma
             vec![Output::Notification("ordinary".into())]
         );
     }
+}
+
+fn name_filter_config(word: &str) -> AppConfig {
+    AppConfig {
+        privacy_auto_delete_blocked_messages: false,
+        privacy_concepts: vec![privacy::ForbiddenConcept {
+            canonical: word.into(),
+            aliases: Vec::new(),
+            regexes: Vec::new(),
+        }],
+        ..relay_config()
+    }
+}
+
+#[tokio::test]
+async fn a_deferred_gif_hides_a_filtered_author_name() {
+    let (_dir, core) = relay_core(name_filter_config("blockedname")).await;
+    let mut source = relay_message(1_000_000_000_000_000_601, "");
+    source.author.name = "blockedname".into();
+    let mut outputs = core.relay_tx.subscribe();
+    submit_deferred_embeds(
+        &core,
+        &Http::new(""),
+        (&source, false),
+        async |gif, _| (gif, Some(vec![0; 4])),
+        None,
+        DeferredEmbedMessage {
+            channel_id: source.channel_id.to_string(),
+            message_id: source.id.to_string(),
+            author: source.author.clone(),
+            timestamp: 1,
+            content: String::new(),
+            caption: None,
+            embeds: vec![gifv_embed("https://relay.invalid/dance")],
+            role_ids: vec![],
+        },
+    )
+    .await;
+    while let Ok(event) = outputs.try_recv() {
+        if let crate::model::RelayEvent::Media(media) = event {
+            assert_eq!(media.author.username, "Anonymous");
+            return;
+        }
+    }
+    panic!("expected the GIF");
+}
+
+#[test]
+fn the_name_filter_covers_the_music_requester_and_the_server_tag() {
+    let config = name_filter_config("blkd");
+    let user: User = serde_json::from_value(serde_json::json!({
+        "id": "123456789012345678",
+        "username": "blkd",
+        "primary_guild": {
+            "identity_guild_id": "987654321098765432",
+            "identity_enabled": true,
+            "tag": "BLKD",
+            "badge": "7d1734ae5a615e82bc7a4033b98fade8"
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        super::music_handlers::music_requester_name(&user, &AppConfig::default()),
+        "blkd"
+    );
+    assert_eq!(
+        super::music_handlers::music_requester_name(&user, &config),
+        "Anonymous"
+    );
+    assert!(guild_tag_from_user(&user, &AppConfig::default()).is_some());
+    assert!(guild_tag_from_user(&user, &config).is_none());
+}
+
+#[test]
+fn music_buttons_need_the_music_channel_and_a_member_who_is_not_ignored() {
+    use super::music_handlers::music_interaction_allowed;
+    let mut config = AppConfig {
+        music_channel_id: "523456789012345678".into(),
+        ..AppConfig::default()
+    };
+    let (user, channel) = (223_456_789_012_345_678, 523_456_789_012_345_678);
+    assert!(music_interaction_allowed(&config, user, channel));
+    assert!(!music_interaction_allowed(&config, user, channel + 1));
+    config.moderation.blocked_user_ids = vec![user.to_string()];
+    assert!(!music_interaction_allowed(&config, user, channel));
+}
+
+#[tokio::test]
+async fn a_gif_link_is_a_duplicate_key_and_an_edit_adding_one_is_checked_as_media() {
+    use crate::moderation::Lane;
+    let mut config = relay_config();
+    config.moderation.block_duplicates = true;
+    let (_directory, core) = relay_core(config.clone()).await;
+    let link = "https://relay.invalid/dance.gif";
+    let gate = |id: u64, content: &str, lanes: &[Lane]| {
+        let message = relay_message(id, content);
+        apply_moderation_gate(&core, &message, &[], false, lanes, &config)
+    };
+    // Discord has not added the embed yet: the typed link is the key.
+    assert!(gate(1_000_000_000_000_000_602, link, &[Lane::Media]));
+    assert!(!gate(1_000_000_000_000_000_603, link, &[Lane::Media]));
+    // A text already shown gets the same link in an edit.
+    assert!(gate(
+        1_000_000_000_000_000_604,
+        "hello",
+        &[Lane::Notifications]
+    ));
+    assert!(!gate(
+        1_000_000_000_000_000_604,
+        &format!("hello {link}"),
+        &[Lane::Notifications, Lane::Media]
+    ));
+    // The text itself was admitted and stays so.
+    assert!(gate(
+        1_000_000_000_000_000_604,
+        "hello",
+        &[Lane::Notifications]
+    ));
+}
+
+#[tokio::test]
+async fn a_blocked_message_stays_rejected_for_later_updates() {
+    let config = name_filter_config("blockedname");
+    let (_directory, core) = relay_core(config.clone()).await;
+    let mut message = relay_message(1_000_000_000_000_000_605, "blockedname");
+    message.embeds = vec![gifv_embed("https://relay.invalid/dance")];
+    assert!(submit_embedded_gifs(&core, &Http::new(""), &message, false, None).await);
+    assert!(!apply_moderation_gate(
+        &core,
+        &message,
+        &[],
+        false,
+        &[crate::moderation::Lane::Media],
+        &config
+    ));
 }

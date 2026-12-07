@@ -375,7 +375,14 @@ async fn follow_up_block(
     );
     let follow_up = match core.moderation.lock() {
         Ok(mut runtime) => {
-            runtime.record_block(message.author.id.get(), &config.moderation, now_ms())
+            let now = now_ms();
+            runtime.reject_verdict(
+                &message.id.to_string(),
+                &author_id,
+                &message.channel_id.to_string(),
+                now,
+            );
+            runtime.record_block(message.author.id.get(), &config.moderation, now)
         }
         Err(_) => return,
     };
@@ -524,6 +531,14 @@ pub(super) fn moderation_gate(
             .filter(|embed| embedded_gif(embed).is_some())
             .filter_map(|embed| embed.url.as_ref().map(|url| format!("e:{url}"))),
     );
+    // A GIF link has no embed yet when the message arrives: the link itself
+    // is the key, or the duplicate rule would never see it.
+    for link in gif_links(&message.content) {
+        let key = format!("e:{link}");
+        if !media_keys.contains(&key) {
+            media_keys.push(key);
+        }
+    }
     let mention_count = message.mentions.len()
         + message.mention_roles.len()
         + if message.mention_everyone { 10 } else { 0 };
@@ -545,26 +560,44 @@ pub(super) fn moderation_gate(
     #[cfg(test)]
     tests::wait_for_other_gate();
     let mut runtime = core.moderation_runtime();
-    if let Some(verdict) = runtime.verdict(&message_id) {
-        return !verdict.rejected
-            && !config
+    let known = runtime.verdict(&message_id);
+    // An edit can feed a lane the first check never saw, such as a GIF link
+    // typed into a text already shown: only that lane is checked now.
+    let mut unchecked = lanes.to_vec();
+    if let Some(verdict) = &known {
+        if verdict.rejected
+            || config
                 .moderation
                 .blocked_user_ids
-                .contains(&message.author.id.to_string());
+                .contains(&message.author.id.to_string())
+        {
+            return false;
+        }
+        unchecked.retain(|lane| !verdict.lanes.contains(lane));
+        if verdict.trusted || unchecked.is_empty() {
+            return true;
+        }
     }
-    let (decision, lane) = runtime.evaluate_lanes(&input, lanes, &config.moderation);
-    let mut verdict = MessageVerdict {
+    let (decision, lane) = runtime.evaluate_lanes(&input, &unchecked, &config.moderation);
+    let edited = known.is_some();
+    let mut verdict = known.unwrap_or_else(|| MessageVerdict {
         author_id: message.author.id.to_string(),
         channel_id: message.channel_id.to_string(),
         ..Default::default()
-    };
+    });
     match decision {
-        GateDecision::Drop(_) => verdict.rejected = true,
+        // What the message already showed stays valid: only the new lane is refused.
+        GateDecision::Drop(_) => verdict.rejected = !edited,
         GateDecision::Pass { trusted } => verdict.trusted = trusted,
-        GateDecision::Hold(reason) if !lanes.contains(&Lane::Music) => verdict.hold = Some(reason),
+        GateDecision::Hold(reason) if !lanes.contains(&Lane::Music) => {
+            verdict.hold.get_or_insert(reason);
+        }
         GateDecision::Hold(_) => {}
     }
-    runtime.remember_verdict(&message_id, verdict, input.now_ms);
+    if !(edited && matches!(decision, GateDecision::Drop(_))) {
+        verdict.lanes.extend_from_slice(&unchecked);
+        runtime.remember_verdict(&message_id, verdict, input.now_ms);
+    }
     drop(runtime);
     if let GateDecision::Drop(reason) = decision {
         core.record_moderation(

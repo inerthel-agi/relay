@@ -375,7 +375,7 @@ async fn relay_channel_message(
             // Under the first media only: the next ones do not repeat it.
             text: if index == 0 { media_text.clone() } else { None },
             author: message_author(message, config),
-            guild_tag: guild_tag_from_user(&message.author),
+            guild_tag: guild_tag_from_user(&message.author, config),
             timestamp: message.timestamp.unix_timestamp().max(0) as u64 * 1_000,
             message_id: message.id.to_string(),
         };
@@ -520,7 +520,7 @@ pub(super) async fn publish_notification(
         message.id.to_string(),
         text,
         message_author(message, config),
-        guild_tag_from_user(&message.author),
+        guild_tag_from_user(&message.author, config),
         message_timestamp(message),
         segments,
         role_ids,
@@ -528,13 +528,16 @@ pub(super) async fn publish_notification(
     .await
 }
 
-pub(super) fn guild_tag_from_user(user: &User) -> Option<GuildTagIdentity> {
+/// The server tag is member-chosen text shown on stream: the name filter covers it too.
+pub(super) fn guild_tag_from_user(user: &User, config: &AppConfig) -> Option<GuildTagIdentity> {
     let primary_guild = user.primary_guild.as_ref()?;
     if primary_guild.identity_enabled != Some(true) {
         return None;
     }
     let name = primary_guild.tag.as_deref()?.trim();
-    if name.is_empty() {
+    if name.is_empty()
+        || (config.moderation.filter_usernames && privacy::filter_words_match(name, config))
+    {
         return None;
     }
     Some(GuildTagIdentity {

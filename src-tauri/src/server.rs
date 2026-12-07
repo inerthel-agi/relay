@@ -286,6 +286,18 @@ enum OutputClientMessage {
     ClientError(String),
 }
 
+/// A page error can quote its own URL: the output secret never reaches the log.
+#[expect(
+    clippy::expect_used,
+    reason = "constant regex pattern, compiled once and covered by tests"
+)]
+fn redact_secrets(text: &str) -> String {
+    static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(secret|token)=[^&\s]+").expect("valid secret matcher")
+    });
+    SECRET.replace_all(text, "${1}=[redacted]").into_owned()
+}
+
 /// Page errors logged per connection: a page failing in a loop cannot fill the log.
 const CLIENT_ERRORS_PER_CONNECTION: u32 = 20;
 
@@ -998,7 +1010,7 @@ async fn handle_socket(
                                         || "unknown page".to_owned(),
                                         |output| format!("{:?} {:?}", output.source, output.client),
                                     );
-                                    let text: String = text.chars().take(300).collect();
+                                    let text: String = redact_secrets(&text).chars().take(300).collect();
                                     crate::app_log::warn(format_args!("Output page error ({page}): {text}"));
                                 }
                             }

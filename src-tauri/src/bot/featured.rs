@@ -31,13 +31,16 @@ pub(super) fn commands(config: &AppConfig, input_available: bool) -> Vec<CreateC
     list
 }
 
+/// An ignored member acts on nothing shown on stream, whatever their role.
 fn authorized(
     settings: &LiveComfortSettings,
+    ignored: bool,
     owner: bool,
     permissions: Permissions,
     roles: &[serenity::all::RoleId],
 ) -> bool {
     settings.featured_message_enabled
+        && !ignored
         && (owner
             || if settings.featured_role_ids.is_empty() {
                 permissions.intersects(Permissions::ADMINISTRATOR | Permissions::MANAGE_MESSAGES)
@@ -86,8 +89,15 @@ async fn select(
         None => guild.to_partial_guild(&ctx.http).await?.owner_id,
     };
     let owner = owner_id == command.user.id;
+    let ignored = |user: UserId| {
+        config
+            .moderation
+            .blocked_user_ids
+            .contains(&user.to_string())
+    };
     if !authorized(
         &config.live_comfort,
+        ignored(command.user.id),
         owner,
         member.permissions.unwrap_or_default(),
         &member.roles,
@@ -120,10 +130,15 @@ async fn select(
     let roles = message_role_ids(&source);
     let staff = is_server_staff(&ctx.cache, &source);
     let lane = crate::moderation::Lane::Notifications;
-    if !moderation_gate(core, &source, &roles, staff, &[lane], &config, false) {
+    let id = source.id.to_string();
+    // A message already judged keeps its verdict: showing it is the
+    // moderator's act, and must not count as a new post by its author.
+    if ignored(source.author.id)
+        || (core.moderation_verdict(&id).is_none()
+            && !moderation_gate(core, &source, &roles, staff, &[lane], &config, false))
+    {
         return Ok(Outcome::Refused);
     }
-    let id = source.id.to_string();
     let verdict = core.moderation_verdict(&id);
     if verdict
         .as_ref()
@@ -202,12 +217,14 @@ mod tests {
         assert_eq!(wire["contexts"], serde_json::json!([0]));
         assert!(authorized(
             &cfg.live_comfort,
+            false,
             true,
             Permissions::empty(),
             &[]
         ));
         assert!(authorized(
             &cfg.live_comfort,
+            false,
             false,
             Permissions::MANAGE_MESSAGES,
             &[]
@@ -216,14 +233,44 @@ mod tests {
         assert!(!authorized(
             &cfg.live_comfort,
             false,
+            false,
             Permissions::MANAGE_MESSAGES,
             &[]
         ));
         assert!(authorized(
             &cfg.live_comfort,
             false,
+            false,
             Permissions::empty(),
             &[serenity::all::RoleId::new(7)]
+        ));
+    }
+    #[test]
+    fn an_ignored_member_cannot_show_a_message_on_stream() {
+        let mut cfg = AppConfig::default();
+        cfg.live_comfort.featured_message_enabled = true;
+        cfg.live_comfort.featured_role_ids = vec!["7".into()];
+        let role = [serenity::all::RoleId::new(7)];
+        assert!(authorized(
+            &cfg.live_comfort,
+            false,
+            false,
+            Permissions::empty(),
+            &role
+        ));
+        assert!(!authorized(
+            &cfg.live_comfort,
+            true,
+            false,
+            Permissions::empty(),
+            &role
+        ));
+        assert!(!authorized(
+            &cfg.live_comfort,
+            true,
+            true,
+            Permissions::empty(),
+            &[]
         ));
     }
     #[test]

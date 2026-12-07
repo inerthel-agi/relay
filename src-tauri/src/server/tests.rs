@@ -1681,3 +1681,13 @@ async fn a_sticker_claims_its_own_place_while_media_plays() {
     assert!(both["payload"]["granted"].is_null());
     stop_server(&core).await;
 }
+
+#[test]
+fn page_errors_are_logged_without_the_output_secret() {
+    assert_eq!(
+        redact_secrets(
+            "fetch ws://127.0.0.1:4590/ws?source=overlay&secret=private&x=1 failed, Token=abc"
+        ),
+        "fetch ws://127.0.0.1:4590/ws?source=overlay&secret=[redacted]&x=1 failed, Token=[redacted]"
+    );
+}

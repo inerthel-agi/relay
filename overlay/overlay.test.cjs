@@ -2131,6 +2131,9 @@ test("output pages send their uncaught errors to the log, rate limited and witho
   now += 10_000;
   listeners.unhandledrejection({ reason: new Error("late") });
   assert.equal(sent[1].payload, "unhandled rejection: late");
+  now += 10_000;
+  listeners.unhandledrejection({ reason: new Error("Failed to fetch http://127.0.0.1:4590/media?id=1&secret=private&x=1") });
+  assert.equal(sent[2].payload, "unhandled rejection: Failed to fetch http://127.0.0.1:4590/media?id=1&secret=[redacted]&x=1");
   assert.ok(!JSON.stringify(sent).includes("private"));
 });
 

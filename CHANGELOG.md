@@ -13,11 +13,24 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-06
+
 ### English
 
 #### Fixed
 
 - **Game Troll arming.** When Game Troll cannot be armed, the Arm button now looks disabled and Live says what is missing: an allowed channel and role, an enabled effect that works in one of your games, or the end of Panic. Disabled buttons now look disabled everywhere in the panel.
+
+#### Security
+
+- **Name filter.** The name filter now also covers GIFs that Discord embeds after the message arrives, the name of the member who requested a song and the Discord server tag. A filtered name shows as Anonymous and a filtered tag is hidden.
+- **Ignored members and Panic.** Ignored members can no longer use the music buttons, the clip window or **Show on stream**, and their messages cannot be shown with it. Music buttons answer only in a music channel. A music message sent during Panic no longer searches YouTube.
+- **Edited messages.** A GIF link added by an edit is now checked with the media rules: cooldown, duplicates and raid limit. A GIF link counts for **Block duplicates** as soon as the message arrives. A message blocked by a later scan stays blocked for its later updates.
+- **Roles on updated messages.** When Discord updates a message, Relay now keeps its server and looks up its member, so exempt and staff roles still apply and the timeout escalation still runs.
+- **Word filter.** Combining marks, Braille blanks and Greek or Cyrillic look-alike letters no longer hide a filtered word. An allowlist entry now matches whole words only, so a short entry no longer hides a longer word that contains it.
+- **Music titles.** The music title filter now applies to every requester, including members with an exempt role.
+- **Logs.** A page error that quotes a Browser Source URL is written to `relay.log` without its secret.
+- **Game Troll.** The input layer can no longer encode Alt+F4 or any other key combination.
 
 ## [1.6.0] - 2026-12-05
 

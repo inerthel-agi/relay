@@ -506,6 +506,8 @@ pub struct MessageVerdict {
     pub trusted: bool,
     pub author_id: String,
     pub channel_id: String,
+    /// Lanes this verdict covers. An edit can feed another one later.
+    pub lanes: Vec<Lane>,
     pub(crate) at_ms: u64,
 }
 
@@ -683,6 +685,22 @@ impl ModerationRuntime {
 
     pub fn verdict(&self, message_id: &str) -> Option<MessageVerdict> {
         self.verdicts.get(message_id).cloned()
+    }
+
+    /// A message blocked after it passed the gate stays refused for whatever
+    /// reads its verdict later: a GIF preview, or "Show on stream".
+    pub fn reject_verdict(
+        &mut self,
+        message_id: &str,
+        author_id: &str,
+        channel_id: &str,
+        now_ms: u64,
+    ) {
+        let mut verdict = self.verdict(message_id).unwrap_or_default();
+        verdict.rejected = true;
+        verdict.author_id = author_id.to_owned();
+        verdict.channel_id = channel_id.to_owned();
+        self.remember_verdict(message_id, verdict, now_ms);
     }
 
     /// Counts a block for escalation and decides on a warning.

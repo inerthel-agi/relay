@@ -985,12 +985,12 @@ async fn lost_post_send_identity_releases_earlier_owned_keys_and_never_continues
 #[test]
 fn exit_release_is_synchronous_and_retries_only_the_still_owned_keys_even_without_focus() {
     let r = runner();
-    r.state().keys.extend([Key::Alt, Key::F4]);
+    r.state().keys.extend([Key::Alt, Key::Tab]);
     r.device
         .synthetic
         .lock()
         .unwrap()
-        .extend([Key::Alt, Key::F4]);
+        .extend([Key::Alt, Key::Tab]);
     r.device.physically_down.lock().unwrap().insert(Key::Shift);
     r.device.acceptance.lock().unwrap().extend([0, 1, 1]);
     r.device.available.store(false, Ordering::SeqCst);
@@ -999,7 +999,7 @@ fn exit_release_is_synchronous_and_retries_only_the_still_owned_keys_even_withou
     r.release_input();
     r.release_input();
     r.stop();
-    assert_eq!(logged(&r), [Input::Up(Key::Alt), Input::Up(Key::F4)]);
+    assert_eq!(logged(&r), [Input::Up(Key::Alt), Input::Up(Key::Tab)]);
     assert!(r.state().keys.is_empty());
     assert!(r.device.synthetic.lock().unwrap().is_empty());
     assert!(
