@@ -116,6 +116,7 @@ async fn select(
         return Ok(Outcome::Refused);
     };
     if original.channel_id != command.channel_id
+        || !source_allowed(&config, original.channel_id)
         || original.guild_id.is_some_and(|id| id != guild)
         || original.author.bot
     {
@@ -191,6 +192,13 @@ async fn select(
     })
 }
 
+/// Only a message from a channel Relay shows as notifications can go on stream.
+fn source_allowed(config: &AppConfig, channel: ChannelId) -> bool {
+    config
+        .channel_feeds(&channel.to_string())
+        .is_some_and(|feeds| feeds.notifications)
+}
+
 fn allowed_text(config: &AppConfig, original: &str, visible: &str) -> bool {
     let config =
         crate::moderation::scope_config(config.clone(), crate::moderation::Lane::Notifications);
@@ -244,6 +252,17 @@ mod tests {
             Permissions::empty(),
             &[serenity::all::RoleId::new(7)]
         ));
+    }
+    #[test]
+    fn only_a_message_from_a_relayed_channel_can_go_on_stream() {
+        let cfg = AppConfig {
+            watched_channel_id: "10".into(),
+            extra_relay_channel_ids: vec!["11".into()],
+            ..AppConfig::default()
+        };
+        assert!(source_allowed(&cfg, ChannelId::new(10)));
+        assert!(source_allowed(&cfg, ChannelId::new(11)));
+        assert!(!source_allowed(&cfg, ChannelId::new(12)));
     }
     #[test]
     fn an_ignored_member_cannot_show_a_message_on_stream() {

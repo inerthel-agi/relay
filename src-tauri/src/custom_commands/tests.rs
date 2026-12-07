@@ -210,6 +210,7 @@ fn access_policy_combines_permissions_users_roles_and_channels() {
             user_id,
             channel_id,
             Some(Permissions::empty()),
+            false,
         )
         .is_ok()
     );
@@ -220,8 +221,21 @@ fn access_policy_combines_permissions_users_roles_and_channels() {
             UserId::new(423_456_789_012_345_678),
             channel_id,
             Some(Permissions::empty()),
+            false,
         )
         .is_err()
+    );
+    // An ignored member gets the usual refusal, whatever the command allows.
+    assert_eq!(
+        authorize_invocation(
+            &definition,
+            &member,
+            user_id,
+            channel_id,
+            Some(Permissions::empty()),
+            true,
+        ),
+        Err("This Relay command is not available to your Discord account.")
     );
 }
 

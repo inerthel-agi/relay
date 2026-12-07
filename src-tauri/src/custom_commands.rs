@@ -674,14 +674,15 @@ pub async fn handle_custom_command(
         CommandDataOptionValue::SubCommand(arguments) => arguments,
         _ => return None,
     };
-    let definition = core
-        .config
-        .read()
-        .await
-        .custom_commands
-        .iter()
-        .find(|definition| definition.enabled && definition.name == option.name)
-        .cloned()?;
+    let (definition, ignored) = {
+        let config = core.config.read().await;
+        let definition = config
+            .custom_commands
+            .iter()
+            .find(|definition| definition.enabled && definition.name == option.name)
+            .cloned()?;
+        (definition, is_ignored(&config, command.user.id))
+    };
     let Some(guild_id) = command.guild_id else {
         log_custom_outcome(&definition, "DENIED");
         return Some(CustomCommandResponse::error(
@@ -700,6 +701,7 @@ pub async fn handle_custom_command(
         command.user.id,
         command.channel_id,
         command.app_permissions,
+        ignored,
     ) {
         log_custom_outcome(&definition, "DENIED");
         return Some(CustomCommandResponse::error(message));
@@ -776,13 +778,25 @@ pub async fn handle_custom_command(
     })
 }
 
+/// Relay ignores these members everywhere, so they run no custom command either.
+fn is_ignored(config: &crate::config::AppConfig, user_id: UserId) -> bool {
+    config
+        .moderation
+        .blocked_user_ids
+        .contains(&user_id.to_string())
+}
+
 fn authorize_invocation(
     definition: &CustomCommandDefinition,
     member: &Member,
     user_id: UserId,
     channel_id: ChannelId,
     app_permissions: Option<Permissions>,
+    ignored: bool,
 ) -> std::result::Result<(), &'static str> {
+    if ignored {
+        return Err("This Relay command is not available to your Discord account.");
+    }
     let member_permissions = member.permissions.unwrap_or_default();
     let required = definition.access.required_permissions(&definition.action);
     if !has_permissions(member_permissions, required) {
@@ -1420,18 +1434,19 @@ async fn finish_custom_component(
         return CustomCommandResponse::error("Custom Relay action cancelled.");
     }
 
-    let current = core
-        .config
-        .read()
-        .await
-        .custom_commands
-        .iter()
-        .find(|definition| {
-            definition.enabled
-                && definition.name == pending.definition.name
-                && **definition == pending.definition
-        })
-        .cloned();
+    let (current, ignored) = {
+        let config = core.config.read().await;
+        let current = config
+            .custom_commands
+            .iter()
+            .find(|definition| {
+                definition.enabled
+                    && definition.name == pending.definition.name
+                    && **definition == pending.definition
+            })
+            .cloned();
+        (current, is_ignored(&config, component.user.id))
+    };
     let Some(definition) = current else {
         log_custom_outcome(&pending.definition, "CONFIG_CHANGED");
         return CustomCommandResponse::error(
@@ -1451,6 +1466,7 @@ async fn finish_custom_component(
             component.user.id,
             component.channel_id,
             component.app_permissions,
+            ignored,
         )
         .is_err()
         || validate_prepared_action(context, member, component.user.id, &pending.action)
