@@ -146,6 +146,8 @@ pub struct MusicState {
     member_searches: HashMap<u64, VecDeque<Instant>>,
     /// search.list requests sent in the rolling day, for every member.
     day_searches: VecDeque<Instant>,
+    /// Pasted links (videos.list, 1 unit) looked up in the rolling day.
+    day_links: VecDeque<Instant>,
     current: Option<CurrentMusic>,
     pending: VecDeque<CurrentMusic>,
     next_id: u64,
@@ -344,13 +346,11 @@ impl MusicState {
         daily_quota: u32,
     ) -> Result<(), SearchRefusal> {
         let age = |at: &Instant| now.saturating_duration_since(*at);
-        while self
-            .day_searches
-            .front()
-            .is_some_and(|at| age(at) >= SEARCH_DAY)
-        {
-            self.day_searches.pop_front();
-        }
+        self.prune_day(now);
+        // Links have their own tenth of the quota; only links past it take the searches' share.
+        let reserve = (daily_quota / 10) as usize;
+        let used = self.day_searches.len() * SEARCH_COST_UNITS as usize
+            + self.day_links.len().saturating_sub(reserve);
         self.member_searches.retain(|_, searches| {
             while searches.front().is_some_and(|at| age(at) >= SEARCH_HOUR) {
                 searches.pop_front();
@@ -360,7 +360,9 @@ impl MusicState {
         if cached {
             return Ok(());
         }
-        if self.day_searches.len() >= searches_per_day(daily_quota) {
+        if used + SEARCH_COST_UNITS as usize
+            > searches_per_day(daily_quota) * SEARCH_COST_UNITS as usize
+        {
             return Err(SearchRefusal::Daily);
         }
         let searches = self.member_searches.entry(user_id).or_default();
@@ -374,6 +376,30 @@ impl MusicState {
         searches.push_back(now);
         self.day_searches.push_back(now);
         Ok(())
+    }
+
+    /// Counts one pasted link about to be looked up (1 unit). Links may use the
+    /// tenth of the quota kept from searches, never more than the whole quota.
+    pub fn admit_link(&mut self, now: Instant, daily_quota: u32) -> Result<(), SearchRefusal> {
+        self.prune_day(now);
+        let used = self.day_searches.len() * SEARCH_COST_UNITS as usize + self.day_links.len();
+        if used >= daily_quota as usize {
+            return Err(SearchRefusal::Daily);
+        }
+        self.day_links.push_back(now);
+        Ok(())
+    }
+
+    /// Forgets the searches and links older than the rolling day.
+    fn prune_day(&mut self, now: Instant) {
+        for day in [&mut self.day_searches, &mut self.day_links] {
+            while day
+                .front()
+                .is_some_and(|at| now.saturating_duration_since(*at) >= SEARCH_DAY)
+            {
+                day.pop_front();
+            }
+        }
     }
 
     /// Record a search attempt (call when about to hit the YouTube API).

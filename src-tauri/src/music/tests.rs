@@ -515,6 +515,47 @@ fn youtube_searches_are_capped_per_member_and_per_day() {
         .unwrap();
 }
 
+/// Pasted links (1 unit) count in the day: they take the searches' share once their
+/// tenth is used, and stop when the whole quota is spent.
+#[test]
+fn pasted_links_count_against_the_daily_quota() {
+    let quota = 1_000;
+    let now = Instant::now();
+    let mut state = MusicState::default();
+    for _ in 0..100 {
+        state.admit_link(now, quota).unwrap();
+    }
+    // 100 links: 900 units left for searches at 101 units each.
+    for member in 0..8 {
+        state.admit_search(member, now, false, quota).unwrap();
+    }
+    assert_eq!(
+        state.admit_search(100, now, false, quota),
+        Err(SearchRefusal::Daily)
+    );
+    for _ in 0..92 {
+        state.admit_link(now, quota).unwrap();
+    }
+    assert_eq!(state.admit_link(now, quota), Err(SearchRefusal::Daily));
+    // The day rolls over.
+    let tomorrow = now + Duration::from_secs(24 * 60 * 60);
+    state.admit_link(tomorrow, quota).unwrap();
+    state.admit_search(100, tomorrow, false, quota).unwrap();
+
+    let mut state = MusicState::default();
+    for _ in 0..200 {
+        state.admit_link(now, quota).unwrap();
+    }
+    // Links past their tenth leave room for 7 searches only.
+    for member in 0..7 {
+        state.admit_search(member, now, false, quota).unwrap();
+    }
+    assert_eq!(
+        state.admit_search(100, now, false, quota),
+        Err(SearchRefusal::Daily)
+    );
+}
+
 /// Searches use nine tenths of the quota at 101 units each; the rest stays for links.
 #[test]
 fn the_daily_search_budget_follows_the_project_quota() {

@@ -56,3 +56,54 @@ pub(crate) fn wait_until(
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+/// Runs a helper to its end or to the deadline and returns what it wrote on
+/// its standard output. The output is read while the helper runs: a full pipe
+/// would block it until the deadline. A helper that hangs is killed.
+pub(crate) fn output_until(
+    mut command: Command,
+    deadline: std::time::Instant,
+) -> Option<(std::process::ExitStatus, Vec<u8>)> {
+    use std::io::Read;
+    let mut child = command.stdout(std::process::Stdio::piped()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let ended = wait_until(&mut child, deadline);
+    let bytes = reader.join().ok()?;
+    ended.ok()?;
+    Some((child.wait().ok()?, bytes))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_helper_that_writes_more_than_a_pipe_holds_still_ends() {
+        let mut command = Command::new("cmd");
+        command.args([
+            "/c",
+            "for /L %i in (1,1,4000) do @echo 0123456789012345678901234567890123456789",
+        ]);
+        hide_window(&mut command);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let (status, stdout) = output_until(command, deadline).expect("the helper was stopped");
+        assert!(status.success());
+        assert!(stdout.len() > 160_000, "{}", stdout.len());
+    }
+
+    #[test]
+    fn a_helper_that_hangs_is_killed_at_the_deadline() {
+        let mut command = Command::new("ping");
+        command.args(["-n", "60", "127.0.0.1"]);
+        hide_window(&mut command);
+        let started = Instant::now();
+        assert!(output_until(command, started + Duration::from_millis(300)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}

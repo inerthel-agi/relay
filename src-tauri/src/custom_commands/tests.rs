@@ -415,18 +415,21 @@ fn builds_a_valid_typed_schema_for_every_supported_action() {
 
 #[test]
 fn interaction_responses_disable_every_kind_of_mass_mention() {
-    let value = serde_json::to_value(
-        CustomCommandResponse {
-            content: "@everyone <@123456789012345678>".into(),
-            ephemeral: false,
-            components: Vec::new(),
-        }
-        .into_message(),
-    )
-    .unwrap();
-    assert_eq!(value["allowed_mentions"]["parse"], serde_json::json!([]));
-    assert_eq!(value["allowed_mentions"]["users"], serde_json::json!([]));
-    assert_eq!(value["allowed_mentions"]["roles"], serde_json::json!([]));
+    let response = || CustomCommandResponse {
+        content: "@everyone <@123456789012345678>".into(),
+        ephemeral: false,
+        components: Vec::new(),
+        deferred: false,
+    };
+    // The answer sent at once and the edit of a deferred "thinking" answer.
+    for value in [
+        serde_json::to_value(response().into_message()).unwrap(),
+        serde_json::to_value(response().into_edit()).unwrap(),
+    ] {
+        assert_eq!(value["allowed_mentions"]["parse"], serde_json::json!([]));
+        assert_eq!(value["allowed_mentions"]["users"], serde_json::json!([]));
+        assert_eq!(value["allowed_mentions"]["roles"], serde_json::json!([]));
+    }
 }
 
 #[test]

@@ -803,11 +803,27 @@ async fn run<F: Future<Output = Option<bool>>>(
         platform::visual::set_rain_emojis(rain_urls(core, &lease.settings).await);
     }
     let charged_at = runtime.now();
-    lease
+    let ran = lease
         .run(platform.as_ref(), &target, &plan.action, &lang)
-        .await?;
+        .await;
     let next = {
         let mut s = runtime.lock();
+        if let Err(error) = ran {
+            // An effect that reached the game counts even when it fails later (the game
+            // left the foreground), or the member could send it again at once. Panic and
+            // disarm stop the platform, which clears `started`: those are not charged.
+            let begun = s
+                .active
+                .as_ref()
+                .is_some_and(|a| a.id == lease.id && a.begun);
+            if begun && platform.started() {
+                s.ledger
+                    .charge(catalogue, choice, plan.kind, actor.id, charged_at);
+                drop(s);
+                runtime.save_cooldowns();
+            }
+            return Err(error);
+        }
         if !s.armed || *lease.rx.borrow() || s.active.as_ref().is_none_or(|a| a.id != lease.id) {
             return Err("trollCancelled".into());
         }

@@ -3097,3 +3097,146 @@ async fn a_blocked_message_stays_rejected_for_later_updates() {
         &config
     ));
 }
+
+#[tokio::test]
+async fn the_buttons_of_a_looped_track_waiting_again_move_and_remove_it() {
+    use axum::{
+        Json, Router,
+        http::{StatusCode, Uri},
+        response::IntoResponse,
+    };
+    use serde_json::{Value, json};
+    let router = Router::new().fallback(|uri: Uri, Json(_): Json<Value>| async move {
+        if uri.path().ends_with("/callback") {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            Json(Message::default()).into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let http = serenity::http::HttpBuilder::new("offline-fixture")
+        .proxy(format!("http://{address}"))
+        .ratelimiter_disabled(true)
+        .application_id(serenity::all::ApplicationId::new(72))
+        .build();
+    let music_channel = "523456789012345678";
+    let (_directory, core) = relay_core(AppConfig {
+        music_channel_id: music_channel.into(),
+        ..relay_config()
+    })
+    .await;
+    let selection = |owner: u64, video: &str| crate::music::MusicSelection {
+        owner_id: owner,
+        owner_name: "Requester".into(),
+        channel_id: music_channel.parse().unwrap(),
+        track: crate::youtube::YouTubeTrack {
+            video_id: video.into(),
+            title: "Track".into(),
+            channel_title: "Artist".into(),
+            thumbnail: String::new(),
+            duration_seconds: 216,
+        },
+    };
+    let crate::music::MusicStartResult::Started(first) = core
+        .start_music(
+            selection(42, "aaaaaaaaaaa"),
+            crate::model::MusicPlaybackMode::Full,
+            1,
+            "1",
+        )
+        .await
+    else {
+        panic!("the first track did not start");
+    };
+    for (owner, video, order) in [(43, "bbbbbbbbbbb", "2"), (44, "ccccccccccc", "3")] {
+        core.start_music(
+            selection(owner, video),
+            crate::model::MusicPlaybackMode::Full,
+            2,
+            order,
+        )
+        .await;
+    }
+    core.music
+        .lock()
+        .await
+        .toggle_loop(&first.playback_id, 42)
+        .unwrap();
+    assert!(core.finish_music(&first.playback_id).await);
+    let waiting = core.music.lock().await.pending_playback_ids();
+    // The buttons carry the first ID of the track; the repeat has a new one.
+    assert_ne!(waiting[1], first.playback_id);
+    let click = |prefix: &str| {
+        let wire = json!({"id":"71","application_id":"72","channel_id":music_channel,
+            "token":"fixture","version":1,"locale":"en-US","entitlements":[],"attachment_size_limit":1024,
+            "user":{"id":"42","username":"owner","discriminator":"0000","avatar":null},
+            "message":serde_json::to_value(Message::default()).unwrap(),
+            "data":{"custom_id":format!("{prefix}{}", first.playback_id),"component_type":2}});
+        serde_json::from_value::<ComponentInteraction>(wire).unwrap()
+    };
+    handle_music_component(&core, &http, &click("relay:music:up:")).await;
+    assert_eq!(
+        core.music.lock().await.pending_playback_ids(),
+        [waiting[1].clone(), waiting[0].clone()]
+    );
+    handle_music_component(&core, &http, &click("relay:music:remove:")).await;
+    assert_eq!(
+        core.music.lock().await.pending_playback_ids(),
+        [waiting[0].clone()]
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn media_limits_count_every_gif_link_and_spare_posts_that_are_not_shown() {
+    let refused_author = || relay_message(1, "").author.id.get();
+    let mut config = relay_config();
+    config.live_comfort.media_member_max_pending = 2;
+    config.live_comfort.media_member_cooldown_seconds = 60;
+    let (_directory, core) = relay_core(config).await;
+    let config = core.config.read().await.clone();
+    let http = Http::new("");
+    let gif = |id: u64, content: &str| relay_message(id, content);
+    let admit = |message: Message| {
+        let (core, config, http) = (core.clone(), config.clone(), &http);
+        async move { admit_visual_post(&core, http, &message, &config, &[], false).await }
+    };
+    // Three GIF links are three media, over the maximum of two.
+    let three = "https://tenor.com/view/a-gif-1 https://tenor.com/view/b-gif-2 https://tenor.com/view/c-gif-3";
+    assert!(admit(gif(1_000_000_000_000_000_101, three)).await.is_err());
+    // During Panic nothing is shown, so the member's delay does not start.
+    core.set_outputs_paused(true).await;
+    assert!(
+        admit(gif(
+            1_000_000_000_000_000_102,
+            "https://tenor.com/view/a-gif-1"
+        ))
+        .await
+        .is_ok()
+    );
+    core.set_outputs_paused(false).await;
+    // A post the moderation gate refuses gives the delay back.
+    let mut blocking = config.clone();
+    blocking.moderation.blocked_user_ids = vec![refused_author().to_string()];
+    let refused = gif(1_000_000_000_000_000_103, "https://tenor.com/view/a-gif-1");
+    route_relay_message(&core, &http, &refused, &blocking, &[], false).await;
+    assert!(
+        admit(gif(
+            1_000_000_000_000_000_104,
+            "https://tenor.com/view/a-gif-1"
+        ))
+        .await
+        .is_ok()
+    );
+    // A post that is shown starts it.
+    assert!(
+        admit(gif(
+            1_000_000_000_000_000_105,
+            "https://tenor.com/view/a-gif-1"
+        ))
+        .await
+        .is_err()
+    );
+}

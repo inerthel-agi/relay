@@ -64,7 +64,15 @@ const RelayConnection = {
    */
   moveToPort(port, probeUrl, isUnloading = () => false, delay = 1000) {
     if (isUnloading()) return;
-    const nextUrl = new URL(window.location.href);
+    // Inside a combined source, a frame that moved alone would be on another
+    // origin than its parent, which `frame-ancestors 'self'` refuses: move the parent.
+    let page = window;
+    try {
+      if (window.top && window.top !== window && window.top.location.host) page = window.top;
+    } catch {
+      // The parent is on another origin: only this frame can move.
+    }
+    const nextUrl = new URL(page.location.href);
     nextUrl.port = String(port);
     const probe = new WebSocket(probeUrl(`${window.location.hostname}:${port}`));
     let ready = false;
@@ -75,7 +83,7 @@ const RelayConnection = {
       ready = true;
       window.clearTimeout(probeWatchdog);
       probe.close();
-      if (!isUnloading()) window.location.replace(nextUrl.href);
+      if (!isUnloading()) page.location.replace(nextUrl.href);
     });
     probe.addEventListener("close", () => {
       window.clearTimeout(probeWatchdog);

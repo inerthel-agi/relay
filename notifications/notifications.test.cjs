@@ -230,6 +230,10 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
       this.playCount += 1;
       return Promise.resolve();
     }
+
+    pause() {
+      this.pauseCount = (this.pauseCount || 0) + 1;
+    }
   }
 
   const intervals = [];
@@ -591,6 +595,22 @@ test("Windows widget plays the configured notification sound per message", () =>
   const disabled = createHarness("widget");
   disabled.socket.emit("message", JSON.stringify({ type: "notification", payload: notification("1") }));
   assert.equal(disabled.pings.length, 0);
+});
+
+test("media volume 0 mutes the notification sound and Skip, Clear and Panic stop it", () => {
+  const { pings, socket } = createHarness("widget");
+  socket.emit("message", JSON.stringify({
+    type: "config",
+    payload: { notificationSoundEnabled: true, mediaVolume: 0 },
+  }));
+  socket.emit("message", JSON.stringify({ type: "notification", payload: notification("1") }));
+  assert.equal(pings[0].volume, 0);
+
+  for (const message of [{ type: "skip" }, { type: "clear" }, { type: "outputsPaused", payload: true }]) {
+    const before = pings[0].pauseCount || 0;
+    socket.emit("message", JSON.stringify(message));
+    assert.equal(pings[0].pauseCount, before + 1, message.type);
+  }
 });
 
 test("OBS notification page plays the sound only with its own toggle", () => {
@@ -1413,4 +1433,21 @@ test("an opted-in Game Troll receipt works independently of ordinary OBS notific
   assert.ok(elements["#notification"].classList.contains("is-visible"));
   send("config",{notificationsObsEnabled:true,gameTrollEnabled:false});
   assert.equal(elements["#notification"].classList.contains("is-visible"),false);
+});
+
+test("a pin that arrives while a card waits for its grant does not stop later cards", async () => {
+  const { socket } = createHarness("obs", "en", false, false);
+  const claims = () => socket.sent.filter((message) => message.type === "stageClock").map((message) => message.payload.busy);
+  socket.emit("message", JSON.stringify({ type: "config", payload: { notificationsObsEnabled: true } }));
+  socket.emit("message", JSON.stringify({ type: "messagePin", payload: { pinned: false } }));
+  socket.emit("message", JSON.stringify({ type: "notification", payload: notification("1") }));
+  await nextMicrotask();
+  assert.deepEqual(claims(), [true]);
+
+  socket.emit("message", JSON.stringify({ type: "messagePin", payload: { pinned: true, message: notification("pin") } }));
+  socket.emit("message", JSON.stringify({ type: "messagePin", payload: { pinned: false } }));
+  await nextMicrotask();
+  // The waiting card asks for the place again once the pin is gone.
+  assert.equal(claims().at(-1), true);
+  assert.equal(claims().filter(Boolean).length, 2);
 });

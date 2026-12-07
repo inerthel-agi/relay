@@ -348,7 +348,7 @@ async fn clean_exit_records_a_final_tally_and_a_stale_button_after_restart_is_ac
         .await
         .unwrap();
     next(&mut requests).await;
-    assert!(core.poll.vote(&active.id, 0, 9, CHANNEL, MESSAGE, now_ms()));
+    assert!(core.poll.vote(&active.id, 0, 9, CHANNEL, MESSAGE));
     let saved = core.poll.shutdown().unwrap();
     timeout(Duration::from_secs(2), saved).await.unwrap();
     let (method, _, body) = next(&mut requests).await;

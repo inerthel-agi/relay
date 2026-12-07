@@ -478,13 +478,20 @@ impl EventHandler for Handler {
         if let Some(response) =
             custom_commands::handle_custom_command(&self.core, &context, &command).await
         {
-            let failed = command
-                .create_response(
-                    &context.http,
-                    CreateInteractionResponse::Message(response.into_message()),
-                )
-                .await
-                .is_err();
+            let failed = if response.deferred {
+                command
+                    .edit_response(&context.http, response.into_edit())
+                    .await
+                    .is_err()
+            } else {
+                command
+                    .create_response(
+                        &context.http,
+                        CreateInteractionResponse::Message(response.into_message()),
+                    )
+                    .await
+                    .is_err()
+            };
             report_action_result(
                 &self.core,
                 failed,

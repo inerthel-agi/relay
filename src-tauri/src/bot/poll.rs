@@ -158,7 +158,6 @@ pub(super) async fn handle_vote(core: &AppCore, http: &Http, click: &ComponentIn
                 click.user.id.get(),
                 click.channel_id.get(),
                 click.message.id.get(),
-                now_ms(),
             )
     } else {
         false
@@ -304,12 +303,14 @@ async fn publish(
         return Err("pollUnavailable");
     };
     let weak = Arc::downgrade(&core);
-    let ends_at = snapshot.ends_at;
+    // Monotonic: a step of the wall clock neither closes the poll early nor keeps it on screen.
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_secs(u64::from(draft.duration_seconds));
     tokio::spawn(async move {
         let stopped = tokio::select! {
             biased;
             stopped=stop=>Some(stopped.ok().flatten()),
-            _=tokio::time::sleep(Duration::from_millis(ends_at.saturating_sub(now_ms())))=>None,
+            _=tokio::time::sleep_until(deadline)=>None,
         };
         let Some(core) = weak.upgrade() else { return };
         let natural_end = stopped.is_none();
@@ -320,10 +321,7 @@ async fn publish(
         };
         if natural_end && result.is_some() {
             let hide = async {
-                tokio::time::sleep(Duration::from_millis(
-                    ends_at.saturating_add(WINNER_MS).saturating_sub(now_ms()),
-                ))
-                .await;
+                tokio::time::sleep_until(deadline + Duration::from_millis(WINNER_MS)).await;
                 core.poll.hide_finished(&id);
             };
             tokio::join!(hide, save);

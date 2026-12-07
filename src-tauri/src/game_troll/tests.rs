@@ -695,6 +695,12 @@ async fn focus_loss_disarm_and_shutdown_interrupt_work_and_leave_other_members_c
             ));
             *fake.target.lock().unwrap() = target;
             gate.acquire().await.unwrap().forget();
+            // The effect reached the game before it failed: it still costs its cooldown.
+            assert!(matches!(
+                attempt(&core, &actor(), Choice::Named(Kind::Ink), 0, Some(true)).await,
+                Err(Error::Cooldown(_))
+            ));
+            core.game_troll.lock().ledger = Default::default();
             core.game_troll.arm(false, || false).unwrap();
         }
     }

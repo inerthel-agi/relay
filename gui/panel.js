@@ -1794,8 +1794,8 @@ function isVideoThumbnail(kind, contentType) {
   return kind === "video" || (kind === "gif" && contentType?.startsWith("video/"));
 }
 
-function loadHistoryVideoThumbnails() {
-  for (const video of historyListElement.querySelectorAll("video[data-thumbnail-source]")) {
+function loadHistoryVideoThumbnails(list = historyListElement) {
+  for (const video of list.querySelectorAll("video[data-thumbnail-source]")) {
     if (!video.src) {
       video.src = video.dataset.thumbnailSource;
       video.load();
@@ -1970,6 +1970,7 @@ function renderModeration() {
     moderationListElement.append(item);
   }
   moderationUi?.renderTexts(moderationListElement, moderationItemTemplate);
+  loadHistoryVideoThumbnails(moderationListElement);
 }
 
 function populateChannels(element, channels, selectedChannelId, placeholderText) {
@@ -2355,11 +2356,7 @@ async function refreshRuntimeStatus() {
     setWidgetState(status.widget);
     setNotificationWidgetState(status.notificationWidget);
     setLastLoggedError(status.lastLoggedError);
-    const pendingSignature = JSON.stringify((status.pendingMedia || []).map((item) => item.id));
-    if (pendingSignature !== lastPendingSignature) {
-      lastPendingSignature = pendingSignature;
-      renderModeration();
-    }
+    syncReviewQueue(status);
     const channelsSignature = JSON.stringify(status.channels);
     const selectingChannel = document.activeElement === channelElement
       || document.activeElement === musicChannelElement
@@ -2375,6 +2372,18 @@ async function refreshRuntimeStatus() {
   } finally {
     statusRefreshInFlight = false;
   }
+}
+
+/** Re-renders the review queue when its media or its held texts change. */
+function syncReviewQueue(status) {
+  const pendingTexts = status.pendingTextCount || 0;
+  const signature = JSON.stringify([(status.pendingMedia || []).map((item) => item.id), pendingTexts]);
+  if (signature !== lastPendingSignature) {
+    lastPendingSignature = signature;
+    renderModeration();
+  }
+  // Held texts come from the moderation overview, which polls only on the Moderation page.
+  if (pendingTexts !== (moderationUi?.pendingTextCount() || 0)) void moderationUi?.refresh();
 }
 
 for (const button of $$("[data-page-target]")) {
@@ -3168,7 +3177,8 @@ previewNotificationSoundButton.addEventListener("click", async () => {
     const source = notificationSoundPreview.createBufferSource();
     source.buffer = await notificationSoundPreview.decodeAudioData(new Uint8Array(bytes).buffer);
     const gain = notificationSoundPreview.createGain();
-    gain.gain.value = Math.min(1, Math.max(0, (Number(bootstrap?.config?.mediaVolume) || 50) / 100));
+    const volume = Number(bootstrap?.config?.mediaVolume ?? 50);
+    gain.gain.value = Math.min(1, Math.max(0, (Number.isFinite(volume) ? volume : 50) / 100));
     source.connect(gain).connect(notificationSoundPreview.destination);
     source.start();
   } catch (error) {

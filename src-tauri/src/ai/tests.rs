@@ -218,4 +218,19 @@ fn the_free_image_filter_obeys_the_breaker_but_not_the_caps() {
         Err(AiError::KeyRefused)
     );
     assert!(gate.available(AiProvider::Anthropic, 5).is_ok());
+    // The other provider's success or stop leaves that stop alone.
+    gate.record(AiProvider::Anthropic, &Ok(()), 6);
+    assert_eq!(
+        gate.available(AiProvider::OpenAi, 7),
+        Err(AiError::KeyRefused)
+    );
+    gate.record(AiProvider::Anthropic, &Err::<(), _>(AiError::SpendLimit), 8);
+    assert_eq!(
+        gate.available(AiProvider::OpenAi, 9),
+        Err(AiError::KeyRefused)
+    );
+    assert_eq!(
+        gate.acquire(AiProvider::Anthropic, &settings, 9, false),
+        Err(AiError::SpendLimit)
+    );
 }

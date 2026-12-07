@@ -38,6 +38,10 @@ pub(super) async fn route_relay_message(
         None
     };
     if !apply_moderation_gate(core, message, role_ids, staff, &plan.lanes, config) {
+        core.member_media_limits
+            .lock()
+            .await
+            .release(message.id.get());
         return;
     }
     if feeds.media {

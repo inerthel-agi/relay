@@ -401,7 +401,9 @@ function playNotificationPing() {
     }
     pingElement = new Audio();
   }
-  pingElement.volume = Math.min(1, Math.max(0, (Number(config.mediaVolume) || 50) / 100));
+  // 0 is a real volume: only a missing or broken value falls back to 50.
+  const volume = Number(config.mediaVolume ?? 50);
+  pingElement.volume = Math.min(1, Math.max(0, (Number.isFinite(volume) ? volume : 50) / 100));
   pingElement.src = `/notification-sound?secret=${encodeURIComponent(relaySecret)}`;
   pingElement.play().catch(() => {});
 }
@@ -505,6 +507,9 @@ function applyMessagePin(payload = {}) {
     hideCard();
     syncNotificationStageBusy(false);
   }
+  // The pinned card takes the place: a claim still waiting for its grant is
+  // void, and left pending it would stop every later card.
+  notificationStageClaimPending = false;
   if (!isEnabled(pinnedNotification)) return;
   currentNotification = pinnedNotification;
   setCardContent(currentNotification);
@@ -607,6 +612,7 @@ function enqueue(notification) {
 }
 
 function clearNotifications() {
+  pingElement?.pause();
   queue.length = 0;
   if (currentNotification) {
     syncNotificationVisibility(false, currentNotification);
@@ -677,7 +683,7 @@ function handleMessage(event) {
     renderPoll();
   } else if (message.type === "outputsPaused") {
     screenPaused = Boolean(message.payload);
-    if (screenPaused) { upNext = null; poll = null; }
+    if (screenPaused) { upNext = null; poll = null; pingElement?.pause(); }
     renderUpNext();
     renderPoll();
   } else if (message.type === "notification") {
@@ -697,6 +703,7 @@ function handleMessage(event) {
     }
   } else if (message.type === "skip") {
     if (isPreview || currentNotificationIsPinned()) return;
+    pingElement?.pause();
     finishCurrent();
   } else if (message.type === "clear") {
     if (isPreview) return;

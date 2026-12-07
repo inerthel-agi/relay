@@ -31,6 +31,28 @@ This changelog is maintained in English. Interface translations are maintained i
 - **Moderation presets.** A preset, an AI proposal or Undo is no longer partly overwritten by unsaved changes on the Moderation page. Extra channels changed on the Discord page are no longer lost when the settings reload before they are saved.
 - **Widget position.** Relay no longer saves the position of a minimized widget. Before, the widget could reopen off every screen.
 - **Game Troll cooldowns.** An unreadable cooldown file is now reported in `relay.log`, and the file is written to disk before it replaces the previous one.
+- **Notifications after a pin.** Notification cards no longer stop for good when a pinned message arrives while a card waits for its turn.
+- **Media after Clear or Panic.** A media that was waiting for its turn when the screen was cleared no longer keeps the place, so the next media plays.
+- **Live queue.** A waiting reaction or featured message whose start fails or takes more than 20 seconds is dropped and the queue goes on. Before, the whole stage could stop until Relay restarted. After a pause, one item whose check is slow no longer keeps the others waiting.
+- **Panic and reactions.** Saving the Reactions page no longer makes Panic, Skip and `/relay reaction` wait for Discord.
+- **Music during Panic.** A track requested at the moment Panic starts is refused. Before, it could leave a false "Now playing" card.
+- **OBS scenes.** Each OBS command now has one 5-second limit, so a busy or silent OBS can no longer hang the scene commands.
+- **Media checks.** Counting the frames of a long video no longer stalls until the 30-second limit, which sent the media to review. A helper program (`ffmpeg`, `deno`, `node`) that does not answer in 10 seconds is now stopped.
+- **Combined OBS sources after a port change.** The combined sources now move as a whole to the new port. Before, they went blank until the source was refreshed.
+- **Polls and the system clock.** A change of the Windows clock during a poll no longer closes the votes early or keeps the finished poll on screen.
+- **Review list.** Held videos and MP4 or WebM GIFs now show their thumbnail in the review list. A held text now appears there without opening the Moderation page first.
+- **Notification sound.** Media volume 0 now mutes the notification sound. Before, it played at 50 %. Skip, Clear and Panic now stop the sound.
+- **Looped tracks in the queue.** Remove, Move up and Move down now work on a looped track that waits in the queue again. Removing a track now refreshes the queue cards.
+- **YouTube quota.** Pasted YouTube links now count against the daily quota, so searches stop before Google refuses them. `C++`, `C#` and `C` no longer share one cached search.
+- **Game Troll cooldown.** An effect that stops after it began, for example when the game leaves the foreground, now starts the member's cooldown. Panic and disarm still start none.
+- **Media limits.** Each GIF link in a message now counts toward the per-member maximum. A post that is not shown, during Panic or refused by moderation, no longer uses the member's delay.
+- **`/relay lock`.** Unlock now works when a saved role was deleted. Two locks sent at the same time no longer save the locked state as the original.
+- **Custom commands.** Custom `/relay` commands now answer Discord at once and then send their result, so they no longer miss Discord's 3-second limit.
+- **AI providers.** A spend limit or a refused key now stops only the provider concerned. Before, a success from the other provider cleared it.
+- **Live preset.** Clearing the live preset now turns the live indicator off. `relay.log` records the preset only when it really changes the settings.
+- **Audio card.** The audio card now stays on screen when it appears. On `/youtube` it uses the size and the anchor of the YouTube page settings.
+- **Soft pause.** When the soft-pause buffer is full, `relay.log` now records each dropped media, without its text.
+- **Game Troll and the mouse.** Holding the left or right mouse button no longer makes effects that press Shift, Ctrl or Alt refuse. Any other held key or button still refuses them.
 
 #### Security
 

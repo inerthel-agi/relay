@@ -81,7 +81,18 @@ pub(super) async fn handle_music_message(
 
     // A pasted link skips search.list: 1 quota unit instead of 101.
     let found = match youtube::video_id_from_link(query) {
-        Some(video_id) => youtube::lookup(&video_id, &api_key).await,
+        Some(video_id) => {
+            let admitted = core
+                .music
+                .lock()
+                .await
+                .admit_link(Instant::now(), scoped_config.youtube_daily_quota);
+            if admitted.is_err() {
+                music_notice(core, http, message.channel_id, strings.search_daily_limit).await;
+                return;
+            }
+            youtube::lookup(&video_id, &api_key).await
+        }
         None => {
             let cached = youtube::cached_search(query);
             let admitted = core.music.lock().await.admit_search(
@@ -512,12 +523,15 @@ pub(super) async fn handle_music_component(
             .lock()
             .await
             .control_playback_id(control_id, component.user.id.get());
-        if access.is_err() {
+        // A repeated track keeps the ID of its buttons but has a new playback ID.
+        let Ok(playback_id) = access else {
             respond_music_component(core, http, component, strings.skip_not_owner, Vec::new())
                 .await;
             return;
-        }
-        if !core.remove_pending_music(control_id).await {
+        };
+        if core.remove_pending_music(&playback_id).await {
+            refresh_pending_music_cards(core).await;
+        } else {
             respond_music_component(core, http, component, strings.selection_expired, Vec::new())
                 .await;
         }
@@ -653,12 +667,12 @@ async fn handle_pending_music_move(
         .lock()
         .await
         .control_playback_id(control_id, component.user.id.get());
-    if access.is_err() {
+    let Ok(playback_id) = access else {
         respond_music_component(core, http, component, strings.skip_not_owner, Vec::new()).await;
         return;
-    }
+    };
 
-    match core.move_pending_music(control_id, direction).await {
+    match core.move_pending_music(&playback_id, direction).await {
         crate::music::MusicQueueMove::Moved { .. } | crate::music::MusicQueueMove::AtBoundary => {
             refresh_pending_music_cards(core).await;
         }

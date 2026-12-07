@@ -1981,3 +1981,77 @@ async fn history_replays_get_a_deadline_without_a_second_discord_arrival_measure
         None
     );
 }
+
+#[tokio::test]
+async fn a_track_started_during_panic_is_refused_and_leaves_nothing_behind() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = AppCore::load(directory.path().join("config.json")).unwrap();
+    core.set_outputs_paused(true).await;
+    assert!(matches!(
+        core.start_music(history_music_selection(), MusicPlaybackMode::Full, 1, "1")
+            .await,
+        crate::music::MusicStartResult::QueueFull
+    ));
+    assert!(matches!(
+        core.start_music_custom(history_music_selection(), 50, 95, 2, "2")
+            .await,
+        Ok(crate::music::MusicStartResult::QueueFull)
+    ));
+    assert!(core.current_music().await.is_none());
+    assert!(core.history.read().await.is_empty());
+}
+
+/// Three queued tracks (A current, B and C waiting) where A loops: after A ends,
+/// B plays and A waits again behind C.
+async fn looped_track_waiting_behind_another(core: &AppCore) -> String {
+    let selection = |owner: u64, video: &str| MusicSelection {
+        owner_id: owner,
+        track: crate::youtube::YouTubeTrack {
+            video_id: video.into(),
+            ..history_music_selection().track
+        },
+        ..history_music_selection()
+    };
+    let crate::music::MusicStartResult::Started(first) = core
+        .start_music(
+            selection(42, "aaaaaaaaaaa"),
+            MusicPlaybackMode::Full,
+            1,
+            "1",
+        )
+        .await
+    else {
+        panic!("the first track did not start");
+    };
+    for (owner, video, order) in [(43, "bbbbbbbbbbb", "2"), (44, "ccccccccccc", "3")] {
+        assert!(matches!(
+            core.start_music(selection(owner, video), MusicPlaybackMode::Full, 2, order)
+                .await,
+            crate::music::MusicStartResult::Queued { .. }
+        ));
+    }
+    assert_eq!(
+        core.music.lock().await.toggle_loop(&first.playback_id, 42),
+        Ok(true)
+    );
+    assert!(core.finish_music(&first.playback_id).await);
+    first.playback_id
+}
+
+#[tokio::test]
+async fn a_looped_track_waiting_again_can_be_moved_in_the_queue() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = AppCore::load(directory.path().join("config.json")).unwrap();
+    looped_track_waiting_behind_another(&core).await;
+    let waiting = core.music.lock().await.pending_playback_ids();
+    assert_eq!(waiting.len(), 2);
+    assert!(matches!(
+        core.move_pending_music(&waiting[1], crate::music::MusicQueueDirection::Up)
+            .await,
+        crate::music::MusicQueueMove::Moved { position: 1 }
+    ));
+    assert_eq!(
+        core.music.lock().await.pending_playback_ids(),
+        [waiting[1].clone(), waiting[0].clone()]
+    );
+}

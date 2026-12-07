@@ -150,6 +150,50 @@ test("history starts loading video thumbnails after rendering", () => {
   assert.equal(video.loadCalls, 1);
 });
 
+test("the review list loads the thumbnails of held videos", () => {
+  const video = {
+    dataset: { thumbnailSource: "https://cdn.discordapp.com/held.mp4" },
+    src: "",
+    loadCalls: 0,
+    load() { this.loadCalls += 1; },
+  };
+  const context = vm.createContext({
+    bootstrap: { config: {}, pendingMedia: [] },
+    moderationUi: undefined,
+    moderationListElement: { replaceChildren() {}, querySelectorAll: () => [video] },
+    moderationCountElement: {}, moderationEmptyElement: {}, clearPendingMediaButton: {},
+    historyListElement: { querySelectorAll: () => [] },
+    t: (key) => key,
+  });
+  vm.runInContext(
+    panelSource.slice(panelSource.indexOf("function loadHistoryVideoThumbnails"), panelSource.indexOf("function setMediaThumbnail"))
+      + panelSource.slice(panelSource.indexOf("function renderModeration"), panelSource.indexOf("function populateChannels"))
+      + "\nrenderModeration();",
+    context,
+  );
+  assert.equal(video.src, "https://cdn.discordapp.com/held.mp4");
+  assert.equal(video.loadCalls, 1);
+});
+
+test("a held text shown in the status reloads the review list without opening Moderation", () => {
+  const calls = [];
+  let overviewCount = 0;
+  const context = vm.createContext({
+    lastPendingSignature: undefined,
+    renderModeration: () => calls.push("render"),
+    moderationUi: { pendingTextCount: () => overviewCount, refresh: async () => { calls.push("refresh"); } },
+  });
+  const start = panelSource.indexOf("function syncReviewQueue");
+  vm.runInContext(panelSource.slice(start, panelSource.indexOf("for (const button", start)), context);
+  context.syncReviewQueue({ pendingMedia: [], pendingTextCount: 0 });
+  assert.deepEqual(calls.splice(0), ["render"]);
+  context.syncReviewQueue({ pendingMedia: [], pendingTextCount: 1 });
+  assert.deepEqual(calls.splice(0), ["render", "refresh"]);
+  overviewCount = 1;
+  context.syncReviewQueue({ pendingMedia: [], pendingTextCount: 1 });
+  assert.deepEqual(calls, []);
+});
+
 test("history uses the authenticated cache for video GIF thumbnails", () => {
   const { functions } = createHarness();
   const { item, thumbnail } = createItem();

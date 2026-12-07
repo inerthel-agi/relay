@@ -1171,6 +1171,10 @@ async fn toggle_channel_lock(
     http: &Http,
     guild_id: GuildId,
 ) -> Result<String> {
+    // Two overlapping commands would both lock: the second would save the locked
+    // channel as the permissions to restore.
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _serial = SERIAL.lock().await;
     let config = core.config.read().await.clone();
     if let Some(snapshot) = config.channel_lock.clone() {
         channel_in_guild(http, ChannelId::new(snapshot.channel_id.parse()?), guild_id).await?;
@@ -1281,6 +1285,7 @@ async fn restore_channel_permissions(http: &Http, snapshot: &ChannelLockSnapshot
     let Channel::Guild(channel) = channel_id.to_channel(http).await? else {
         bail!("the locked channel is no longer a server channel");
     };
+    let roles = channel.guild_id.roles(http).await?;
     for saved in &snapshot.overwrites {
         let id = saved.target_id.parse::<u64>()?;
         let kind = match saved.target_kind.as_str() {
@@ -1288,6 +1293,13 @@ async fn restore_channel_permissions(http: &Http, snapshot: &ChannelLockSnapshot
             "role" => PermissionOverwriteType::Role(serenity::all::RoleId::new(id)),
             _ => bail!("the saved channel permission target is invalid"),
         };
+        // A role deleted since the lock has nothing to restore; Discord refuses it,
+        // which would keep the channel locked for good.
+        if let PermissionOverwriteType::Role(role) = kind
+            && !roles.contains_key(&role)
+        {
+            continue;
+        }
         if saved.existed {
             channel
                 .create_permission(
@@ -1426,5 +1438,128 @@ mod input_schema_tests {
             "a changed schema is registered"
         );
         task.abort();
+    }
+}
+
+#[cfg(test)]
+mod channel_lock_tests {
+    use super::*;
+    use axum::{
+        Json, Router,
+        body::Bytes,
+        http::{Method, StatusCode, Uri},
+        response::IntoResponse,
+    };
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    const GUILD: &str = "810000000000000001";
+    const CHANNEL: &str = "810000000000000002";
+    const DELETED_ROLE: &str = "810000000000000003";
+
+    type Overwrites = Arc<Mutex<BTreeMap<String, (String, String)>>>;
+
+    /// A Discord server with one channel whose permission overwrites change with each call.
+    async fn discord(overwrites: Overwrites) -> (Http, tokio::task::JoinHandle<()>) {
+        let router = Router::new().fallback(move |method: Method, uri: Uri, body: Bytes| {
+            let overwrites = overwrites.clone();
+            async move {
+                let path = uri.path().trim_start_matches("/api/v10");
+                if path == format!("/guilds/{GUILD}/roles") {
+                    return Json(json!([{"id":GUILD,"name":"@everyone","color":0,"hoist":false,
+                        "colors":{"primary_color":0,"secondary_color":null,"tertiary_color":null},
+                        "position":0,"permissions":"0","managed":false,"mentionable":false}]))
+                    .into_response();
+                }
+                if path == format!("/channels/{CHANNEL}") {
+                    // Slow enough for two commands to overlap.
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    let list = overwrites.lock().unwrap().iter()
+                        .map(|(id, (allow, deny))| json!({"id":id,"type":0,"allow":allow,"deny":deny}))
+                        .collect::<Vec<_>>();
+                    return Json(json!({"id":CHANNEL,"type":0,"guild_id":GUILD,"name":"relay",
+                        "position":0,"nsfw":false,"permission_overwrites":list}))
+                    .into_response();
+                }
+                let Some(target) = path.strip_prefix(&format!("/channels/{CHANNEL}/permissions/")) else {
+                    return StatusCode::NOT_FOUND.into_response();
+                };
+                if target == DELETED_ROLE {
+                    return (StatusCode::NOT_FOUND, Json(json!({"code":10011,"message":"Unknown Role"})))
+                        .into_response();
+                }
+                if method == Method::DELETE {
+                    overwrites.lock().unwrap().remove(target);
+                } else {
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    let text = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                    overwrites.lock().unwrap().insert(target.to_owned(), (text(&body["allow"]), text(&body["deny"])));
+                }
+                StatusCode::NO_CONTENT.into_response()
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let http = serenity::http::HttpBuilder::new("offline-fixture")
+            .proxy(format!("http://{address}"))
+            .ratelimiter_disabled(true)
+            .build();
+        (http, server)
+    }
+
+    async fn core_with(lock: Option<ChannelLockSnapshot>) -> (tempfile::TempDir, Arc<AppCore>) {
+        let directory = tempfile::tempdir().unwrap();
+        let core = AppCore::load(directory.path().join("config.json")).unwrap();
+        core.update_config(|cfg| {
+            cfg.watched_channel_id = CHANNEL.into();
+            cfg.channel_lock = lock;
+        })
+        .await
+        .unwrap();
+        (directory, core)
+    }
+
+    #[tokio::test]
+    async fn unlock_finishes_when_a_saved_role_was_deleted() {
+        let overwrites = Overwrites::default();
+        let (http, server) = discord(overwrites.clone()).await;
+        let saved = |id: &str, allow: u64| PermissionOverwriteSnapshot {
+            target_id: id.into(),
+            target_kind: "role".into(),
+            allow,
+            deny: 0,
+            existed: true,
+        };
+        let (_directory, core) = core_with(Some(ChannelLockSnapshot {
+            channel_id: CHANNEL.into(),
+            overwrites: vec![saved(GUILD, 0), saved(DELETED_ROLE, 2048)],
+        }))
+        .await;
+        toggle_channel_lock(&core, &http, GuildId::new(GUILD.parse().unwrap()))
+            .await
+            .unwrap();
+        assert!(core.config.read().await.channel_lock.is_none());
+        assert!(overwrites.lock().unwrap().contains_key(GUILD));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn two_overlapping_locks_lock_then_unlock() {
+        let overwrites = Overwrites::default();
+        let (http, server) = discord(overwrites.clone()).await;
+        let (_directory, core) = core_with(None).await;
+        let guild = GuildId::new(GUILD.parse().unwrap());
+        let (first, second) = tokio::join!(
+            toggle_channel_lock(&core, &http, guild),
+            toggle_channel_lock(&core, &http, guild)
+        );
+        first.unwrap();
+        second.unwrap();
+        // The second command found the first lock and undid it.
+        assert!(core.config.read().await.channel_lock.is_none());
+        assert!(overwrites.lock().unwrap().is_empty());
+        server.abort();
     }
 }

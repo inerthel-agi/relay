@@ -64,6 +64,10 @@ pub(crate) async fn streaming_now(port: u16) -> Option<bool> {
 async fn check_live(core: &AppCore) {
     let settings = core.config.read().await.moderation.clone();
     let Some(preset) = settings.live_preset else {
+        // No live preset: nothing watches OBS, so the Moderation page must not say "live".
+        if let Ok(mut runtime) = core.moderation.lock() {
+            runtime.live_streaming = false;
+        }
         if let Some(restore) = settings.live_restore {
             let _ = core
                 .update_config(|config| {
@@ -90,6 +94,8 @@ async fn check_live(core: &AppCore) {
     }
     match (streaming, settings.live_restore.is_some()) {
         (true, false) => {
+            // Logged only when this check changed the settings, not when an edit raced it.
+            let mut changed = false;
             let applied = core
                 .update_config(|config| {
                     if config.moderation.live_preset != Some(preset)
@@ -100,13 +106,15 @@ async fn check_live(core: &AppCore) {
                     }
                     config.moderation.live_restore = Some(presets::capture(config));
                     presets::apply(config, &presets::fields(preset));
+                    changed = true;
                 })
                 .await;
-            if applied.is_ok() {
+            if changed && applied.is_ok() {
                 core.record_moderation(None, LogAction::Held, "live_preset_on", None);
             }
         }
         (false, true) => {
+            let mut changed = false;
             let restored = core
                 .update_config(|config| {
                     if config.moderation.live_preset == Some(preset)
@@ -114,10 +122,11 @@ async fn check_live(core: &AppCore) {
                         && let Some(restore) = config.moderation.live_restore.take()
                     {
                         presets::apply(config, &restore);
+                        changed = true;
                     }
                 })
                 .await;
-            if restored.is_ok() {
+            if changed && restored.is_ok() {
                 core.record_moderation(None, LogAction::Released, "live_preset_off", None);
             }
         }
@@ -163,5 +172,14 @@ mod tests {
             bounded_probe(Duration::from_secs(1), async { Ok(true) }).await,
             Some(true)
         );
+    }
+
+    #[tokio::test]
+    async fn clearing_the_live_preset_turns_the_live_indicator_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let core = crate::state::AppCore::load(directory.path().join("config.json")).unwrap();
+        core.moderation.lock().unwrap().live_streaming = true;
+        check_live(&core).await;
+        assert!(!core.moderation.lock().unwrap().live_streaming);
     }
 }

@@ -401,16 +401,17 @@ fn runtime_supported_blocking(kind: &str, path: &Path) -> bool {
     command
         .arg("--version")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped());
+        .stderr(Stdio::null());
     crate::hidden_process::hide_window(&mut command);
-    let Ok(output) = command.output() else {
+    // `--version` answers at once: a runtime that hangs is killed, not left running.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let Some((status, stdout)) = crate::hidden_process::output_until(command, deadline) else {
         return false;
     };
-    if !output.status.success() {
+    if !status.success() {
         return false;
     }
-    let output = String::from_utf8_lossy(&output.stdout).into_owned();
+    let output = String::from_utf8_lossy(&stdout).into_owned();
     let Some(version) = output.split_whitespace().find(|part| {
         part.trim_start_matches('v')
             .chars()

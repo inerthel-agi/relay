@@ -2067,6 +2067,26 @@ test("the OBS YouTube card uses its own size and anchor, not the media settings"
   assert.equal(widget.cssProperties["--credit-scale"], undefined);
 });
 
+test("the audio card is placed from its settled size and the geometry that scales it", () => {
+  const youtube = createHarness("?secret=private", "youtube");
+  youtube.socket.emit("message", JSON.stringify({
+    type: "config",
+    payload: {
+      mediaObsGeometry: { contentScale: 100, anchor: "topLeft", marginX: 10, marginY: 10 },
+      musicObsGeometry: { contentScale: 200, anchor: "bottomRight", marginX: 0, marginY: 0 },
+    },
+  }));
+  const card = youtube.elements["#audio-card"];
+  card.offsetWidth = 200;
+  card.offsetHeight = 60;
+  // Mid-transition the transform is still at 98.5% and the box reads smaller.
+  card.rect = { left: 0, top: 0, right: 394, bottom: 118.2, width: 394, height: 118.2 };
+  vm.runInContext("positionAudioCard()", youtube.context);
+  // 640x360 page, card 400x120 once settled, anchored bottom right by the /youtube setting.
+  assert.equal(card.style.left, "240px");
+  assert.equal(card.style.top, "240px");
+});
+
 test("a stalled YouTube API releases the stage and the next track can retry", async () => {
   const page = createHarness("?secret=private", "youtube");
   const { document, window } = page.context;
@@ -2199,6 +2219,34 @@ test("a port probe that keeps failing backs off up to 10 s", () => {
     retry();
   }
   assert.deepEqual(retries, [1000, 2000, 4000, 8000, 10000, 10000]);
+});
+
+test("a frame of a combined source moves its parent to the new port, not itself", () => {
+  const sockets = [];
+  class ProbeSocket {
+    constructor() { this.listeners = {}; sockets.push(this); }
+    addEventListener(type, listener) { this.listeners[type] = listener; }
+    close() {}
+  }
+  const place = (href) => ({ href, host: "127.0.0.1:4590", hostname: "127.0.0.1", replaced: "", replace(url) { this.replaced = url; } });
+  const top = { location: place("http://127.0.0.1:4590/obs-visual?secret=private") };
+  const frame = { location: place("http://127.0.0.1:4590/medias"), top, setTimeout: () => 1, clearTimeout() {} };
+  const context = vm.createContext({ window: frame, document: { querySelector: () => null }, WebSocket: ProbeSocket, URL, Math });
+  vm.runInContext(fs.readFileSync(__dirname + "/../outputs/connection.js", "utf8") + ";this.RelayConnection = RelayConnection;", context);
+
+  context.RelayConnection.moveToPort(4600, (host) => `ws://${host}/ws`);
+  sockets[0].listeners.open();
+  assert.equal(top.location.replaced, "http://127.0.0.1:4600/obs-visual?secret=private");
+  assert.equal(frame.location.replaced, "");
+
+  // A parent on another origin cannot be read: the frame moves alone, as before.
+  const foreign = { get location() { throw new Error("cross-origin"); } };
+  const alone = { location: place("http://127.0.0.1:4590/medias"), top: foreign, setTimeout: () => 1, clearTimeout() {} };
+  const other = vm.createContext({ window: alone, document: { querySelector: () => null }, WebSocket: ProbeSocket, URL, Math });
+  vm.runInContext(fs.readFileSync(__dirname + "/../outputs/connection.js", "utf8") + ";this.RelayConnection = RelayConnection;", other);
+  other.RelayConnection.moveToPort(4600, (host) => `ws://${host}/ws`);
+  sockets[1].listeners.open();
+  assert.equal(alone.location.replaced, "http://127.0.0.1:4600/medias");
 });
 
 test("a message that is valid JSON but not an object is ignored", () => {
@@ -2341,4 +2389,17 @@ test("the Windows widget shows stickers at once, one after another, and OBS page
 
   const css = require("./test-source.cjs").styles();
   assert.match(css, /\.overlay:has\(\.is-visible\) ~ \.widget-sticker\s*\{[^}]*width:\s*30%/);
+});
+
+test("clearing while a media waits for its grant releases the media place", () => {
+  const harness = createHarness("?secret=private", "all", false);
+  const claims = () => harness.socket.sent.filter((message) => message.type === "stageClock").map((message) => message.payload.busy);
+  harness.socket.emit("message", JSON.stringify({
+    type: "media",
+    payload: { kind: "image", url: "https://cdn.discordapp.com/a.png", filename: "a.png", messageId: "1", author: { username: "user" } },
+  }));
+  assert.deepEqual(claims(), [true]);
+  harness.socket.emit("message", JSON.stringify({ type: "clear" }));
+  assert.deepEqual(claims(), [true, false]);
+  assert.equal(vm.runInContext("mediaStageClaimPending", harness.context), false);
 });

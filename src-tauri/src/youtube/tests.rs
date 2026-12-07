@@ -158,6 +158,16 @@ fn repeated_searches_reuse_cached_results_until_they_expire() {
     // A query of symbols only keeps its own key.
     assert_eq!(SearchCache::key(" ?!  ?! "), "?! ?!");
     assert_ne!(SearchCache::key("!!!"), SearchCache::key("???"));
+    // Symbols that change what YouTube finds keep their own answer.
+    assert_ne!(
+        SearchCache::key("C++ tutorial"),
+        SearchCache::key("C tutorial")
+    );
+    assert_ne!(
+        SearchCache::key("C# tutorial"),
+        SearchCache::key("C tutorial")
+    );
+    assert_eq!(SearchCache::key("Rock & Roll!"), "rock & roll");
     cache.insert(
         SearchCache::key("red velvet psycho"),
         vec![track("a")],

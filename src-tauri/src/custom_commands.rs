@@ -628,9 +628,18 @@ pub struct CustomCommandResponse {
     pub content: String,
     pub ephemeral: bool,
     pub components: Vec<CreateActionRow>,
+    /// Discord already shows "thinking" (ephemeral): edit that answer instead of sending one.
+    pub deferred: bool,
 }
 
 impl CustomCommandResponse {
+    pub fn into_edit(self) -> EditInteractionResponse {
+        EditInteractionResponse::new()
+            .content(self.content)
+            .allowed_mentions(CreateAllowedMentions::new())
+            .components(self.components)
+    }
+
     pub fn into_message(self) -> CreateInteractionResponseMessage {
         CreateInteractionResponseMessage::new()
             .content(self.content)
@@ -644,6 +653,7 @@ impl CustomCommandResponse {
             content: content.into(),
             ephemeral: true,
             components: Vec::new(),
+            deferred: false,
         }
     }
 }
@@ -701,6 +711,7 @@ pub async fn handle_custom_command(
             content: text.clone(),
             ephemeral: *ephemeral,
             components: Vec::new(),
+            deferred: false,
         });
     }
     debug_assert!(definition.action.requires_confirmation());
@@ -712,10 +723,16 @@ pub async fn handle_custom_command(
             return Some(CustomCommandResponse::error(message));
         }
     };
+    // The checks below can call Discord three times, and Discord fails an
+    // interaction not answered within 3 s: answer "thinking" first.
+    let deferred = command.defer_ephemeral(&context.http).await.is_ok();
     if let Err(message) = validate_prepared_action(context, member, command.user.id, &action).await
     {
         log_custom_outcome(&definition, "DENIED");
-        return Some(CustomCommandResponse::error(message));
+        return Some(CustomCommandResponse {
+            deferred,
+            ..CustomCommandResponse::error(message)
+        });
     }
 
     let pending = PendingConfirmation {
@@ -755,6 +772,7 @@ pub async fn handle_custom_command(
                 .label("Cancel")
                 .style(ButtonStyle::Secondary),
         ])],
+        deferred,
     })
 }
 

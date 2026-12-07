@@ -173,8 +173,10 @@ pub fn ffmpeg_has_whisper() -> bool {
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     crate::hidden_process::hide_window(&mut command);
-    command.output().is_ok_and(|output| {
-        String::from_utf8_lossy(&output.stdout)
+    // `-filters` answers at once: an install that hangs is killed, not left running.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    crate::hidden_process::output_until(command, deadline).is_some_and(|(_, stdout)| {
+        String::from_utf8_lossy(&stdout)
             .lines()
             .any(|line| line.split_whitespace().nth(1) == Some("whisper"))
     })
@@ -413,15 +415,13 @@ fn count_frames(input_path: &Path, deadline: Instant) -> Option<usize> {
             "pipe:1",
             "-nostats",
         ])
-        .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = command.spawn().ok()?;
-    wait_until(&mut child, deadline).ok()?;
-    let output = child.wait_with_output().ok()?;
-    output
-        .status
+    // The progress report is read while FFmpeg runs: on a long video it fills
+    // the pipe, and FFmpeg would wait for a reader until the deadline.
+    let (status, progress) = crate::hidden_process::output_until(command, deadline)?;
+    status
         .success()
-        .then(|| parse_frame_count(&String::from_utf8_lossy(&output.stdout)))
+        .then(|| parse_frame_count(&String::from_utf8_lossy(&progress)))
         .flatten()
 }
 

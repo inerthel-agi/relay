@@ -83,6 +83,16 @@ impl MemberMediaLimits {
         }
         Ok(work)
     }
+
+    /// A post the moderation gate refused is never shown: it gives back its
+    /// place and the member's delay it started.
+    pub(super) fn release(&mut self, message: u64) {
+        if let Some(post) = self.posts.remove(&message)
+            && self.last.get(&post.member) == Some(&post.at)
+        {
+            self.last.remove(&post.member);
+        }
+    }
 }
 
 fn applies(config: &AppConfig, member: u64, roles: &[String], staff: bool) -> bool {
@@ -107,7 +117,9 @@ pub(super) async fn admit_visual_post(
     staff: bool,
 ) -> Result<Option<Arc<()>>, ()> {
     let member = msg.author.id.get();
-    if !applies(config, member, roles, staff)
+    // Panic drops what becomes ready: such a post must not start the member's delay.
+    if core.outputs_paused()
+        || !applies(config, member, roles, staff)
         || core
             .moderation_verdict(&msg.id.to_string())
             .is_some_and(|v| v.trusted)
@@ -123,7 +135,7 @@ pub(super) async fn admit_visual_post(
         .count()
         + message_gifs(&msg.content, &msg.embeds)
             .len()
-            .max(usize::from(has_gif_link(&msg.content)));
+            .max(gif_links(&msg.content).count());
     if units == 0 {
         return Ok(None);
     }

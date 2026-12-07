@@ -242,15 +242,8 @@ impl Runtime {
         self.latest.send_replace(Some(snapshot));
         Some(rx)
     }
-    pub fn vote(
-        &self,
-        id: &str,
-        index: usize,
-        user: u64,
-        channel: u64,
-        message: u64,
-        now: u64,
-    ) -> bool {
+    /// Only the timer closes the votes (`finish`): the wall clock can step.
+    pub fn vote(&self, id: &str, index: usize, user: u64, channel: u64, message: u64) -> bool {
         let mut state = self.lock();
         let Some(poll) = state.active.as_mut() else {
             return false;
@@ -259,7 +252,6 @@ impl Runtime {
             || poll.message != message
             || poll.snapshot.id != id
             || poll.snapshot.finished
-            || now >= poll.snapshot.ends_at
             || index >= poll.snapshot.answers.len()
         {
             return false;
@@ -417,15 +409,15 @@ mod tests {
         let opened = Snapshot::new("id".into(), &draft(), 1000);
         let _stop = runtime.activate(0, opened.clone(), 7, 9).unwrap();
         assert_eq!(runtime.generation_if_free(), Err("pollBusy"));
-        assert!(!runtime.vote("x", 0, 123, 7, 9, 1001));
-        assert!(!runtime.vote("id", 0, 123, 8, 9, 1001));
-        assert!(!runtime.vote("id", 0, 123, 7, 10, 1001));
-        assert!(!runtime.vote("id", 8, 123, 7, 9, 1001));
+        assert!(!runtime.vote("x", 0, 123, 7, 9));
+        assert!(!runtime.vote("id", 0, 123, 8, 9));
+        assert!(!runtime.vote("id", 0, 123, 7, 10));
+        assert!(!runtime.vote("id", 8, 123, 7, 9));
         for (voter, index) in [(123, 0), (123, 0), (123, 1), (234, 0)] {
-            assert!(runtime.vote("id", index, voter, 7, 9, 1002));
+            assert!(runtime.vote("id", index, voter, 7, 9));
         }
-        assert!(!runtime.vote("id", 2, 345, 7, 9, opened.ends_at));
         let done = runtime.finish("id").unwrap();
+        assert!(!runtime.vote("id", 0, 345, 7, 9));
         assert_eq!(done.winners(), ["A", "B"]);
         assert_eq!(done.total_votes, 2);
         let public = serde_json::to_string(&done).unwrap();

@@ -209,6 +209,10 @@ pub(super) async fn submit_embedded_gifs(
         &[crate::moderation::Lane::Media],
         &config,
     ) {
+        core.member_media_limits
+            .lock()
+            .await
+            .release(message.id.get());
         return false;
     }
     let notifies = config

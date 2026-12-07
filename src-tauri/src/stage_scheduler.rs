@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::sync::{Mutex, broadcast, watch};
 
@@ -29,7 +30,7 @@ pub struct SoftPauseState {
     pub waiting: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeferredKind {
     Reaction,
     Featured,
@@ -249,11 +250,15 @@ impl SchedulerState {
             + usize::from(self.starting_deferred.is_some())
     }
 
+    /// A demoted entry has no key until its check ends: it no longer keeps
+    /// the items held after it waiting.
     fn first_held(&self) -> Option<(&StageTicket, &TicketEntry)> {
         self.entries
             .iter()
             .filter(|(_, entry)| {
-                entry.soft_order.is_some() && !(self.messages_pinned && is_text(entry.lane))
+                entry.soft_order.is_some()
+                    && entry.key.is_some()
+                    && !(self.messages_pinned && is_text(entry.lane))
             })
             .min_by_key(|(_, entry)| entry.soft_order)
     }
@@ -592,6 +597,9 @@ impl StageScheduler {
             let mut state = self.inner.state.lock().await;
             let soft_buffered = state.soft_paused;
             if soft_buffered && state.waiting_count() >= SOFT_QUEUE_LIMIT {
+                crate::app_log::warn(format_args!(
+                    "Stage: soft-pause buffer full ({SOFT_QUEUE_LIMIT}), a {lane:?} output was dropped."
+                ));
                 return WaitingTicket {
                     ticket: StageTicket(0),
                     scheduler: self.clone(),
@@ -1264,9 +1272,17 @@ impl StageScheduler {
                     state.starting_deferred = Some((kind, order));
                     self.update_up_next(&state);
                     let scheduler = self.clone();
+                    let limit = self.inner.ready_timeout;
                     // A stage caller may already hold the reaction or pin lock needed by this start.
                     tokio::spawn(async move {
-                        start.await;
+                        // A start that panics or never ends would stop the stage for ever.
+                        let start = std::panic::AssertUnwindSafe(start).catch_unwind();
+                        if !matches!(tokio::time::timeout(limit, start).await, Ok(Ok(()))) {
+                            crate::app_log::warn(format_args!(
+                                "Stage: a waiting {kind:?} start failed or took over {} s, dropped.",
+                                limit.as_secs()
+                            ));
+                        }
                         let mut state = scheduler.inner.state.lock().await;
                         if state.starting_deferred == Some((kind, order)) {
                             state.starting_deferred = None;

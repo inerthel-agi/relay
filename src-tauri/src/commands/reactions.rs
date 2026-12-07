@@ -67,7 +67,6 @@ pub async fn save_reactions(
     mut settings: ReactionSettings,
 ) -> Result<SaveReactionsResult, String> {
     let _schema_sync = core.custom_command_sync.lock().await;
-    let mut reaction_runtime = core.reactions.lock().await;
     let previous = core.config.read().await.clone();
     let normalized = reaction_protection::normalize(
         &settings.protected_message_id,
@@ -150,6 +149,9 @@ pub async fn save_reactions(
         return Err("Unable to save reaction settings.".into());
     }
 
+    // Taken only now: Panic, Skip and `/relay reaction` need this lock, and the
+    // Discord calls above can take seconds.
+    let mut reaction_runtime = core.reactions.lock().await;
     reaction_runtime.retain_pending(&settings);
     if active_reaction_must_stop(&reaction_runtime, &settings) {
         reaction_runtime.clear_pending();

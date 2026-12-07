@@ -234,7 +234,8 @@ fn other_with(keys: &impl Keys, owned: &[Key]) -> Option<bool> {
         }
     }
     // A boolean safety check only when a modifier is involved. No key history is retained.
-    for vk in 1..=254u8 {
+    // From 3: the streamer's held left or right mouse button (aim, fire) is play, not a key.
+    for vk in 3..=254u8 {
         if !exempt[..len].contains(&vk) && keys.pressed(vk)? {
             return Some(true);
         }
@@ -904,6 +905,22 @@ mod tests {
                 Some(false)
             );
         }
+    }
+
+    #[test]
+    fn a_held_left_or_right_mouse_button_does_not_refuse_a_modifier_effect() {
+        let mut layout = Layout::us();
+        for button in [0x01, 0x02] {
+            layout.pressed = vec![button];
+            assert_eq!(other_with(&layout, &[Key::Shift]), Some(false));
+            assert_eq!(
+                state_allows(&layout, &[Input::Down(Key::Shift)], &[Key::Shift]),
+                Some(true)
+            );
+        }
+        // Every other held key or button still refuses.
+        layout.pressed = vec![0x04];
+        assert_eq!(other_with(&layout, &[Key::Shift]), Some(true));
     }
 
     #[test]

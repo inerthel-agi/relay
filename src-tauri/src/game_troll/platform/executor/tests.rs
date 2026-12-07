@@ -1040,7 +1040,7 @@ async fn a_rust_panic_with_an_outstanding_key_unwinds_through_cleanup() {
 }
 
 #[tokio::test]
-async fn a_delivered_tap_with_post_send_focus_loss_neither_charges_nor_announces() {
+async fn a_delivered_tap_with_post_send_focus_loss_charges_but_does_not_announce() {
     use crate::{
         game_troll::{
             Actor, Choice, Error,
@@ -1146,6 +1146,18 @@ async fn a_delivered_tap_with_post_send_focus_loss_neither_charges_nor_announces
     );
     assert!(output.try_recv().is_err());
     *r.device.target.lock().unwrap() = Some(actual);
+    // The tap reached the game: the member cannot send it again at once.
+    assert!(matches!(
+        crate::game_troll::trigger(
+            &core,
+            actor(),
+            Some(Choice::Named(Kind::Jump)),
+            core.game_troll.received()
+        )
+        .await,
+        Err(Error::Cooldown(_))
+    ));
+    core.game_troll.lock().ledger = Default::default();
     crate::game_troll::trigger(
         &core,
         actor(),

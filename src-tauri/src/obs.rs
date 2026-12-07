@@ -9,7 +9,10 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{
+    net::TcpStream,
+    time::{Instant, timeout, timeout_at},
+};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Message, protocol::frame::coding::CloseCode},
@@ -122,15 +125,24 @@ impl ObsClient {
     }
 
     async fn send(&mut self, value: Value) -> Result<()> {
-        self.socket
-            .send(Message::text(value.to_string()))
-            .await
-            .map_err(|_| anyhow!("The connection to OBS was lost."))
+        timeout(
+            STEP_TIMEOUT,
+            self.socket.send(Message::text(value.to_string())),
+        )
+        .await
+        .map_err(|_| anyhow!("OBS did not answer in time."))?
+        .map_err(|_| anyhow!("The connection to OBS was lost."))
     }
 
     async fn receive_op(&mut self, op: u64) -> Result<Value> {
+        self.receive_until(op, Instant::now() + STEP_TIMEOUT).await
+    }
+
+    /// One deadline for the whole wait: frames that are not the answer do not
+    /// extend it, or a talkative OBS could hold the panel for ever.
+    async fn receive_until(&mut self, op: u64, deadline: Instant) -> Result<Value> {
         loop {
-            let message = timeout(STEP_TIMEOUT, self.socket.next())
+            let message = timeout_at(deadline, self.socket.next())
                 .await
                 .map_err(|_| anyhow!("OBS did not answer in time."))?
                 .ok_or_else(|| anyhow!("The connection to OBS was lost."))?
@@ -163,8 +175,9 @@ impl ObsClient {
             "d": { "requestType": request_type, "requestId": id, "requestData": data },
         }))
         .await?;
+        let deadline = Instant::now() + STEP_TIMEOUT;
         loop {
-            let response = self.receive_op(7).await?;
+            let response = self.receive_until(7, deadline).await?;
             if response["requestId"].as_str() != Some(id.as_str()) {
                 continue;
             }
@@ -429,6 +442,28 @@ mod protocol_tests {
     const PASSWORD: &str = "relay-test-password";
     const SALT: &str = "salt-value";
     const CHALLENGE: &str = "challenge-value";
+
+    #[tokio::test]
+    async fn frames_that_are_not_the_answer_do_not_extend_the_wait() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_async(stream).await.unwrap();
+            // Never says hello: an event every half second, for ever.
+            let event = json!({ "op": 5, "d": {} }).to_string();
+            while socket.send(Message::text(event.clone())).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
+        let connect = ObsClient::connect(port, None);
+        let ended = timeout(STEP_TIMEOUT + Duration::from_secs(2), connect).await;
+        let error = ended.expect("the wait never ended").err().unwrap();
+        assert!(
+            error.to_string().contains("did not answer in time"),
+            "{error}"
+        );
+    }
 
     /// Minimal obs-websocket 5 server: password check, scene list, inputs.
     async fn fake_obs(existing_inputs: Vec<&'static str>) -> (u16, Arc<Mutex<Vec<String>>>) {

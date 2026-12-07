@@ -170,7 +170,7 @@ pub struct AiGate {
     paused_until: u64,
     /// A refused key or a reached spend limit stops that provider until the
     /// user saves a key again or a manual test succeeds.
-    stopped: Option<(AiProvider, AiError)>,
+    stopped: HashMap<AiProvider, AiError>,
 }
 
 impl AiGate {
@@ -214,10 +214,8 @@ impl AiGate {
             self.calls.pop_front();
         }
         if !manual {
-            if let Some((stopped_provider, error)) = self.stopped
-                && stopped_provider == provider
-            {
-                return Err(error);
+            if let Some(error) = self.stopped.get(&provider) {
+                return Err(*error);
             }
             if now < self.paused_until {
                 return Err(AiError::Paused);
@@ -258,10 +256,11 @@ impl AiGate {
             Ok(_) => {
                 self.failures = 0;
                 self.paused_until = 0;
-                self.stopped = None;
+                // Only this provider works again: the other one keeps its stop.
+                self.stopped.remove(&provider);
             }
             Err(error @ (AiError::KeyRefused | AiError::SpendLimit)) => {
-                self.stopped = Some((provider, *error));
+                self.stopped.insert(provider, *error);
             }
             Err(error) if error.transient() => {
                 self.failures += 1;
@@ -277,10 +276,8 @@ impl AiGate {
     /// Whether the circuit breaker lets a request to `provider` go now. For the
     /// free image filter: it obeys a pause or a refused key, not the paid caps.
     pub fn available(&self, provider: AiProvider, now: u64) -> Result<(), AiError> {
-        if let Some((stopped_provider, error)) = self.stopped
-            && stopped_provider == provider
-        {
-            return Err(error);
+        if let Some(error) = self.stopped.get(&provider) {
+            return Err(*error);
         }
         if now < self.paused_until {
             return Err(AiError::Paused);
@@ -292,7 +289,7 @@ impl AiGate {
     pub fn reset(&mut self) {
         self.failures = 0;
         self.paused_until = 0;
-        self.stopped = None;
+        self.stopped.clear();
     }
 }
 

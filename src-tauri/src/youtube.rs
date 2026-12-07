@@ -119,8 +119,9 @@ impl SearchCache {
     /// Same words, case, spacing and punctuation ignored: "Artist - Title"
     /// and "artist title" share one answer.
     fn key(query: &str) -> String {
+        // `C++`, `C#` and `C` find different videos: those symbols stay in the key.
         let words = query
-            .split(|character: char| !character.is_alphanumeric())
+            .split(|character: char| !character.is_alphanumeric() && !"+#$%&".contains(character))
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>();
         // A query of symbols only keeps its own key instead of sharing an empty one.

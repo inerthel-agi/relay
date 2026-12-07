@@ -467,7 +467,7 @@ test("held media show a translated reason, with the scan's risk level when there
     moderationUi: undefined, moderationListElement: { replaceChildren() {}, append() {} },
     moderationCountElement: {}, moderationEmptyElement: {}, clearPendingMediaButton: {},
     moderationItemTemplate: { content: { cloneNode: () => item } },
-    setMediaThumbnail() {}, t, locale: "en", queueReasonLabel,
+    setMediaThumbnail() {}, loadHistoryVideoThumbnails() {}, t, locale: "en", queueReasonLabel,
   });
   const render = panelSource.slice(panelSource.indexOf("function renderModeration"), panelSource.indexOf("function populateChannels"));
   vm.runInContext(`${render}\nrenderModeration();`, context);
@@ -633,6 +633,7 @@ test("polling keeps Reject all disabled until the answer arrives", async () => {
     t, clearPendingMediaButton: button, bootstrap: { pendingMedia: [] },
     moderationItemTemplate: {}, moderationUi: { pendingTextCount: () => 1, renderTexts() {} },
     moderationListElement: { replaceChildren() {} }, moderationCountElement: {}, moderationEmptyElement: {},
+    loadHistoryVideoThumbnails() {},
     confirmInline: () => new Promise((resolve) => { answer = resolve; }),
   });
   vm.runInContext(panel.slice(panel.indexOf("function renderModeration"), panel.indexOf("function populateChannels"))

@@ -1031,9 +1031,12 @@ function clearMediaTextPlacement() {
 
 function positionAudioCard() {
   if (!audioCardElement.style) return;
-  const geometry = isWidgetWindow ? config.mediaWidgetGeometry : config.mediaObsGeometry;
-  const bounds = audioCardElement.getBoundingClientRect();
-  const placement = RelayLayout.position(bounds.width, bounds.height, window.innerWidth, window.innerHeight, geometry);
+  // The same geometry that sets --content-scale; the transform is often mid-transition
+  // here, so the size is the layout box times the settled scale.
+  const geometry = outputGeometry();
+  const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--content-scale")) || 1;
+  const placement = RelayLayout.position(audioCardElement.offsetWidth * scale, audioCardElement.offsetHeight * scale,
+    window.innerWidth, window.innerHeight, geometry);
   audioCardElement.style.left = placement ? placement.left + "px" : "";
   audioCardElement.style.right = placement ? "auto" : "";
   audioCardElement.style.top = placement ? placement.top + "px" : "";
@@ -1173,10 +1176,14 @@ function fitVisualToViewport(element, width, height, insetPx = 0) {
 const isMusicObsOutput = !isWidgetWindow
   && (relayMode === "youtube" || (isPreview && widgetParameters.get("sample") === "music"));
 
-function applyOutputGeometry() {
-  const geometry = isWidgetWindow
+function outputGeometry() {
+  return isWidgetWindow
     ? config.mediaWidgetGeometry
     : isMusicObsOutput ? config.musicObsGeometry : config.mediaObsGeometry;
+}
+
+function applyOutputGeometry() {
+  const geometry = outputGeometry();
   const crop = (value) => Math.min(40, Math.max(0, Number(value) || 0));
   // Widget: never zoom past 100% — that was cropping images at the edges.
   let scale = Math.min(400, Math.max(50, Number(geometry?.contentScale) || 100));
@@ -1618,6 +1625,8 @@ function clearOverlay() {
   finishCurrentMedia();
   waitingForOutputLease = false;
   releaseOutputLease();
+  // Nothing is left to show: a claim still waiting for its grant is void.
+  mediaStageClaimPending = false;
   syncMediaStageBusy();
 }
 

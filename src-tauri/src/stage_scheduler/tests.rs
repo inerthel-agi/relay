@@ -1150,3 +1150,53 @@ async fn a_media_ready_during_music_is_logged_behind_music() {
         "{delay}"
     );
 }
+
+#[tokio::test]
+async fn a_waiting_start_that_panics_or_hangs_does_not_stop_the_stage() {
+    for hangs in [false, true] {
+        let (tx, mut rx) = broadcast::channel(16);
+        let stage =
+            StageScheduler::with_timeouts(tx, Duration::from_millis(50), Duration::from_millis(50));
+        stage.set_soft_paused(true).await.unwrap();
+        stage
+            .start_or_defer(
+                DeferredKind::Reaction,
+                25,
+                None,
+                false,
+                move |_| {
+                    Box::pin(async move {
+                        if hangs {
+                            std::future::pending::<()>().await;
+                        }
+                        panic!("the start failed");
+                    })
+                },
+                || panic!("a paused item started"),
+            )
+            .await
+            .unwrap();
+        stage.set_soft_paused(false).await.unwrap();
+        stage.enqueue(media(1, "1"), StageLane::Media).await;
+        let shown = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
+        assert!(
+            matches!(shown, Ok(Ok(RelayEvent::Media(_)))),
+            "hangs: {hangs}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_held_item_whose_check_is_slow_does_not_keep_the_others_waiting() {
+    let (tx, mut rx) = broadcast::channel(16);
+    // Demoted after 100 ms, abandoned after 1.5 s.
+    let stage =
+        StageScheduler::with_timeouts(tx, Duration::from_millis(100), Duration::from_millis(100));
+    stage.set_soft_paused(true).await.unwrap();
+    let _slow = stage.reserve(10, "10", 0, StageLane::Media).await;
+    let image = stage.reserve(20, "20", 0, StageLane::Media).await;
+    stage.ready(image, media(20, "20")).await;
+    stage.set_soft_paused(false).await.unwrap();
+    let shown = tokio::time::timeout(Duration::from_millis(700), rx.recv()).await;
+    assert!(matches!(shown, Ok(Ok(RelayEvent::Media(item))) if item.message_id == "20"));
+}

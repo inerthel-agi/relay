@@ -75,6 +75,12 @@ impl AppCore {
         // request for the same member or video.
         let history_selection = selection.clone();
         let mut music = self.music.lock().await;
+        // Panic empties the queue under this lock: a start that passed its own
+        // check just before would otherwise leave a track that never plays.
+        // shortcut: the member reads "queue full", add a result if that confuses.
+        if self.outputs_paused() {
+            return crate::music::MusicStartResult::QueueFull;
+        }
         let ticket = self
             .register_stage_output(order_timestamp, order_id, 300, StageLane::Music)
             .await;
@@ -131,6 +137,9 @@ impl AppCore {
     ) -> Result<crate::music::MusicStartResult, crate::music::CustomRangeError> {
         let history_selection = selection.clone();
         let mut music = self.music.lock().await;
+        if self.outputs_paused() {
+            return Ok(crate::music::MusicStartResult::QueueFull);
+        }
         let ticket = self
             .register_stage_output(order_timestamp, order_id, 300, StageLane::Music)
             .await;
@@ -465,6 +474,22 @@ impl AppCore {
                 return false;
             };
             let next = music.promote_next();
+            // A repeat waiting behind other tracks is the last of the queue. Like any
+            // queued track it needs a stage place, or every move of the queue fails.
+            if let Some(waiting) = repeated
+                .then(|| music.pending_playback_ids().pop())
+                .flatten()
+            {
+                let ticket = self
+                    .register_stage_output(crate::clock::now_ms(), &waiting, 300, StageLane::Music)
+                    .await;
+                if ticket.0 != 0 {
+                    self.music_stage_tickets
+                        .lock()
+                        .await
+                        .insert(waiting, ticket);
+                }
+            }
             (stopped, repeated, next)
         };
         if !repeated {
