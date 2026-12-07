@@ -138,3 +138,11 @@ fn an_anchored_media_widget_goes_to_that_corner_of_its_screen() {
     );
     assert_eq!(wide, Some(PhysicalPosition::new(2560, 0)));
 }
+
+#[test]
+fn the_position_of_a_minimized_widget_is_not_saved() {
+    let mut config = crate::config::AppConfig::default();
+    write_position(&mut config, PhysicalPosition::new(-1920, 72));
+    write_position(&mut config, PhysicalPosition::new(-32000, -32000));
+    assert_eq!((config.widget_x, config.widget_y), (Some(-1920), Some(72)));
+}

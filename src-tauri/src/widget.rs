@@ -514,7 +514,16 @@ pub(crate) fn follow_move(window: &WebviewWindow, position: PhysicalPosition<i32
     }
 }
 
+/// Windows parks a minimized window at -32000, -32000: the user did not choose
+/// that place, and saving it would reopen the widget off every screen.
+pub(crate) fn parked(position: PhysicalPosition<i32>) -> bool {
+    position.x <= -32000 && position.y <= -32000
+}
+
 fn write_position(config: &mut crate::config::AppConfig, position: PhysicalPosition<i32>) {
+    if parked(position) {
+        return;
+    }
     config.widget_x = Some(position.x);
     config.widget_y = Some(position.y);
 }

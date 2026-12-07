@@ -404,3 +404,14 @@ fn width_only_panel_edit_preserves_the_bottom_docked_home_while_a_card_is_lifted
     fit.expect_move(resized, shown);
     assert_eq!(fit.owner_position(shown), resized);
 }
+
+#[test]
+fn the_position_of_a_minimized_notification_widget_is_not_saved() {
+    let mut config = AppConfig::default();
+    write_position(&mut config, PhysicalPosition::new(2100, 12));
+    write_position(&mut config, PhysicalPosition::new(-32000, -32000));
+    assert_eq!(
+        (config.notification_widget_x, config.notification_widget_y),
+        (Some(2100), Some(12))
+    );
+}

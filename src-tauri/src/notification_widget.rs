@@ -250,6 +250,9 @@ fn saved_position(config: &crate::config::AppConfig) -> Option<(i32, i32)> {
 }
 
 fn write_position(config: &mut crate::config::AppConfig, position: PhysicalPosition<i32>) {
+    if crate::widget::parked(position) {
+        return;
+    }
     config.notification_widget_x = Some(position.x);
     config.notification_widget_y = Some(position.y);
 }
