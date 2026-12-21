@@ -623,13 +623,19 @@ impl ModerationRuntime {
     }
 
     fn duplicate(&self, keys: &[String], now: u64, settings: &ModerationSettings) -> bool {
+        // A provider URL still identifies the same GIF when only its preview is available.
+        fn identity(key: &str) -> &str {
+            key.strip_prefix("l:")
+                .or_else(|| key.strip_prefix("e:"))
+                .unwrap_or(key)
+        }
         let window_ms = u64::from(settings.duplicate_window_seconds) * 1_000;
         settings.block_duplicates
             && !keys.is_empty()
             && keys.iter().all(|key| {
-                self.recent_media
-                    .iter()
-                    .any(|(recent, at)| recent == key && now.saturating_sub(*at) < window_ms)
+                self.recent_media.iter().any(|(recent, at)| {
+                    identity(recent) == identity(key) && now.saturating_sub(*at) < window_ms
+                })
             })
     }
 

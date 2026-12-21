@@ -532,23 +532,22 @@ pub(super) fn moderation_gate(
             .iter()
             .map(|sticker| format!("s:{}", sticker.id)),
     );
-    // Only the embeds shown as a GIF: a link preview is not media.
-    media_keys.extend(message.embeds.iter().filter_map(|embed| {
-        let gif = embedded_gif(embed)?;
-        Some(format!("e:{}", embed.url.as_deref().unwrap_or(&gif.url)))
-    }));
-    // A GIF link has no embed yet when the message arrives: the link itself
-    // is the key, or the duplicate rule would never see it.
-    for link in gif_links(&message.content) {
-        let key = format!("e:{link}");
-        if !media_keys.contains(&key) {
-            media_keys.push(key);
+    // An authored link and its Discord preview represent one media item.
+    media_keys.extend(gif_links(&message.content).map(|link| format!("l:{link}")));
+    for embed in &message.embeds {
+        if let Some(gif) = embedded_gif(embed) {
+            let url = embed.url.as_deref().unwrap_or(&gif.url);
+            if !media_keys.contains(&format!("l:{url}")) {
+                media_keys.push(format!("e:{url}"));
+            }
         }
     }
+    media_keys.sort_unstable();
+    media_keys.dedup();
     let mention_count = message.mentions.len()
         + message.mention_roles.len()
         + if message.mention_everyone { 10 } else { 0 };
-    let input = GateInput {
+    let mut input = GateInput {
         lane: lanes.first().copied().unwrap_or(Lane::Media),
         user_id: message.author.id.get(),
         role_ids,
@@ -584,14 +583,22 @@ pub(super) fn moderation_gate(
             return true;
         }
         if lanes.contains(&Lane::Media) && verdict.lanes.contains(&Lane::Media) {
-            let new_keys = input
+            input.media_keys.retain(|key| {
+                // A preview-only update may omit the typed link that paid for it.
+                !verdict.media_keys.contains(key)
+                    && !key
+                        .strip_prefix("e:")
+                        .is_some_and(|url| verdict.media_keys.contains(&format!("l:{url}")))
+            });
+            if input
                 .media_keys
                 .iter()
-                .filter(|key| !verdict.media_keys.contains(key))
-                .cloned()
-                .collect::<Vec<_>>();
-            if !new_keys.is_empty() {
-                if !runtime.admit_late_keys(&new_keys, input.now_ms, &config.moderation) {
+                .any(|key| key.starts_with("l:") || key.starts_with("a:"))
+            {
+                // Recheck the media lane once for the added links and uploads.
+                unchecked.push(Lane::Media);
+            } else if !input.media_keys.is_empty() {
+                if !runtime.admit_late_keys(&input.media_keys, input.now_ms, &config.moderation) {
                     drop(runtime);
                     core.record_moderation(
                         Some(Lane::Media),
@@ -601,7 +608,7 @@ pub(super) fn moderation_gate(
                     );
                     return false;
                 }
-                verdict.media_keys.clone_from(&input.media_keys);
+                verdict.media_keys.append(&mut input.media_keys);
                 runtime.remember_verdict(&message_id, verdict.clone(), input.now_ms);
             }
         }
@@ -627,8 +634,9 @@ pub(super) fn moderation_gate(
     }
     if !(edited && matches!(decision, GateDecision::Drop(_))) {
         if unchecked.contains(&Lane::Media) {
-            verdict.media_keys = input.media_keys;
+            verdict.media_keys.extend(input.media_keys);
         }
+        unchecked.retain(|lane| !verdict.lanes.contains(lane));
         verdict.lanes.extend_from_slice(&unchecked);
         runtime.remember_verdict(&message_id, verdict, input.now_ms);
     }

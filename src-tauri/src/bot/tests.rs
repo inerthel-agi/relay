@@ -3586,3 +3586,122 @@ fn music_filter_uses_provider_titles_even_for_an_exempt_requester() {
     cfg.moderation.filter_music_titles = false;
     assert!(music_track_allowed(&track, &cfg));
 }
+
+#[tokio::test]
+async fn edited_media_costs_a_new_cooldown_for_an_added_link_or_attachment() {
+    use crate::moderation::Lane;
+    for attachment_added in [false, true] {
+        let mut cfg = relay_config();
+        cfg.moderation.user_cooldown_seconds = 60;
+        let (_dir, core) = relay_core(cfg.clone()).await;
+        let gate =
+            |msg: &Message| moderation_gate(&core, msg, &[], false, &[Lane::Media], &cfg, false);
+        let mut msg = relay_message(201, "https://tenor.com/view/first-gif-1");
+        msg.embeds.push(gifv_embed(&msg.content));
+        assert!(gate(&msg));
+        let original = core.moderation_verdict("201").unwrap();
+        if attachment_added {
+            msg.attachments
+                .push(attachment(101, "extra.gif", "image/gif"));
+        } else {
+            let second = "https://giphy.com/gifs/second";
+            msg.content.push_str(&format!(" {second}"));
+            msg.embeds.push(gifv_embed(second));
+        }
+        assert!(!gate(&msg));
+        assert_eq!(core.moderation_verdict("201").unwrap(), original);
+    }
+}
+
+#[tokio::test]
+async fn edited_media_counts_a_second_gif_for_raids_and_remembers_removed_keys() {
+    use crate::moderation::Lane;
+    let mut cfg = relay_config();
+    cfg.moderation.raid_limit_per_minute = 1;
+    let (_dir, core) = relay_core(cfg.clone()).await;
+    let gate = |msg: &Message| apply_moderation_gate(&core, msg, &[], false, &[Lane::Media], &cfg);
+    let first = "https://tenor.com/view/first-gif-1";
+    let second = "https://giphy.com/gifs/second";
+    let mut msg = relay_message(202, first);
+    assert!(gate(&msg));
+    msg.content = format!("{first} {second}");
+    assert!(gate(&msg));
+    let admitted = core.moderation_verdict("202").unwrap();
+    assert_eq!(admitted.hold, Some("raid"));
+    assert_eq!(admitted.lanes, [Lane::Media]);
+    msg.content = second.into();
+    msg.embeds
+        .push(gifv_embed("https://relay.invalid/resolved"));
+    assert!(gate(&msg) && gate(&msg));
+    let updated = core.moderation_verdict("202").unwrap();
+    assert!(
+        admitted
+            .media_keys
+            .iter()
+            .all(|key| updated.media_keys.contains(key))
+    );
+    assert_eq!(updated.media_keys.len(), 3);
+    assert_eq!(updated.hold, Some("raid"));
+}
+
+#[tokio::test]
+async fn edited_media_keeps_old_keys_across_replacements_and_ignores_duplicate_updates() {
+    use crate::moderation::Lane;
+    let mut cfg = relay_config();
+    cfg.moderation.block_duplicates = true;
+    let (_dir, core) = relay_core(cfg.clone()).await;
+    let gate = |msg: &Message| apply_moderation_gate(&core, msg, &[], false, &[Lane::Media], &cfg);
+    let mut msg = relay_message(203, "https://tenor.com/view/original");
+    assert!(gate(&msg));
+    let original = core.moderation_verdict("203").unwrap().media_keys;
+    msg.content = "https://giphy.com/gifs/new".into();
+    assert!(gate(&msg));
+    assert!(
+        core.moderation_verdict("203")
+            .unwrap()
+            .media_keys
+            .contains(&original[0])
+    );
+    msg.content = "https://tenor.com/view/original".into();
+    assert!(gate(&msg));
+    assert_eq!(core.moderation_verdict("203").unwrap().media_keys.len(), 2);
+    assert!(!gate(&relay_message(204, &msg.content)));
+}
+
+#[tokio::test]
+async fn edited_media_distinguishes_typed_links_from_late_provider_previews() {
+    use crate::moderation::Lane;
+    for url in [
+        "https://tenor.com/view/original",
+        "https://giphy.com/gifs/original",
+    ] {
+        let mut cfg = relay_config();
+        cfg.moderation.block_duplicates = true;
+        cfg.moderation.raid_limit_per_minute = 1;
+        cfg.moderation.user_cooldown_seconds = 60;
+        let (_dir, core) = relay_core(cfg.clone()).await;
+        let gate =
+            |msg: &Message| apply_moderation_gate(&core, msg, &[], false, &[Lane::Media], &cfg);
+        let mut msg = relay_message(205, url);
+        assert!(gate(&msg));
+        msg.embeds.push(gifv_embed(url));
+        assert!(gate(&msg));
+        // A preview-only update must not match the same post as a duplicate.
+        msg.content.clear();
+        assert!(gate(&msg));
+        let mut other = relay_message(206, "");
+        other.author.id = UserId::new(223_456_789_012_345_679);
+        other.embeds = msg.embeds.clone();
+        assert!(!gate(&other));
+        msg.embeds.push(gifv_embed("https://relay.invalid/preview"));
+        assert!(gate(&msg) && gate(&msg));
+        let v = core.moderation_verdict("205").unwrap();
+        assert_eq!(v.hold, None);
+        assert!(v.media_keys.contains(&format!("l:{url}")));
+        assert!(
+            v.media_keys
+                .contains(&"e:https://relay.invalid/preview".to_owned())
+        );
+        assert!(!core.moderation_runtime().raid_active(now_ms()));
+    }
+}
