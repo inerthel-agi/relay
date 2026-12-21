@@ -402,6 +402,32 @@
   --out-line: #f1d9d6;
 }
 
+/* Vice City uses an opaque gray to avoid a halo on transparent outputs. */
+:root[data-output-style="vice-city"] {
+  --out-surface: #292932;
+  --out-ink: #f3f3f6;
+  --out-muted: #c1c1cb;
+  --out-line: #65656e;
+  --out-border: 0px;
+  --out-radius: 9px;
+  --out-font: "Relay Output Inter", "Segoe UI", sans-serif;
+  --out-name-ink: var(--out-ink);
+  --out-font-title: "Segoe UI", sans-serif;
+  --out-name-size: 19px;
+  --out-name-weight: 700;
+  --out-name-spacing: normal;
+  --out-message-size: 18.5px;
+  --out-message-leading: 1.35;
+  --out-avatar-border: 1px;
+}
+
+:root[data-output-style="vice-city"][data-output-background="light"] {
+  --out-surface: #b6b6b8;
+  --out-ink: #20202b;
+  --out-muted: #393942;
+  --out-line: #949498;
+}
+
 /* Subtitle: no card, outlined text over the game. */
 :root[data-output-style="subtitle"] {
   --out-surface: transparent;

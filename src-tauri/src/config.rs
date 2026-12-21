@@ -841,7 +841,7 @@ pub(crate) fn validate_interface_preferences(preferences: &InterfacePreferences)
     }
     let output_style = preferences.output_style.as_str();
     if output_style != "auto"
-        && output_style != crate::model::SUBTITLE_OUTPUT_STYLE
+        && !crate::model::OUTPUT_ONLY_STYLES.contains(&output_style)
         && !crate::model::INTERFACE_DESIGNS.contains(&output_style)
     {
         bail!("The notification style is invalid.");

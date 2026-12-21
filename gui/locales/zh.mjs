@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "适用于直播和小组件中的通知、音乐卡片和媒体说明。“自动”跟随 Relay 的设计和主题。",
   "streamStyleLabel": "样式",
   "streamStyleAuto": "自动",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "字幕",
   "streamBackgroundLabel": "背景",
   "streamBackgroundAuto": "自动",

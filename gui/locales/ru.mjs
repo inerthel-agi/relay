@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "Применяется к уведомлениям, музыкальной карточке и подписям к медиа в трансляции и виджетах. «Автоматически» повторяет дизайн и тему Relay.",
   "streamStyleLabel": "Стиль",
   "streamStyleAuto": "Автоматически",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "Субтитры",
   "streamBackgroundLabel": "Фон",
   "streamBackgroundAuto": "Автоматически",

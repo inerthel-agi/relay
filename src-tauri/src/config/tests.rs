@@ -258,6 +258,7 @@ fn rejects_unknown_designs_and_output_styles() {
     let valid = InterfacePreferences::default();
     for (design, style, background) in [
         ("openai", "auto", "auto"),
+        ("vice-city", "auto", "auto"),
         ("graphite", "psn", "auto"),
         ("graphite", "auto", "grey"),
     ] {
@@ -269,7 +270,15 @@ fn rejects_unknown_designs_and_output_styles() {
         };
         assert!(validate_interface_preferences(&preferences).is_err());
     }
-    for style in ["auto", "signal", "subtitle", "paper", "midnight", "cloud"] {
+    for style in [
+        "auto",
+        "signal",
+        "subtitle",
+        "vice-city",
+        "paper",
+        "midnight",
+        "cloud",
+    ] {
         let preferences = InterfacePreferences {
             output_style: style.into(),
             ..valid.clone()

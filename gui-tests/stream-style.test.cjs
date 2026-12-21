@@ -28,6 +28,18 @@ test("the status line says whether notifications follow Relay", () => {
   assert.equal(background.text, 'streamStyleCustom:{"style":"Neo-Brutalism","background":"light"}');
 });
 
+test("Vice City defaults to the light bubble and respects an explicit dark background", () => {
+  const { resolveOutputTheme } = require("../outputs/theme.js");
+  const style = normalizeStreamStyle("vice-city");
+  for (const [background, expected] of [["auto", "light"], ["dark", "dark"], ["light", "light"]]) {
+    const options = { style, background, design: "paper", theme: "dark" };
+    const summary = describeStreamStyle(options, t, format);
+    assert.equal(summary.text, format("streamStyleCustom", { style: "streamStyleViceCity", background: expected }));
+    assert.deepEqual(resolveOutputTheme({ ...options, outputStyle: style, outputBackground: background }),
+      { style: "vice-city", background: expected });
+  }
+});
+
 function radio(name, value) {
   return { name, value, checked: false, listeners: {}, addEventListener(type, listener) { this.listeners[type] = listener; }, focus() { this.focused = true; } };
 }
@@ -83,7 +95,7 @@ test("the panel offers every style as a keyboard-friendly radio group", () => {
 });
 
 test("the notification style is translated in every interface language", () => {
-  const keys = ["signalDesignCopy", "streamStyleTitle", "streamStyleCopy", "streamStyleAuto", "streamStyleSubtitle", "streamBackgroundLabel", "streamStyleFollows", "streamStyleCustom", "streamStyleReset"];
+  const keys = ["signalDesignCopy", "streamStyleTitle", "streamStyleCopy", "streamStyleAuto", "streamStyleViceCity", "streamStyleSubtitle", "streamBackgroundLabel", "streamStyleFollows", "streamStyleCustom", "streamStyleReset"];
   for (const [language, dictionary] of Object.entries(translations)) {
     for (const key of keys) assert.ok(dictionary[key], `${language}.${key}`);
     assert.match(dictionary.streamStyleFollows, /\{style\}[\s\S]*\{background\}/, language);

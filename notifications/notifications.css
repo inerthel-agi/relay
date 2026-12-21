@@ -438,3 +438,59 @@ html.widget-auto-grow .notification-card.measure-height {
   max-height: none;
   flex: none;
 }
+
+/* Keep the bubble tip inside the card's measured bounds, including in the widget. */
+html:root[data-output-style="vice-city"] .notification-card {
+  grid-template-columns: calc(32px * var(--notification-scale)) minmax(0, 1fr);
+  --tip: calc(7px * var(--notification-scale));
+  gap: calc(6px * var(--notification-scale)) calc(10px * var(--notification-scale));
+  padding: calc(14px * var(--notification-scale)) calc(14px * var(--notification-scale))
+    calc(11px * var(--notification-scale)) calc(21px * var(--notification-scale));
+  border-radius: 0;
+  background: transparent;
+}
+
+:root[data-output-style="vice-city"] .notification-card::before,
+:root[data-output-style="vice-city"] .notification-card::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  background: var(--out-surface);
+}
+
+:root[data-output-style="vice-city"] .notification-card::before {
+  inset: 0 0 0 var(--tip);
+  border-radius: calc(var(--out-radius) * var(--notification-scale));
+  border-bottom-left-radius: 0;
+}
+
+:root[data-output-style="vice-city"] .notification-card::after {
+  bottom: 0;
+  left: 0;
+  width: var(--tip);
+  height: calc(2 * var(--tip));
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+:root[data-output-style="vice-city"] .notification-card__copy { display: contents; }
+:root[data-output-style="vice-city"] .notification-card__tag {
+  font-size: calc(12px * var(--font-scale) * var(--notification-scale));
+}
+:root[data-output-style="vice-city"] .notification-card__time {
+  font-size: calc(13px * var(--font-scale) * var(--notification-scale));
+}
+
+@media (min-width: 280px) {
+  :root[data-output-style="vice-city"] .notification-card__identity {
+    flex-wrap: nowrap;
+  }
+}
+
+:root[data-output-style="vice-city"] .notification-card__message {
+  grid-column: 1 / -1;
+  text-wrap: wrap;
+}
+
+html.notification-widget[data-output-style="vice-city"] .notification-card__message {
+  min-height: max-content;
+}

@@ -1,7 +1,7 @@
-// Personalization → Notification style: how notifications, the music card and
+// Outputs → Notification style: how notifications, the music card and
 // media captions look on stream. "auto" follows the Relay design and theme.
 
-export const streamStyles = ["auto", "graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled", "afterglow", "subtitle"];
+export const streamStyles = ["auto", "graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled", "afterglow", "vice-city", "subtitle"];
 const streamBackgrounds = ["auto", "light", "dark"];
 const designNames = {
   graphite: "Graphite", paper: "Paper", "neo-brutalism": "Neo-Brutalism",
@@ -22,8 +22,11 @@ export function normalizeStreamBackground(value) {
 export function describeStreamStyle({ style, background, design, theme }, t, formatTranslation) {
   const isAutomatic = style === "auto" && background === "auto";
   const resolvedStyle = style === "auto" ? design : style;
-  const resolvedBackground = background === "auto" ? theme : background;
-  const styleName = resolvedStyle === "subtitle" ? t("streamStyleSubtitle") : designNames[resolvedStyle] || designNames.graphite;
+  const defaultBackground = resolvedStyle === "vice-city" ? "light" : theme;
+  const resolvedBackground = background === "auto" ? defaultBackground : background;
+  const styleName = resolvedStyle === "subtitle" ? t("streamStyleSubtitle")
+    : resolvedStyle === "vice-city" ? t("streamStyleViceCity")
+    : designNames[resolvedStyle] || designNames.graphite;
   return {
     isAutomatic,
     text: formatTranslation(isAutomatic ? "streamStyleFollows" : "streamStyleCustom", {

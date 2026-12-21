@@ -2,7 +2,7 @@
 // Loaded before each output script; also required directly by the Node tests.
 (function outputTheme(root) {
   const designs = ["graphite", "paper", "neo-brutalism", "gridline", "lumen", "signal", "midnight", "ember", "dawn", "cloud", "titanium", "aether", "orbital", "oled", "afterglow"];
-  const styles = [...designs, "subtitle"];
+  const styles = [...designs, "vice-city", "subtitle"];
 
   /** "auto" follows the panel design and theme; any other value is kept if known. */
   function resolveOutputTheme(preferences = {}) {
@@ -10,7 +10,7 @@
     const style = styles.includes(preferences.outputStyle) ? preferences.outputStyle : design;
     const background = ["light", "dark"].includes(preferences.outputBackground)
       ? preferences.outputBackground
-      : preferences.theme === "light" ? "light" : "dark";
+      : style === "vice-city" || preferences.theme === "light" ? "light" : "dark";
     return { style, background };
   }
 

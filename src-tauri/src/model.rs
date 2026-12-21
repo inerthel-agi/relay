@@ -392,8 +392,8 @@ pub const INTERFACE_DESIGNS: [&str; 15] = [
     "oled",
     "afterglow",
 ];
-/// Output-only style that draws outlined text without a card.
-pub const SUBTITLE_OUTPUT_STYLE: &str = "subtitle";
+/// Styles available on stream without changing the panel design.
+pub const OUTPUT_ONLY_STYLES: &[&str] = &["subtitle", "vice-city"];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -403,9 +403,9 @@ pub struct InterfacePreferences {
     pub accent_rgb: [u8; 3],
     pub font_scale: u8,
     pub design: String,
-    /// "auto" follows `design`; otherwise a design or "subtitle".
+    /// "auto" follows `design`; otherwise a design or an output-only style.
     pub output_style: String,
-    /// "auto" follows `theme`; otherwise "light" or "dark".
+    /// "auto" follows `theme` except for the light Vice City bubble.
     pub output_background: String,
 }
 

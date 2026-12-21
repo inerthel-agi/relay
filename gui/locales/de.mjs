@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "Gilt für Benachrichtigungen, die Musikkarte und Medienbeschriftungen im Stream und in den Widgets. „Automatisch“ folgt Design und Thema von Relay.",
   "streamStyleLabel": "Stil",
   "streamStyleAuto": "Automatisch",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "Untertitel",
   "streamBackgroundLabel": "Hintergrund",
   "streamBackgroundAuto": "Automatisch",

@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "Berlaku untuk notifikasi, kartu musik, dan keterangan media di stream dan widget. \"Otomatis\" mengikuti desain dan tema Relay.",
   "streamStyleLabel": "Gaya",
   "streamStyleAuto": "Otomatis",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "Subtitel",
   "streamBackgroundLabel": "Latar",
   "streamBackgroundAuto": "Otomatis",

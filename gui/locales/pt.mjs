@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "Vale para notificações, o cartão de música e as legendas de mídia na transmissão e nos widgets. Automático segue o design e o tema do Relay.",
   "streamStyleLabel": "Estilo",
   "streamStyleAuto": "Automático",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "Legenda",
   "streamBackgroundLabel": "Fundo",
   "streamBackgroundAuto": "Automático",

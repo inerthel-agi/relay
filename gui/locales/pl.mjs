@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "Dotyczy powiadomień, karty muzyki i podpisów mediów na streamie i w widżetach. Automatyczny podąża za wyglądem i motywem Relay.",
   "streamStyleLabel": "Styl",
   "streamStyleAuto": "Automatyczny",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "Napisy",
   "streamBackgroundLabel": "Tło",
   "streamBackgroundAuto": "Automatyczne",

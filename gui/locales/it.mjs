@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "Si applica a notifiche, scheda musicale e didascalie dei media nel tuo stream e nei widget. Automatico segue il design e il tema di Relay.",
   "streamStyleLabel": "Stile",
   "streamStyleAuto": "Automatico",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "Sottotitolo",
   "streamBackgroundLabel": "Sfondo",
   "streamBackgroundAuto": "Automatico",

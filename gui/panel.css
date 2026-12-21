@@ -1586,6 +1586,11 @@ textarea:focus {
   gap: 8px;
 }
 
+/* The message starts below the avatar in the Vice City bubble. */
+.stream-style:has([value="vice-city"]:checked) iframe {
+  height: calc(172px * var(--text-scale));
+}
+
 /* A stream-like backdrop so light and dark notifications both read as they would on air. */
 .stream-style__preview iframe {
   width: 100%;

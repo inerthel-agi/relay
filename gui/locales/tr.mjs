@@ -946,6 +946,7 @@ export default {
   "streamStyleCopy": "Yayınındaki ve widget'lardaki bildirimlere, müzik kartına ve medya altyazılarına uygulanır. Otomatik, Relay tasarımını ve temasını izler.",
   "streamStyleLabel": "Stil",
   "streamStyleAuto": "Otomatik",
+  "streamStyleViceCity": "Vice City",
   "streamStyleSubtitle": "Altyazı",
   "streamBackgroundLabel": "Arka plan",
   "streamBackgroundAuto": "Otomatik",
