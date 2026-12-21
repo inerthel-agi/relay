@@ -32,7 +32,7 @@ node --test "gui-tests/*.test.cjs" "overlay/*.test.cjs" "notifications/*.test.cj
 ```
 
 - Always include `reactions/*.test.cjs`, which is easy to forget.
-- Baseline at commit `3b5f3b9`: `cargo test` gives 833 passed and 5 ignored, and Node gives 421 passed.
+- Local 1.6.2 baseline (2026-12-21). Rust passed 869 tests with 5 ignored. Node passed 431 tests.
 - Panel tests read slices of `gui/panel.js` between function names and markers, such as `// Page modules` and `function formSaveState` to `function setCredentials` (see `gui-tests/panel-save-state.test.cjs`). If you move or rename code, or add top-level code inside a slice, the tests can fail with "X is not defined". Put new top-level code outside the slices, or add a stub to the test fixture.
 - For a security fix, add a regression test. Make sure it fails without the fix and passes with it.
 
