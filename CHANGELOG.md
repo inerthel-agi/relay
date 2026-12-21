@@ -13,66 +13,49 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ## [Unreleased]
 
-## [1.6.1] - 2026-12-06
+## [1.6.2] - 2026-12-21
 
 ### English
 
+#### Changed
+
+- **Output previews.** Relay loads previews when you expand their sections on the Outputs page. It unloads them when you collapse a section, leave the page or hide the panel.
+- **Background windows.** Relay hides the panel's web content on tray startup. The tray menu opens on demand and releases its window five seconds after hiding. Turning off reactions also closes the hidden audio window.
+- **Memory measurements.** Run `scripts/measure-memory.ps1 -Mode capture` to sample memory and the media, audio and artwork caches every 30 seconds. Use `-IntervalSeconds 5` for shorter intervals. Peaks include RAM, private commit, cache sizes and spare capacity. The summary uses OBS time when available, labels fallback times and separates live peaks.
+- **License.** The repository license now includes the mandatory No Claude condition. See `LICENSE` for the full terms.
+
 #### Fixed
 
-- **Game Troll arming.** When Game Troll cannot be armed, the Arm button now looks disabled and Live says what is missing: an allowed channel and role, an enabled effect that works in one of your games, or the end of Panic. Disabled buttons now look disabled everywhere in the panel.
-- **YouTube daily quota.** The quota typed on the Music page is now saved. Before, the panel said Saved and the field went back to 10,000.
-- **Reaction access.** Removing an allowed channel or role for reactions is now saved.
-- **Emptied number fields.** Emptying a number field on the Music, Reactions or Game Troll page keeps the last valid value. Before, Music and Reactions saved 0, and Game Troll could stop saving the whole page.
-- **Game Troll page.** A field left invalid inside a hidden block no longer stops the page from saving, and a change made just before the panel is hidden is saved at once.
-- **Welcome and poll messages.** `/relay clear` now keeps the welcome messages of its channel and the message of a running poll. The 24-hour cleanup also keeps a running poll.
-- **Settings file.** `config.json` now records the Relay version that wrote it. When a newer Relay wrote the file, this version copies it to `config.v<version>.json` before saving and shows an alert. When one setting is invalid, Relay resets that setting only, keeps a copy of the file and shows an alert. Before, it fell back to the default settings.
-- **Start after an update.** Relay now starts even when it cannot save the migrated settings file.
-- **Size and position.** An answer to an earlier save no longer puts a slider back while you keep moving it.
-- **Moderation presets.** A preset, an AI proposal or Undo is no longer partly overwritten by unsaved changes on the Moderation page. Extra channels changed on the Discord page are no longer lost when the settings reload before they are saved.
-- **Widget position.** Relay no longer saves the position of a minimized widget. Before, the widget could reopen off every screen.
-- **Game Troll cooldowns.** An unreadable cooldown file is now reported in `relay.log`, and the file is written to disk before it replaces the previous one.
-- **Notifications after a pin.** Notification cards no longer stop for good when a pinned message arrives while a card waits for its turn.
-- **Media after Clear or Panic.** A media that was waiting for its turn when the screen was cleared no longer keeps the place, so the next media plays.
-- **Live queue.** A waiting reaction or featured message whose start fails or takes more than 20 seconds is dropped and the queue goes on. Before, the whole stage could stop until Relay restarted. After a pause, one item whose check is slow no longer keeps the others waiting.
-- **Panic and reactions.** Saving the Reactions page no longer makes Panic, Skip and `/relay reaction` wait for Discord.
-- **Music during Panic.** A track requested at the moment Panic starts is refused. Before, it could leave a false "Now playing" card.
-- **OBS scenes.** Each OBS command now has one 5-second limit, so a busy or silent OBS can no longer hang the scene commands.
-- **Media checks.** Counting the frames of a long video no longer stalls until the 30-second limit, which sent the media to review. A helper program (`ffmpeg`, `deno`, `node`) that does not answer in 10 seconds is now stopped.
-- **Combined OBS sources after a port change.** The combined sources now move as a whole to the new port. Before, they went blank until the source was refreshed.
-- **Polls and the system clock.** A change of the Windows clock during a poll no longer closes the votes early or keeps the finished poll on screen.
-- **Review list.** Held videos and MP4 or WebM GIFs now show their thumbnail in the review list. A held text now appears there without opening the Moderation page first.
-- **Notification sound.** Media volume 0 now mutes the notification sound. Before, it played at 50 %. Skip, Clear and Panic now stop the sound.
-- **Looped tracks in the queue.** Remove, Move up and Move down now work on a looped track that waits in the queue again. Removing a track now refreshes the queue cards.
-- **YouTube quota.** Pasted YouTube links now count against the daily quota, so searches stop before Google refuses them. `C++`, `C#` and `C` no longer share one cached search.
-- **Game Troll cooldown.** An effect that stops after it began, for example when the game leaves the foreground, now starts the member's cooldown. Panic and disarm still start none.
-- **Media limits.** Each GIF link in a message now counts toward the per-member maximum. A post that is not shown, during Panic or refused by moderation, no longer uses the member's delay.
-- **`/relay lock`.** Unlock now works when a saved role was deleted. Two locks sent at the same time no longer save the locked state as the original.
-- **Custom commands.** Custom `/relay` commands now answer Discord at once and then send their result, so they no longer miss Discord's 3-second limit.
-- **AI providers.** A spend limit or a refused key now stops only the provider concerned. Before, a success from the other provider cleared it.
-- **Live preset.** Clearing the live preset now turns the live indicator off. `relay.log` records the preset only when it really changes the settings.
-- **Audio card.** The audio card now stays on screen when it appears. On `/youtube` it uses the size and the anchor of the YouTube page settings.
-- **Soft pause.** When the soft-pause buffer is full, `relay.log` now records each dropped media, without its text.
-- **Game Troll and the mouse.** Holding the left or right mouse button no longer makes effects that press Shift, Ctrl or Alt refuse. Any other held key or button still refuses them.
-- **YouTube searches.** A search that fails because of the network or Google now gives back its place in the daily and hourly limits.
-- **YouTube downloads.** A download now stops as soon as a file passes 4 GiB. Before, yt-dlp could write past the limit when YouTube did not announce the size.
-- **Memory during a flood.** Relay now keeps at most 2,000 message verdicts and 2,000 warnings in memory. Before, a flood of messages within 10 minutes could grow them without limit.
-- **Voice check after a crash.** A transcript that a crash left in the Whisper folder is removed when Relay starts.
-- **Failed saves.** A failed save of the settings or of a custom notification sound no longer leaves a temporary file behind.
-- **Media limits and slow queues.** A slow queue read no longer makes the media posts of other members wait.
+- **Panic and Clear.** Local playback stops without waiting for Discord to delete music cards. Cooldown replies and reaction saves release playback locks before waiting for Discord. Clearing a pending media request frees its place.
+- **Playback order.** Relay withdraws unclaimed audio and video after three seconds before sending the next item. This timeout ends once an output claims the item. Changing ports stops the old music listener and moves combined OBS sources together.
+- **Live queue.** Pinning a message while another card waits no longer stalls notifications. Relay skips queued reactions and featured messages if they fail to start or take over 20 seconds. Slow checks no longer stall the queue after a pause. Overflow logs omit message text.
+- **OBS stickers.** Stickers and small images up to 512 × 512 pixels follow the OBS media anchor, margins, scale and size limit. `Current layout` centers them. The panel preview uses the same sticker renderer on a black background.
+- **Windows widgets.** The media and notification widgets request exclusion from screen capture to avoid a second copy in OBS Display Capture. Relay ignores minimized window positions when saving placement.
+- **Game Troll arming.** Stay armed retries at startup if Windows input is temporarily unavailable and applies after a valid settings save. Stop and Panic block automatic arming until you arm manually or restart Relay. The panel shows the enabled count, missing requirements and disabled controls.
+- **Game Troll input.** Full-screen detection allows one pixel of rounding per edge. Relay reports when exclusive full screen prevents a visual effect. Mouse effects tolerate motion within verified paths, including a confined cursor. Only the left and right mouse buttons are exempt from the held-key check for modifier effects.
+- **Game Troll cooldowns.** Focus loss after an effect starts counts toward its cooldown. Panic and disarming remain exempt. Relay reports unreadable cooldown files and flushes saves before replacing the previous file.
+- **Settings.** Relay saves the YouTube daily quota and removals from reaction access lists. Empty number fields keep their last valid values. Hidden invalid fields no longer block Game Troll saves. Hiding the panel flushes pending Game Troll changes.
+- **Concurrent edits.** A delayed save no longer moves a slider back. Applying a moderation preset, an AI proposal or Undo takes precedence over unsaved moderation edits. Extra Discord channels survive a settings reload while being edited.
+- **Settings recovery.** Relay records the writer version and backs up settings from a newer version before saving. Relay can also back up the original and reset a single invalid section. Both cases show an alert. A failed migration save no longer prevents startup.
+- **YouTube requests.** Pasted links count against the daily quota. A network or Google search failure refunds the daily and hourly search slots. `C++`, `C#` and `C` have distinct search cache entries. A request interrupted by Panic no longer leaves a false playback card.
+- **Music queue.** A looped track can be moved or removed when it returns to the queue. Removing a track refreshes the Discord cards.
+- **Audio.** Volume zero mutes the notification sound. Skip, Clear and Panic stop it. Audio cards stay within the output and use the correct size and anchor on the YouTube page.
+- **Review and media limits.** Held video and video GIF thumbnails appear in review. Live shows held text without first opening Moderation. Each GIF link counts toward the per-member limit. Refused posts release their reservation. Slow queue reads no longer hold up other members.
+- **Discord commands.** Custom commands acknowledge requests before waiting for Discord. Unlocking skips deleted roles and simultaneous lock requests preserve the original permissions. `/relay clear` preserves welcome messages and active polls. The 24-hour cleanup also preserves active polls.
+- **Live status.** OBS requests have bounded waits. Clearing a live preset resets its indicator and Relay logs only actual preset changes. Changing the Windows clock no longer alters the voting period or extends the final poll result.
+- **Media processing.** Long video frame counts no longer stall on unread progress. Relay stops unresponsive helper probes and stops a YouTube download if a file exceeds 4 GiB. Startup removes a leftover voice transcript. Failed settings and notification sound saves clean up temporary files.
+- **AI providers.** A rejected key or spending limit stays in effect for that provider when another provider succeeds.
 
 #### Security
 
-- **Name filter.** The name filter now also covers GIFs that Discord embeds after the message arrives, the name of the member who requested a song and the Discord server tag. A filtered name shows as Anonymous and a filtered tag is hidden.
-- **Ignored members and Panic.** Ignored members can no longer use the music buttons, the clip window or **Show on stream**, and their messages cannot be shown with it. Music buttons answer only in a music channel. A music message sent during Panic no longer searches YouTube.
-- **Edited messages.** A GIF link added by an edit is now checked with the media rules: cooldown, duplicates and raid limit. A GIF link counts for **Block duplicates** as soon as the message arrives. A message blocked by a later scan stays blocked for its later updates.
-- **Roles on updated messages.** When Discord updates a message, Relay now keeps its server and looks up its member, so exempt and staff roles still apply and the timeout escalation still runs.
-- **Word filter.** Combining marks, Braille blanks and Greek or Cyrillic look-alike letters no longer hide a filtered word. An allowlist entry now matches whole words only, so a short entry no longer hides a longer word that contains it.
-- **Music titles.** The music title filter now applies to every requester, including members with an exempt role.
-- **Logs.** A page error that quotes a Browser Source URL is written to `relay.log` without its secret.
-- **Game Troll.** The input layer can no longer encode Alt+F4 or any other key combination.
-- **Show on stream from other channels.** **Show on stream** now works only on a message from the Relay channel or an extra Relay channel. Before, it worked on a message from any channel of the server.
-- **Custom commands.** Ignored members can no longer run or confirm custom `/relay` commands. They get the usual refusal.
-- **Media limit race.** A post that reaches the screen queue while another post of the same member is checked now still counts toward the per-member maximum. Before, the second post could pass the maximum.
+- **Game Troll.** Unlisted games must stay in full screen. Switching to windowed mode stops the effect. Panic can interrupt mouse retries and process checks while preserving the record of keys to release. The input layer rejects key combinations, including Alt+F4.
+- **Panic.** New media and notifications received during Panic cannot start after Resume. Music requests during Panic do not search YouTube. Music buttons and clip submissions respect the pause and the configured music channels.
+- **Ignored members.** Relay checks standard and custom commands, confirmations, music controls, featured messages and queued reactions, even for administrators. Only messages from relayed channels can be featured.
+- **Edited messages.** Relay restores the server and member context when available. It checks newly added GIFs and late previews for duplicates without charging the original post twice. Plain text no longer consumes a media cooldown. A later block also applies to subsequent updates.
+- **Media limits.** Concurrent posts from one member still count when one reaches the queue during another admission check. Relay caps the message verdict and warning maps at 2,000 entries each.
+- **Text and identity filters.** The name filter covers late GIFs, music requesters and server tags. YouTube title and channel filters apply even to exempt requesters, including when playback is requested. The word filter recognizes additional invisible characters and Greek or Cyrillic look-alikes.
+- **Email privacy.** Public allowlist entries match whole words. A word inside an email address cannot hide the address from the privacy scan or the check before an AI request. Full-address exceptions still work.
+- **Diagnostics.** Page error logs use fixed categories. Cache and OBS clock pipes restrict access to the Windows account running Relay and reject remote clients. The measurement script no longer hashes the settings file or collects raw process command lines.
 
 ## [1.6.0] - 2026-12-05
 
@@ -900,7 +883,7 @@ The music jukebox uses much less of the daily YouTube Data API quota, so more Di
 - Separate media, audio, TTS, and notification outputs.
 - Local moderation, playback controls, history, personalization, and multilingual interface.
 
-[Unreleased]: https://github.com/inerthel-agi/relay/compare/v1.5.5...HEAD
+[Unreleased]: https://github.com/inerthel-agi/relay/compare/v1.6.0...HEAD
 [1.5.5]: https://github.com/inerthel-agi/relay/compare/v1.5.4...v1.5.5
 [1.5.4]: https://github.com/inerthel-agi/relay/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/inerthel-agi/relay/compare/v1.5.2...v1.5.3
