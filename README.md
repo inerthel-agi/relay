@@ -83,4 +83,4 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting and [docs/arc
 
 ## License
 
-[MIT](LICENSE).
+[MIT with the No Claude condition](LICENSE).
