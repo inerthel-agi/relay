@@ -559,6 +559,8 @@ async fn ensure_window(app: &AppHandle, core: Arc<AppCore>) -> Result<WebviewWin
         .minimizable(false)
         .maximizable(false)
         .focused(false)
+        // Relay Visual already draws notifications over the captured desktop.
+        .content_protected(true)
         .visible(false)
         .build()?;
 

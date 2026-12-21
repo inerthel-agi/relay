@@ -326,6 +326,8 @@ async fn ensure_window(app: &AppHandle, core: Arc<AppCore>) -> Result<WebviewWin
         .minimizable(false)
         .maximizable(false)
         .focused(false)
+        // OBS already draws media and stickers through Relay Visual.
+        .content_protected(true)
         .visible(false)
         .build()?;
 

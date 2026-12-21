@@ -23,6 +23,7 @@ Use a disposable Discord server and synthetic local media. Do not use tokens, pr
 | Local server | Open the Outputs page. | The server status is online and the preview can connect. |
 | OBS source | Add one generated Browser Source URL to OBS. | Output readiness lists an OBS client for that output. |
 | Windows widgets | Show, move, and lock each widget. | The widget follows its visibility and lock settings without blocking Relay. |
+| Widget capture | With OBS offline, put Display Capture below one Relay Visual source. Test a sticker with the media widget and a message with the notification widget on the captured monitor. Repeat each test with its widget hidden, then restore its visibility. | Each visible widget shows its sample on the desktop. OBS shows one copy at the same anchor with the widget visible or hidden, with no blank rectangle over the desktop. |
 | Local output test | Connect an OBS source or widget, then use **Test output**. | The test appears only on the selected local output and no Discord message is sent. |
 | Output disconnect and reconnect | Start a media or reaction output, disconnect the Browser Source or widget, then reconnect it. | Relay remains responsive, reports the changed output state, and the new client receives its current hydration state. |
 
