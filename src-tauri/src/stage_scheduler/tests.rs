@@ -1211,3 +1211,34 @@ async fn panic_admission_cannot_become_ready_after_resume() {
     stage.ready(pending.begin(), media(1, "10")).await;
     assert!(rx.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn unclaimed_video_is_revoked_before_dispatching_the_next_ticket() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage =
+        StageScheduler::with_timeouts(tx, Duration::from_secs(2), Duration::from_millis(40));
+    let video = |ticket: StageTicket| {
+        let RelayEvent::Media(mut item) = media(1, "10") else {
+            unreachable!()
+        };
+        item.kind = MediaKind::Video;
+        item.display_ticket = Some(ticket.0);
+        RelayEvent::Media(item)
+    };
+    let first = stage.reserve(1, "10", 0, StageLane::Media).await;
+    let second = stage.reserve(2, "11", 0, StageLane::Media).await;
+    stage.ready(first, video(first)).await;
+    stage.ready(second, video(second)).await;
+    assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(_))));
+    assert!(
+        matches!(tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap(),
+        Ok(RelayEvent::MediaExpired(id)) if id == first.0)
+    );
+    assert!(
+        matches!(rx.recv().await, Ok(RelayEvent::Media(item)) if item.display_ticket == Some(second.0))
+    );
+    stage.stage_state(true, false, false).await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(stage.media_on_screen().await);
+    assert!(rx.try_recv().is_err());
+}

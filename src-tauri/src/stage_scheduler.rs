@@ -1324,6 +1324,9 @@ impl StageScheduler {
                 }
                 .map(crate::clock::discord_timestamp_ms);
                 let deadline = stamp_deadline(&mut event, ticket, duration);
+                let revocable = matches!(&event, RelayEvent::Media(media)
+                    if media.display_ticket == Some(ticket.0)
+                    && matches!(media.kind, crate::model::MediaKind::Video | crate::model::MediaKind::Audio));
                 let lane = entry.lane;
                 let pending = discord_posted_at_ms.map(|posted_at_ms| {
                     let dispatched_at_ms = now_ms();
@@ -1356,7 +1359,7 @@ impl StageScheduler {
                 if let Some(at) = deadline {
                     self.expire_at(ticket, at);
                 }
-                self.spawn_claim_timeout(ticket);
+                self.spawn_claim_timeout(ticket, revocable);
             }
         })
     }
@@ -1432,12 +1435,12 @@ impl StageScheduler {
         });
     }
 
-    fn spawn_claim_timeout(&self, ticket: StageTicket) {
+    fn spawn_claim_timeout(&self, ticket: StageTicket, revocable: bool) {
         let scheduler = self.clone();
         let claim_timeout = self.inner.claim_timeout;
         tokio::spawn(async move {
             tokio::time::sleep(claim_timeout).await;
-            let released = {
+            {
                 let mut state = scheduler.inner.state.lock().await;
                 if !state
                     .active
@@ -1447,11 +1450,15 @@ impl StageScheduler {
                     return;
                 }
                 state.finish(ticket);
-                true
-            };
-            if released {
-                scheduler.try_dispatch().await;
+                // Withdraw the stale item before another page receives the next one.
+                if revocable {
+                    let _ = scheduler
+                        .inner
+                        .relay_tx
+                        .send(RelayEvent::MediaExpired(ticket.0));
+                }
             }
+            scheduler.try_dispatch().await;
         });
     }
 

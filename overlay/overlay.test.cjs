@@ -2403,3 +2403,18 @@ test("clearing while a media waits for its grant releases the media place", () =
   assert.deepEqual(claims(), [true, false]);
   assert.equal(vm.runInContext("mediaStageClaimPending", harness.context), false);
 });
+
+test("a slow video claims before loading and a revoked claim cannot play over its successor", () => {
+  const page = createHarness("?secret=private", "all", false);
+  const event = (type, payload) => page.socket.emit("message", JSON.stringify({ type, payload }));
+  const video = displayTicket => ({kind: "video", url: "https://relay.invalid/" + displayTicket + ".mp4", displayTicket});
+  event("media", video(31));
+  assert.deepEqual(page.socket.sent.at(-1), {type: "stageClock", payload: {lane: "media", busy: true}});
+  assert.equal(page.elements["#video"].src, "");
+  event("mediaExpired", 31);
+  event("media", video(32));
+  event("stageClock", {mediaBusy: true, musicBusy: false});
+  assert.equal(vm.runInContext("currentMedia.displayTicket", page.context), 32);
+  event("mediaExpired", 31);
+  assert.equal(vm.runInContext("currentMedia.displayTicket", page.context), 32);
+});

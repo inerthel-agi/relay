@@ -1715,3 +1715,41 @@ fn page_log_does_not_repeat_arbitrary_client_text() {
         assert!(!page_error_for_log(msg).contains("private-fixture"));
     }
 }
+
+#[tokio::test]
+async fn late_page_has_to_discard_its_unclaimed_video_before_the_next_one() {
+    use crate::stage_scheduler::StageLane;
+    let (_dir, core, port, secret) = start_test_server().await;
+    let (mut delayed, _) = tokio_tungstenite::connect_async(format!(
+        "ws://127.0.0.1:{port}/ws?role=overlay&source=visual&client=obs&deadlines=1&secret={secret}"
+    ))
+    .await
+    .unwrap();
+    next_test_event(&mut delayed, "config").await;
+    let first = core
+        .register_stage_output(1, "100", 0, StageLane::Media)
+        .await;
+    core.complete_media(first, test_media(MediaKind::Video, "100"))
+        .await;
+    let first_event = next_test_event(&mut delayed, "media").await;
+    assert_eq!(first_event["payload"]["displayTicket"], first.0);
+    // A second output connects while the first has not acknowledged the video.
+    let mut fresh = connect_test_output(port, &secret, "visual").await;
+    let second = core
+        .register_stage_output(2, "101", 0, StageLane::Media)
+        .await;
+    core.complete_media(second, test_media(MediaKind::Video, "101"))
+        .await;
+    assert_eq!(
+        next_test_event(&mut fresh, "media").await["payload"]["displayTicket"],
+        second.0
+    );
+    let next = next_test_event_of(&mut delayed, &["media", "mediaExpired"]).await;
+    assert_eq!(next["type"], "mediaExpired");
+    assert_eq!(next["payload"], first.0);
+    assert_eq!(
+        next_test_event(&mut delayed, "media").await["payload"]["displayTicket"],
+        second.0
+    );
+    stop_server(&core).await;
+}
