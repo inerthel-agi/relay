@@ -1220,7 +1220,7 @@ impl AppCore {
             .register_stage_output(timestamp, &id, 0, StageLane::Notification)
             .await;
         self.publish_notification_card_with_ticket(
-            ticket, id, text, author, guild_tag, timestamp, segments,
+            ticket, id, text, author, guild_tag, timestamp, segments, None,
         )
         .await;
     }
@@ -1235,9 +1235,11 @@ impl AppCore {
         guild_tag: Option<crate::model::GuildTagIdentity>,
         timestamp: u64,
         segments: Vec<VisualSegment>,
+        reply: Option<crate::model::NotificationReply>,
     ) {
         let event = NotificationEvent {
             game_troll_receipt: false,
+            reply,
             id,
             text,
             author,
@@ -1306,7 +1308,7 @@ impl AppCore {
     ) -> bool {
         matches!(
             self.decide_notification(
-                ticket, id, text, author, guild_tag, timestamp, segments, role_ids
+                ticket, id, text, author, guild_tag, timestamp, segments, role_ids, None
             )
             .await,
             TextDecision::Allowed
@@ -1324,6 +1326,7 @@ impl AppCore {
         timestamp: u64,
         segments: Vec<VisualSegment>,
         role_ids: &[String],
+        reply: Option<crate::model::NotificationReply>,
     ) -> TextDecision {
         let config = self.config.read().await.clone();
         let scoped_config = crate::moderation::scope_config(
@@ -1370,7 +1373,15 @@ impl AppCore {
         if let Some(reason) = hold_reason {
             self.cancel_stage_message(ticket).await;
             self.hold_text(
-                id, text, author, guild_tag, timestamp, segments, reason, None,
+                id,
+                text,
+                author,
+                guild_tag,
+                timestamp,
+                segments,
+                reply.is_some(),
+                reason,
+                None,
             )
             .await;
             return TextDecision::Held(reason);
@@ -1388,6 +1399,7 @@ impl AppCore {
                 guild_tag,
                 timestamp,
                 segments,
+                reply.is_some(),
                 crate::ai::watch::HOLD_REASON,
                 Some(advice),
             )
@@ -1395,7 +1407,7 @@ impl AppCore {
             return TextDecision::Held(crate::ai::watch::HOLD_REASON);
         }
         self.publish_notification_card_with_ticket(
-            ticket, id, text, author, guild_tag, timestamp, segments,
+            ticket, id, text, author, guild_tag, timestamp, segments, reply,
         )
         .await;
         TextDecision::Allowed

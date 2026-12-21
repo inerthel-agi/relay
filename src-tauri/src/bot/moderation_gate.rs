@@ -495,6 +495,33 @@ pub(super) fn apply_moderation_gate(
     moderation_gate(core, message, role_ids, staff, lanes, config, true)
 }
 
+pub(super) fn message_gate_input<'a>(
+    message: &'a Message,
+    role_ids: &'a [String],
+    staff: bool,
+    lane: crate::moderation::Lane,
+    media_keys: Vec<String>,
+) -> crate::moderation::GateInput<'a> {
+    let mention_count = message.mentions.len()
+        + message.mention_roles.len()
+        + if message.mention_everyone { 10 } else { 0 };
+    crate::moderation::GateInput {
+        lane,
+        user_id: message.author.id.get(),
+        role_ids,
+        staff,
+        member_joined_ms: message
+            .member
+            .as_ref()
+            .and_then(|member| member.joined_at)
+            .map(|joined| joined.unix_timestamp().max(0) as u64 * 1_000),
+        mention_count,
+        text: &message.content,
+        media_keys,
+        now_ms: now_ms(),
+    }
+}
+
 pub(super) fn moderation_gate(
     core: &Arc<AppCore>,
     message: &Message,
@@ -504,7 +531,7 @@ pub(super) fn moderation_gate(
     config: &AppConfig,
     allow_notice: bool,
 ) -> bool {
-    use crate::moderation::{GateDecision, GateInput, Lane, MessageVerdict};
+    use crate::moderation::{GateDecision, Lane, MessageVerdict};
     let message_id = message.id.to_string();
     if core.outputs_paused() && !lanes.contains(&Lane::Music) {
         core.moderation_runtime().reject_verdict(
@@ -544,24 +571,13 @@ pub(super) fn moderation_gate(
     }
     media_keys.sort_unstable();
     media_keys.dedup();
-    let mention_count = message.mentions.len()
-        + message.mention_roles.len()
-        + if message.mention_everyone { 10 } else { 0 };
-    let mut input = GateInput {
-        lane: lanes.first().copied().unwrap_or(Lane::Media),
-        user_id: message.author.id.get(),
+    let mut input = message_gate_input(
+        message,
         role_ids,
         staff,
-        member_joined_ms: message
-            .member
-            .as_ref()
-            .and_then(|member| member.joined_at)
-            .map(|joined| joined.unix_timestamp().max(0) as u64 * 1_000),
-        mention_count,
-        text: &message.content,
+        lanes.first().copied().unwrap_or(Lane::Media),
         media_keys,
-        now_ms: now_ms(),
-    };
+    );
     #[cfg(test)]
     tests::wait_for_other_gate();
     let mut runtime = core.moderation_runtime();

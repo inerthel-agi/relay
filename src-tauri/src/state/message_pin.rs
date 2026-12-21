@@ -104,6 +104,10 @@ impl AppCore {
             .remember_authoritative(event.clone());
     }
 
+    pub(crate) async fn recent_notification(&self, id: &str) -> Option<NotificationEvent> {
+        self.message_pin.lock().await.authoritative_event(id)
+    }
+
     /// Remove one output's visibility report. An optional ID prevents a stale
     /// end event from clearing a newer notification from the same connection.
     pub async fn clear_notification_output(&self, client_id: u64, message_id: Option<&str>) {
@@ -256,6 +260,7 @@ mod tests {
     fn notification(id: &str) -> NotificationEvent {
         NotificationEvent {
             game_troll_receipt: false,
+            reply: None,
             id: id.into(),
             text: format!("Message {id}"),
             author: AuthorIdentity {

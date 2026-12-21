@@ -3,6 +3,10 @@ const cardElement = document.querySelector("#notification");
 const cardLimit = document.querySelector("#notification-limit");
 const avatarElement = document.querySelector("#notification-avatar");
 const authorElement = document.querySelector("#notification-author");
+const replyElement = document.querySelector("#notification-reply");
+const replyAvatar = document.querySelector("#reply-avatar");
+const replyAuthor = document.querySelector("#reply-author");
+const replyText = document.querySelector("#reply-text");
 const guildTagElement = document.querySelector("#notification-guild-tag");
 const guildTagBadgeElement = document.querySelector("#notification-guild-tag-badge");
 const guildTagNameElement = document.querySelector("#notification-guild-tag-name");
@@ -34,6 +38,11 @@ const anonymousNames = {
   en: "Anonymous", fr: "Anonyme", es: "Anónimo", de: "Anonym", ru: "Аноним",
   zh: "匿名", ko: "익명", ja: "匿名", id: "Anonim",
   it: "Anonimo", pt: "Anônimo", pl: "Anonim", tr: "Anonim",
+};
+const replyLabels = {
+  en: "Reply", fr: "Réponse", es: "Respuesta", de: "Antwort", ru: "Ответ",
+  zh: "回复", ko: "답장", ja: "返信", id: "Balasan",
+  it: "Risposta", pt: "Resposta", pl: "Odpowiedź", tr: "Yanıt",
 };
 const queue = [];
 
@@ -256,7 +265,23 @@ function setGuildTag(guildTag) {
   guildTagElement.hidden = false;
 }
 
+function setReply(reply) {
+  const author = config.showAuthor && reply?.author;
+  replyElement.hidden = !reply;
+  replyAuthor.textContent = reply ? author?.username || replyLabels[interfaceLanguage] || replyLabels.en : "";
+  replyText.textContent = author ? reply.text || "" : "";
+  const avatar = author?.displayAvatarUrl;
+  replyAvatar.hidden = !avatar;
+  if (avatar) {
+    replyAvatar.onerror = () => { replyAvatar.hidden = true; };
+    if (replyAvatar.src !== avatar) replyAvatar.src = avatar;
+  } else {
+    replyAvatar.removeAttribute("src");
+  }
+}
+
 function setCardIdentity(notification) {
+  setReply(notification.reply);
   authorElement.textContent = config.showAuthor
     ? notification.author?.username || "Discord"
     : anonymousNames[interfaceLanguage] || anonymousNames.en;

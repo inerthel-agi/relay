@@ -3705,3 +3705,113 @@ async fn edited_media_distinguishes_typed_links_from_late_provider_previews() {
         assert!(!core.moderation_runtime().raid_active(now_ms()));
     }
 }
+
+#[tokio::test]
+async fn reply_preview_only_quotes_an_approved_unchanged_notification_in_the_same_channel() {
+    let cfg = relay_config();
+    let (_directory, core) = relay_core(cfg.clone()).await;
+    let original = relay_message(1_000_000_000_000_003_001, "Meet at the market");
+    let mut reply = relay_message(1_000_000_000_000_003_002, "See you there");
+    assert!(notification_reply(&core, &reply, &cfg).await.is_none());
+    reply.kind = MessageType::InlineReply;
+    reply.author.name = "second".into();
+    reply.author.id = UserId::new(223_456_789_012_345_679);
+    for source in [None, Some(Box::new(original.clone()))] {
+        reply.referenced_message = source;
+        let preview = notification_reply(&core, &reply, &cfg).await.unwrap();
+        assert!(preview.author.is_none() && preview.text.is_empty());
+    }
+    relay_outputs(&core, &original).await;
+    let mut events = core.relay_tx.subscribe();
+    relay_outputs(&core, &reply).await;
+    let crate::model::RelayEvent::Notification(event) = events.try_recv().unwrap() else {
+        panic!("expected a notification");
+    };
+    assert_eq!(event.text, "See you there");
+    let wire = serde_json::to_value(event).unwrap();
+    assert_eq!(wire["reply"]["author"]["username"], "viewer");
+    assert_eq!(wire["reply"]["text"], "Meet at the market");
+    assert!(wire["reply"].get("reply").is_none());
+
+    let mut blocked = cfg.clone();
+    blocked
+        .moderation
+        .blocked_user_ids
+        .push(original.author.id.to_string());
+    let mut anonymous = cfg.clone();
+    anonymous.show_author = false;
+    for policy in [blocked, anonymous, name_filter_config("market")] {
+        let hidden = notification_reply(&core, &reply, &policy).await.unwrap();
+        assert!(hidden.author.is_none() && hidden.text.is_empty());
+    }
+    let mut edited = original.clone();
+    edited.content = "edited after approval".into();
+    let mut elsewhere = original.clone();
+    elsewhere.channel_id = ChannelId::new(FORMER_MESSAGE_CHANNEL.parse().unwrap());
+    for source in [edited, elsewhere] {
+        reply.referenced_message = Some(Box::new(source));
+        let hidden = notification_reply(&core, &reply, &cfg).await.unwrap();
+        assert!(hidden.author.is_none() && hidden.text.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_older_discord_reply_is_rechecked_without_replaying_or_charging_the_original() {
+    use serenity::all::{MessageReference, MessageReferenceKind};
+    let mut cfg = relay_config();
+    cfg.moderation.user_cooldown_seconds = 30;
+    let (_directory, core) = relay_core(cfg.clone()).await;
+    let source = relay_message(1_000_000_000_000_003_010, "test");
+    let mut reply = relay_message(1_000_000_000_000_003_011, "Got it");
+    reply.guild_id = Some(GuildId::new(1_000_000_000_000_000_004));
+    reply.kind = MessageType::InlineReply;
+    reply.message_reference = Some(
+        MessageReference::new(MessageReferenceKind::Default, source.channel_id)
+            .message_id(source.id)
+            .guild_id(reply.guild_id.unwrap()),
+    );
+    reply.referenced_message = Some(Box::new(source.clone()));
+    let mut events = core.relay_tx.subscribe();
+    assert_eq!(
+        relay_outputs(&core, &reply).await,
+        vec![Output::Notification("Got it".into())]
+    );
+    let crate::model::RelayEvent::Notification(event) = events.try_recv().unwrap() else {
+        panic!("expected a notification");
+    };
+    let preview = event.reply.unwrap();
+    assert_eq!(preview.text, "test");
+    assert_eq!(preview.author.unwrap().username, "viewer");
+    assert!(core.moderation_verdict(&source.id.to_string()).is_none());
+
+    let mut blocked = cfg.clone();
+    blocked
+        .moderation
+        .blocked_user_ids
+        .push(source.author.id.to_string());
+    for policy in [blocked, name_filter_config("test")] {
+        let hidden = notification_reply(&core, &reply, &policy).await.unwrap();
+        assert!(hidden.author.is_none() && hidden.text.is_empty());
+    }
+    let reference = reply.message_reference.clone().unwrap();
+    for invalid in [
+        reference.clone().message_id(reply.id),
+        reference.clone().guild_id(GuildId::new(55)),
+        MessageReference::new(MessageReferenceKind::Forward, source.channel_id)
+            .message_id(source.id),
+    ] {
+        reply.message_reference = Some(invalid);
+        let hidden = notification_reply(&core, &reply, &cfg).await.unwrap();
+        assert!(hidden.author.is_none() && hidden.text.is_empty());
+    }
+    reply.message_reference = Some(reference);
+    core.remember_moderation_verdict(
+        &source.id.to_string(),
+        crate::moderation::MessageVerdict {
+            rejected: true,
+            ..Default::default()
+        },
+    );
+    let hidden = notification_reply(&core, &reply, &cfg).await.unwrap();
+    assert!(hidden.author.is_none() && hidden.text.is_empty());
+}

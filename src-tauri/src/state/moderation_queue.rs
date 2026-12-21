@@ -172,6 +172,7 @@ impl AppCore {
         guild_tag: Option<GuildTagIdentity>,
         timestamp: u64,
         segments: Vec<VisualSegment>,
+        is_reply: bool,
         reason: &str,
         ai_advice: Option<crate::ai::advice::AiAdvice>,
     ) {
@@ -186,6 +187,7 @@ impl AppCore {
             None
         };
         pending.push_back(PendingText {
+            is_reply,
             ai_advice,
             trusted,
             id: self.next_moderation_id.fetch_add(1, Ordering::Relaxed),
@@ -292,6 +294,8 @@ impl AppCore {
             item.guild_tag,
             item.timestamp,
             item.segments,
+            // A review can outlive the original message and its moderation verdict.
+            item.is_reply.then(crate::model::NotificationReply::default),
         )
         .await;
         true

@@ -166,6 +166,7 @@ async fn the_runtime_status_counts_held_texts_for_the_tray() {
         .write()
         .await
         .push_back(crate::model::PendingText {
+            is_reply: false,
             id: 1,
             message_id: "1".into(),
             text: "held".into(),

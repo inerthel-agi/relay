@@ -192,6 +192,8 @@ pub struct PendingMedia {
 #[serde(rename_all = "camelCase")]
 pub struct PendingText {
     pub id: u64,
+    #[serde(skip)]
+    pub(crate) is_reply: bool,
     pub message_id: String,
     pub text: String,
     pub author: AuthorIdentity,
@@ -241,6 +243,14 @@ pub struct VisualSegment {
     pub animated: bool,
 }
 
+/// An empty preview marks a reply whose original must stay private.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct NotificationReply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<AuthorIdentity>,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationEvent {
@@ -250,6 +260,8 @@ pub struct NotificationEvent {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub(crate) game_troll_receipt: bool,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<NotificationReply>,
     pub id: String,
     pub text: String,
     pub author: AuthorIdentity,

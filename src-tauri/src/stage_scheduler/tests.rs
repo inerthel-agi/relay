@@ -11,6 +11,7 @@ async fn pinned_messages_wait_in_a_bounded_lane_without_delaying_media() {
             .enqueue(
                 RelayEvent::Notification(NotificationEvent {
                     game_troll_receipt: false,
+                    reply: None,
                     id: id.to_string(),
                     text: "waiting".into(),
                     author: AuthorIdentity {
@@ -81,6 +82,7 @@ fn music(playback_id: &str, title: &str) -> RelayEvent {
 fn notification(timestamp: u64, id: &str) -> RelayEvent {
     RelayEvent::Notification(NotificationEvent {
         game_troll_receipt: false,
+        reply: None,
         id: id.into(),
         text: "text".into(),
         author: AuthorIdentity {
@@ -275,6 +277,7 @@ async fn reinserts_a_demoted_message_in_its_original_part_order() {
             text,
             RelayEvent::Notification(NotificationEvent {
                 game_troll_receipt: false,
+                reply: None,
                 id: "100".into(),
                 text: "slow text".into(),
                 author: AuthorIdentity {
@@ -488,6 +491,7 @@ async fn a_slow_message_keeps_every_part_when_a_gif_embed_arrives_late() {
             n,
             RelayEvent::Notification(NotificationEvent {
                 game_troll_receipt: false,
+                reply: None,
                 id: "7".into(),
                 text: "Hello world".into(),
                 author: AuthorIdentity {

@@ -51,6 +51,10 @@ function createHarness(target = "obs", language = "en", preview = false, autoGra
     },
     "#notification-avatar": { src: "", onerror: null },
     "#notification-author": { textContent: "" },
+    "#notification-reply": { hidden: true },
+    "#reply-avatar": { hidden: true, removeAttribute() { this.src = ""; } },
+    "#reply-author": { textContent: "" },
+    "#reply-text": { textContent: "" },
     "#notification-guild-tag": { hidden: true },
     "#notification-guild-tag-badge": {
       src: "",
@@ -1450,4 +1454,33 @@ test("a pin that arrives while a card waits for its grant does not stop later ca
   // The waiting card asks for the place again once the pin is gone.
   assert.equal(claims().at(-1), true);
   assert.equal(claims().filter(Boolean).length, 2);
+});
+
+test("replies show one safe context line, hide it on ordinary messages and redact it in anonymous mode", () => {
+  for (const target of ["obs", "widget"]) {
+    const { elements, socket } = createHarness(target, "fr");
+    const send = (type, payload) => socket.emit("message", JSON.stringify({ type, payload }));
+    const pin = (message) => send("messagePin", { pinned: true, message });
+    const first = { ...notification("1"), reply: { author: notification("2", "Alex").author, text: "<b>hello</b>" } };
+    send("config", { notificationsObsEnabled: true });
+    pin(first);
+    assert.equal(elements["#notification-reply"].hidden, false);
+    assert.equal(elements["#reply-author"].textContent, "Alex");
+    assert.equal(elements["#reply-text"].textContent, "<b>hello</b>");
+    assert.equal(elements["#reply-avatar"].src, first.reply.author.displayAvatarUrl);
+    assert.equal(elements["#notification-message"].textContent, "Message 1");
+    send("config", { showAuthor: false });
+    assert.equal(elements["#reply-author"].textContent, "Réponse");
+    assert.equal(elements["#reply-text"].textContent, "");
+    assert.equal(elements["#reply-avatar"].src, "");
+    assert.equal(elements["#reply-avatar"].hidden, true);
+    send("config", { showAuthor: true });
+    assert.equal(elements["#reply-author"].textContent, "Alex");
+    pin({ ...notification("3"), reply: { text: "" } });
+    assert.equal(elements["#reply-author"].textContent, "Réponse");
+    assert.equal(elements["#reply-text"].textContent, "");
+    pin(notification("4"));
+    assert.equal(elements["#notification-reply"].hidden, true);
+    assert.equal(elements["#reply-author"].textContent, "");
+  }
 });

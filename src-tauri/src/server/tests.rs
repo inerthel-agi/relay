@@ -1162,6 +1162,7 @@ fn http_response_with_host(port: u16, path: &str, hostname: &str) -> String {
 fn notifications_use_the_notification_protocol_names() {
     let event = RelayEvent::Notification(crate::model::NotificationEvent {
         game_troll_receipt: false,
+        reply: None,
         id: "1".into(),
         text: "Hello".into(),
         author: AuthorIdentity {
@@ -1350,6 +1351,7 @@ async fn soak_the_stage_with_reconnecting_and_frozen_pages() {
         let event = if sent.is_multiple_of(3) {
             RelayEvent::Notification(crate::model::NotificationEvent {
                 game_troll_receipt: false,
+                reply: None,
                 id,
                 text: "soak".into(),
                 author: AuthorIdentity {

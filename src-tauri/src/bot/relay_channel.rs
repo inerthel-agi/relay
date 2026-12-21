@@ -530,8 +530,133 @@ pub(super) async fn publish_notification(
         message_timestamp(message),
         segments,
         role_ids,
+        notification_reply(core, message, config).await,
     )
     .await
+}
+
+/// Reuse an approved notification or check an older Discord reference locally.
+/// No extra Discord requests, history storage or recursive quotes.
+pub(super) async fn notification_reply(
+    core: &AppCore,
+    message: &Message,
+    config: &AppConfig,
+) -> Option<crate::model::NotificationReply> {
+    if message.kind != MessageType::InlineReply {
+        return None;
+    }
+    Some(
+        approved_reply(core, message, config)
+            .await
+            .unwrap_or_default(),
+    )
+}
+
+async fn approved_reply(
+    core: &AppCore,
+    message: &Message,
+    config: &AppConfig,
+) -> Option<crate::model::NotificationReply> {
+    let source = message.referenced_message.as_deref()?;
+    if !config.show_author
+        || core.outputs_paused()
+        || source.author.bot
+        || source.channel_id != message.channel_id
+        || source
+            .guild_id
+            .is_some_and(|guild| Some(guild) != message.guild_id)
+    {
+        return None;
+    }
+    let id = source.id.to_string();
+    let visible = with_mention_names(&notification_text(source)?, &source.mentions, config);
+    let text = prepare_notification_text(&visible, config.notification_character_limit)?;
+    if config
+        .moderation
+        .blocked_user_ids
+        .contains(&source.author.id.to_string())
+        || !featured::allowed_text(config, &source.content, &text)
+    {
+        return None;
+    }
+    let author = if let Some(verdict) = core.moderation_verdict(&id) {
+        if verdict.rejected
+            || verdict.hold.is_some()
+            || !verdict
+                .lanes
+                .contains(&crate::moderation::Lane::Notifications)
+            || verdict.channel_id != message.channel_id.to_string()
+            || verdict.author_id != source.author.id.to_string()
+        {
+            return None;
+        }
+        let original = core.recent_notification(&id).await?;
+        if original.text != text {
+            return None;
+        }
+        crate::moderation::anonymous_author(original.author, config)
+    } else {
+        if !older_reply_allowed(message, source, &text, config)
+            || core
+                .pending_texts
+                .read()
+                .await
+                .iter()
+                .any(|item| item.message_id == id)
+            || core
+                .pending_media
+                .read()
+                .await
+                .iter()
+                .any(|item| item.media.message_id == id)
+        {
+            return None;
+        }
+        message_author(source, config)
+    };
+    Some(crate::model::NotificationReply {
+        author: Some(author),
+        text: prepare_notification_text(&text, 80)?,
+    })
+}
+
+fn older_reply_allowed(
+    message: &Message,
+    source: &Message,
+    text: &str,
+    config: &AppConfig,
+) -> bool {
+    use crate::moderation::{GateDecision, Lane, ModerationRuntime};
+    let (Some(reference), Some(guild)) = (&message.message_reference, message.guild_id) else {
+        return false;
+    };
+    if reference.kind != serenity::all::MessageReferenceKind::Default
+        || reference.message_id != Some(source.id)
+        || reference.channel_id != message.channel_id
+        || reference.guild_id.is_some_and(|id| id != guild)
+        || !config
+            .channel_feeds(&message.channel_id.to_string())
+            .is_some_and(|feeds| feeds.notifications)
+        || source.edited_timestamp.is_some()
+        || !source.attachments.is_empty()
+        || !source.sticker_items.is_empty()
+        || !source.embeds.is_empty()
+        || (config.ai.watch_messages && !crate::ai::watch::plain(text))
+    {
+        return false;
+    }
+    // The original is not a new post. Do not spend the author's cooldown,
+    // grant role exemptions or send old text to an external provider.
+    let input = message_gate_input(source, &[], false, Lane::Notifications, Vec::new());
+    if config.moderation.min_member_age_days > 0 && input.member_joined_ms.is_none() {
+        return false;
+    }
+    matches!(
+        ModerationRuntime::default()
+            .evaluate_lanes(&input, &[Lane::Notifications], &config.moderation)
+            .0,
+        GateDecision::Pass { .. }
+    )
 }
 
 /// The server tag is member-chosen text shown on stream: the name filter covers it too.

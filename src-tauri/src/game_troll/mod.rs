@@ -859,6 +859,7 @@ async fn run<F: Future<Output = Option<bool>>>(
                 ticket,
                 crate::model::NotificationEvent {
                     game_troll_receipt: true,
+                    reply: None,
                     id,
                     text: notice.text,
                     author: notice.author,

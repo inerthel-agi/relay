@@ -20,7 +20,7 @@ const PLAIN_WORD_CHARS: usize = 12;
 /// One short word without a link or mention ("test", "gg", "salut"): shown at
 /// once. Single-word insults are left to the local word filter. A dot inside
 /// the word ("evil.co", "nitro.gift") or a Markdown link counts as a link.
-fn plain(text: &str) -> bool {
+pub(crate) fn plain(text: &str) -> bool {
     let text = text.trim();
     let chars: Vec<char> = text.chars().collect();
     !chars.is_empty()

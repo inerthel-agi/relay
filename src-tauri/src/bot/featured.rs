@@ -178,6 +178,7 @@ async fn select(
     };
     let event = NotificationEvent {
         game_troll_receipt: false,
+        reply: None,
         id,
         text: text.clone(),
         author: message_author(&source, &config),
@@ -199,7 +200,7 @@ fn source_allowed(config: &AppConfig, channel: ChannelId) -> bool {
         .is_some_and(|feeds| feeds.notifications)
 }
 
-fn allowed_text(config: &AppConfig, original: &str, visible: &str) -> bool {
+pub(super) fn allowed_text(config: &AppConfig, original: &str, visible: &str) -> bool {
     let config =
         crate::moderation::scope_config(config.clone(), crate::moderation::Lane::Notifications);
     [original, visible].into_iter().all(|text| {

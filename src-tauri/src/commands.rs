@@ -1217,6 +1217,7 @@ pub(crate) async fn emit_output_test(
             media: None,
             notification: Some(NotificationEvent {
                 game_troll_receipt: false,
+                reply: None,
                 id: "relay-test-notification".into(),
                 text: "Relay notification test".into(),
                 author,
