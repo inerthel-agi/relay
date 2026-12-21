@@ -34,7 +34,7 @@ export function translatedError(error, t) {
 }
 
 const runtimeMessages = new Set([
-  "trollUnavailable", "trollDisarmed", "trollAccess", "trollForeground", "trollInputUnavailable",
+  "trollUnavailable", "trollDisarmed", "trollAccess", "trollForeground", "trollExclusiveFullscreen", "trollInputUnavailable",
   "trollLiveRequired", "trollBusy", "trollCancelled", "trollFiltered", "trollReplyFailed",
   "trollInvalidGame", "trollInvalidKey", "trollInvalidDigits", "trollInvalidDistance",
   "trollInvalidAccess", "trollInvalidSettings", "trollInvalidEffect", "trollNameConflict",

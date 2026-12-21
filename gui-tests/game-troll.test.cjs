@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { MAX_COOLDOWN_SECONDS, MAX_RAIN_EMOJIS, confirmedGame, cooldownUnit, emojiCodes, emojiImage, gameKeys, gameTrollSettings, initializeGameTroll, trollCatalog, trollReady } = require("../gui/game-troll.mjs");
+const { runtimeMessage } = require("../gui/diagnostics.mjs");
 const { pageMetadata, cardStates } = require("../gui/navigation-layout.mjs");
 const { translations } = require("./all-translations.cjs");
 
@@ -76,7 +77,12 @@ test("Game Troll is reachable from Live and Features; every catalogue, warning a
     assert.ok(html.includes('data-i18n="' + key + '"'));
   }
   assert.match(html, /id="troll-binding-list"[^>]*aria-describedby="troll-layout-help"/);
+  assert.match(html, /id="troll-effect-settings"[^>]*>\s*<summary>[^\n]*id="troll-effects-summary"/);
   for (const lang of Object.values(translations)) {
+    assert.ok(lang.trollEffectsEnabled.includes("{count}"));
+    assert.equal(runtimeMessage("trollExclusiveFullscreen", key => lang[key]), lang.trollExclusiveFullscreen);
+    assert.notEqual(lang.trollExclusiveFullscreen, lang.trollForeground);
+    for (const key of ["trollArmChannel", "trollArmRole", "trollArmEffect", "trollExclusiveFullscreen"]) assert.ok(lang[key]);
     for (const a of Object.values(trollCatalog)) assert.ok(lang[a.label]);
     for (const key of ["trollGameRisk", "trollCloseRisk", "trollSystemLimits", "trollVisualLimits", "trollNoInput", "trollFocusGuard", "trollRouletteInputUnavailable"]) assert.ok(lang[key]);
     assert.match(lang.trollLayoutHelp, /QWERTY/);
@@ -109,17 +115,86 @@ function simulatedPanel(t, boot, invoke) {
   const flush = () => { const due = [...timers.values()]; timers.clear(); due.forEach(fn => fn()); };
   function $(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }
   const enabled = $("#troll-enabled"); enabled.type = "checkbox"; enabled.dataset.trollField = "enabled";
+  const anyGame = $("#troll-any-full-screen"); anyGame.type = "checkbox"; anyGame.dataset.trollField = "anyFullScreenGame";
   const previous = global.document;
   global.document = { createElement: element };
   t.after(() => {
     if (previous === undefined) delete global.document;
     else global.document = previous;
   });
-  const ui = initializeGameTroll({ $, $$: () => [enabled], t: key => key, getBootstrap: () => boot, visible: () => true,
+  const ui = initializeGameTroll({ $, $$: () => [enabled, anyGame], t: key => key === "trollEffectsEnabled" ? "{count} enabled" : key, getBootstrap: () => boot, visible: () => true,
     invoke, setSaveState(el, state) { el.dataset.state = state; }, onConfigChanged() {},
     queueConfigSave: job => job(), clock });
   return { $, enabled, ui, timers, flush };
 }
+
+test("arm hints report the missing requirement and count enabled effects independently of compatibility", async t => {
+  const boot = { config: {} };
+  const { $, ui } = simulatedPanel(t, boot, async () => ({ armed: false, busy: false, inputAvailable: false }));
+  const profile = { ...readyProfile("jump"), games: [], anyFullScreenGame: true };
+  for (const [changes, hint] of [
+    [{ enabled: false }, "trollEnable"],
+    [{ allowedChannelIds: [] }, "trollArmChannel"],
+    [{ allowedRoleIds: [] }, "trollArmRole"],
+    [{ anyFullScreenGame: false }, "trollNeedsGame"],
+    [{}, "trollInputUnavailable"],
+    [{ effects: [] }, "trollArmEffect"],
+  ]) {
+    ui.apply({ ...profile, ...changes });
+    await ui.refresh();
+    assert.equal($("#troll-arm").disabled, true);
+    assert.equal($("#troll-arm-hint").textContent, hint);
+    assert.equal($("#troll-effects-summary").textContent, changes.effects ? "0 enabled" : "1 enabled");
+  }
+  const ink = $("#troll-effect-list").children.find(row => row.dataset.trollEffect === "ink");
+  const box = ink.children[0].children[1].children[0];
+  box.checked = true; box.listeners.change();
+  assert.equal($("#troll-effects-summary").textContent, "1 enabled");
+  assert.equal($("#troll-arm-hint").hidden, true);
+  box.checked = false; box.listeners.change();
+  assert.equal($("#troll-effects-summary").textContent, "0 enabled");
+  assert.equal($("#troll-arm-hint").textContent, "trollArmEffect");
+});
+
+test("visual effects require a listed game or any full-screen game even without input", async t => {
+  const { $, ui } = simulatedPanel(t, { config: {} }, async () => ({ armed: false, busy: false, inputAvailable: false }));
+  ui.apply({ ...readyProfile("ink"), games: [] });
+  await ui.refresh();
+  const anyGame = $("#troll-any-full-screen");
+  for (const anyFullScreenGame of [false, true, false]) {
+    anyGame.checked = anyFullScreenGame;
+    anyGame.listeners.change();
+    const row = $("#troll-effect-list").children.find(item => item.dataset.trollEffect === "ink");
+    const hint = row.children[0].children[0].children.find(item => item.className === "troll-effect__where");
+    assert.equal(hint.textContent, anyFullScreenGame ? "trollWorksEverywhere" : "trollNeedsGame");
+    assert.equal($("#troll-arm-hint").hidden, anyFullScreenGame);
+  }
+});
+
+test("stay armed follows Relay after a save and after Windows input recovers", async t => {
+  const profile = { ...readyProfile("shake"), games: [], anyFullScreenGame: true, stayArmed: true };
+  const boot = { config: { gameTroll: profile } };
+  let available = false;
+  const { $, ui } = simulatedPanel(t, boot, async name => {
+    assert.equal(name, "get_game_troll_status");
+    return { armed: available, busy: false, inputAvailable: available };
+  });
+  ui.apply(profile);
+  await ui.refresh();
+  assert.equal($("#troll-arm-hint").textContent, "trollInputUnavailable");
+  available = true;
+  await ui.refresh();
+  assert.equal($("#troll-live-state").textContent, "trollArmed");
+  available = false;
+  ui.apply({ ...profile, effects: [] });
+  await new Promise(setImmediate);
+  assert.equal($("#troll-arm-hint").textContent, "trollArmEffect");
+  available = true;
+  ui.apply(profile);
+  await new Promise(setImmediate);
+  assert.equal($("#troll-live-state").textContent, "trollArmed");
+  assert.equal($("#troll-stop").disabled, false);
+});
 
 test("local arming, stopping and Panic use volatile state and keep unsaved owner edits", async t => {
   const calls = [];
@@ -162,7 +237,7 @@ test("local arming, stopping and Panic use volatile state and keep unsaved owner
   assert.equal(ui.dirty(), false);
   assert.equal($("#troll-arm").disabled, true);
   assert.equal($("#troll-arm-hint").hidden, false, "a blocked Arm button says why");
-  assert.equal($("#troll-arm-hint").textContent, "trollArmNeeds");
+  assert.equal($("#troll-arm-hint").textContent, "trollEnable");
   boot.outputsPaused = true; await ui.refresh(true);
   assert.equal($("#troll-arm-hint").textContent, "livePanicActive");
   delete boot.outputsPaused;
@@ -483,4 +558,10 @@ test("an emptied number keeps its last valid value, so later saves still go out"
   field.valueAsNumber = NaN; field.listeners.input();
   await flush();
   assert.equal(saved.at(-1).effects[0].durationSeconds, duration);
+});
+
+test("duration advice matches the 30 second limit in every language", () => {
+  for (const lang of Object.values(translations)) {
+    assert.equal(lang.trollInvalidEffect.match(/30/g)?.length, 2);
+  }
 });

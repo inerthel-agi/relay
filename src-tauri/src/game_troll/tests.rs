@@ -296,7 +296,7 @@ fn roulette_and_regular_limits_cover_members_global_time_and_the_chosen_effect()
 
 struct Fake {
     target: Mutex<Option<Target>>,
-    input: bool,
+    input: AtomicBool,
     early: bool,
     gate: Option<Arc<tokio::sync::Semaphore>>,
     calls: mpsc::UnboundedSender<Action>,
@@ -314,7 +314,7 @@ impl Platform for Fake {
         self.full_screen.load(AtomicOrdering::SeqCst)
     }
     fn input_available(&self) -> bool {
-        self.input
+        self.input.load(AtomicOrdering::SeqCst)
     }
     fn started(&self) -> bool {
         self.observable.load(AtomicOrdering::Acquire)
@@ -376,7 +376,7 @@ async fn fixture(
     let (calls, rx) = mpsc::unbounded_channel();
     let fake = Arc::new(Fake {
         target: Mutex::new(Some(target)),
-        input,
+        input: AtomicBool::new(input),
         early,
         gate,
         calls,
@@ -496,30 +496,31 @@ async fn stay_armed_survives_a_save_and_arms_at_start_but_never_through_panic() 
                 .unwrap()
         }
     };
-    assert!(core.game_troll.arm_at_start(|| false).is_none());
+    assert!(core.game_troll.auto_arm(|| false).is_none());
     core.game_troll.arm(true, || false).unwrap();
     save(11).await;
     assert!(!armed(), "a save disarms by default");
     core.update_config(|c| c.game_troll.stay_armed = true)
         .await
         .unwrap();
-    assert!(!armed(), "choosing to stay armed does not arm by itself");
-    core.game_troll.arm(true, || false).unwrap();
+    assert!(armed(), "choosing to stay armed arms a ready profile");
     save(12).await;
     assert!(armed(), "stays armed across a save");
     core.set_outputs_paused(true).await;
     assert!(!armed());
     save(13).await;
     assert!(!armed(), "a save never re-arms after Panic");
-    assert!(core.game_troll.arm_at_start(|| true).unwrap().is_err());
+    assert!(core.game_troll.auto_arm(|| true).unwrap().is_err());
     core.set_outputs_paused(false).await;
-    assert!(
-        core.game_troll
-            .arm_at_start(|| false)
-            .unwrap()
-            .unwrap()
-            .armed
-    );
+    save(14).await;
+    assert!(!armed(), "clearing Panic does not undo its disarm");
+    core.game_troll.arm(true, || false).unwrap();
+    save(15).await;
+    assert!(armed());
+    core.game_troll.arm(false, || false).unwrap();
+    save(16).await;
+    assert!(!armed(), "a manual stop survives saves");
+    core.game_troll.arm(true, || false).unwrap();
     core.update_config(|c| c.game_troll.enabled = false)
         .await
         .unwrap();
@@ -527,6 +528,45 @@ async fn stay_armed_survives_a_save_and_arms_at_start_but_never_through_panic() 
         !armed(),
         "turning Game Troll off disarms even when staying armed"
     );
+}
+
+#[tokio::test]
+async fn stay_armed_retries_only_ready_input_and_respects_stop() {
+    let mut cfg = settings(&[]);
+    cfg.stay_armed = true;
+    let (_dir, core, fake, _rx) = fixture(cfg, false, false, None).await;
+    let runtime = &core.game_troll;
+    let retry = || runtime.auto_arm(|| false).unwrap();
+    let outcome = || crate::auto_arm_retry_outcome(runtime.auto_arm(|| false));
+    assert_eq!(
+        crate::auto_arm_retry_outcome(None),
+        Some("stay armed disabled")
+    );
+    assert_eq!(retry(), Err(Error::Key("trollUnavailable")));
+    core.update_config(|c| c.game_troll.effects = settings(&[Kind::Jump]).effects)
+        .await
+        .unwrap();
+    assert_eq!(retry(), Err(Error::Key("trollInputUnavailable")));
+    assert_eq!(outcome(), None);
+    fake.input.store(true, AtomicOrdering::SeqCst);
+    assert_eq!(outcome(), Some("armed"));
+    assert!(retry().unwrap().armed);
+    runtime.disarm();
+    assert_eq!(outcome(), Some("trollDisarmed"));
+    assert_eq!(retry(), Err(Error::Key("trollDisarmed")));
+    assert!(!runtime.status().armed);
+}
+
+#[tokio::test]
+async fn stay_armed_arms_when_the_first_effect_is_saved() {
+    let mut cfg = settings(&[]);
+    cfg.stay_armed = true;
+    let (_dir, core, _, _rx) = fixture(cfg, false, false, None).await;
+    assert!(!core.game_troll.status().armed);
+    core.update_config(|c| c.game_troll.effects = settings(&[Kind::Ink]).effects)
+        .await
+        .unwrap();
+    assert!(core.game_troll.status().armed);
 }
 
 #[tokio::test]

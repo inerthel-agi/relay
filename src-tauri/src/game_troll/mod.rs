@@ -106,6 +106,7 @@ struct Active {
 struct Session {
     settings: Settings,
     armed: bool,
+    auto_arm_blocked: bool,
     closed: bool,
     soft_paused: bool,
     ordinal: u64,
@@ -213,6 +214,7 @@ impl Runtime {
             session: Mutex::new(Session {
                 settings: cfg.game_troll.clone(),
                 armed: false,
+                auto_arm_blocked: false,
                 closed: false,
                 soft_paused: false,
                 ordinal: 0,
@@ -361,6 +363,7 @@ impl Runtime {
         {
             let mut s = self.lock();
             self.invalidate_admission();
+            s.auto_arm_blocked = true;
             Self::cancel_locked(&mut s);
         }
         self.stop_platform();
@@ -403,54 +406,47 @@ impl Runtime {
             platform.stop();
         }
     }
-    /// Applies saved settings, which ends any running effect and disarms. With "stay armed" an
-    /// armed session is armed again under the new settings, unless Panic is on.
+    /// A ready save can arm a fresh session. Stop and Panic veto automatic arming
+    /// until a successful manual arm or a new session.
     pub fn settings_changed(&self, cfg: &AppConfig, panic: impl FnOnce() -> bool) {
         self.native_name.store(owns_name(cfg), Ordering::Release);
         platform::set_any_full_screen(any_full_screen(cfg));
-        let rearm = {
+        {
             let mut s = self.lock();
             if s.settings == cfg.game_troll {
                 return;
             }
             self.invalidate_admission();
-            let rearm = s.armed && cfg.game_troll.stay_armed;
             s.settings.clone_from(&cfg.game_troll);
             Self::cancel_locked(&mut s);
-            rearm
-        };
-        self.stop_platform();
-        if rearm {
-            let _ = self.arm(true, panic);
         }
+        self.stop_platform();
+        let _ = self.auto_arm(panic);
     }
-    /// Arms at startup when the owner chose to stay armed.
-    pub fn arm_at_start(&self, panic: impl FnOnce() -> bool) -> Option<Result<Status, Error>> {
+    pub fn auto_arm(&self, panic: impl FnOnce() -> bool) -> Option<Result<Status, Error>> {
         let stay = self.lock().settings.stay_armed;
-        stay.then(|| self.arm(true, panic))
+        stay.then(|| self.try_arm(true, panic))
     }
     fn arm(&self, armed: bool, panic: impl FnOnce() -> bool) -> Result<Status, Error> {
         if !armed {
             self.disarm();
             return Ok(self.status());
         }
+        self.try_arm(false, panic)
+    }
+    fn try_arm(&self, automatic: bool, panic: impl FnOnce() -> bool) -> Result<Status, Error> {
         let capability = self
             .platform
             .get()
             .map(|platform| platform.input_available());
         let mut s = self.lock();
-        if s.closed || panic() {
+        if s.closed || panic() || (automatic && (!s.settings.stay_armed || s.auto_arm_blocked)) {
             return Err("trollDisarmed".into());
         }
         let settings = &s.settings;
         let input = capability.ok_or("trollUnavailable")?;
         if command_effects(settings, input).is_empty() {
-            if !input
-                && settings
-                    .effects
-                    .iter()
-                    .any(|e| e.enabled && !e.kind.is_visual())
-            {
+            if !input && !command_effects(settings, true).is_empty() {
                 return Err("trollInputUnavailable".into());
             }
             return Err("trollUnavailable".into());
@@ -458,6 +454,7 @@ impl Runtime {
         if !s.armed {
             self.invalidate_admission();
         }
+        s.auto_arm_blocked = false;
         s.armed = true;
         Ok(Self::status_locked(&s, input))
     }

@@ -16,6 +16,7 @@ fn bundle_discord_locales() -> std::io::Result<()> {
         "trollDisarmed",
         "trollAccess",
         "trollForeground",
+        "trollExclusiveFullscreen",
         "trollInputUnavailable",
         "trollLiveRequired",
         "trollBusy",

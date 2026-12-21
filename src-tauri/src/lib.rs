@@ -104,6 +104,17 @@ const STARTUP_ARGUMENT: &str = "--startup";
 const QUIT_ARGUMENT: &str = "--quit";
 const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
+fn auto_arm_retry_outcome(
+    result: Option<Result<game_troll::Status, game_troll::Error>>,
+) -> Option<&'static str> {
+    match result {
+        Some(Err(game_troll::Error::Key("trollInputUnavailable"))) => None,
+        Some(Err(error)) => Some(error.key()),
+        Some(Ok(_)) => Some("armed"),
+        None => Some("stay armed disabled"),
+    }
+}
+
 #[expect(
     clippy::expect_used,
     reason = "startup: without its icon or its event loop the app cannot run at all"
@@ -190,11 +201,26 @@ pub fn run() {
                 app_log::warn(
                     "Game Troll unavailable: could not register process-exit key release.",
                 );
-            } else if let Some(result) = core.game_troll.arm_at_start(|| core.outputs_paused()) {
+            } else if let Some(result) = core.game_troll.auto_arm(|| core.outputs_paused()) {
                 app_log::info(format_args!(
                     "Game Troll stay armed at startup: {}",
                     result.map_or_else(|e| e.key(), |_| "armed")
                 ));
+                if matches!(result, Err(game_troll::Error::Key("trollInputUnavailable"))) {
+                    let core = core.clone();
+                    tauri::async_runtime::spawn(async move {
+                        loop {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            let result = core.game_troll.auto_arm(|| core.outputs_paused());
+                            if let Some(outcome) = auto_arm_retry_outcome(result) {
+                                app_log::info(format_args!(
+                                    "Game Troll stay armed retry ended: {outcome}"
+                                ));
+                                break;
+                            }
+                        }
+                    });
+                }
             }
             app.manage(core.clone());
             voice_scan::remove_old_models(&core.data_directory);

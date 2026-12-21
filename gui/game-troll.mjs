@@ -118,10 +118,21 @@ export const MAX_RAIN_EMOJIS = 50;
 // Keeps the valid codes of pasted text, without duplicates, up to the number Relay accepts.
 export const emojiCodes = text => [...new Set(String(text).match(/<a?:\w{2,32}:\d{17,20}>/g) || [])].slice(0, MAX_RAIN_EMOJIS);
 
+function armReason(settings, inputAvailable) {
+  if (!settings?.enabled) return "trollEnable";
+  if (!settings.allowedChannelIds?.length) return "trollArmChannel";
+  if (!settings.allowedRoleIds?.length) return "trollArmRole";
+  const effects = settings.effects?.filter(effect => effect.enabled);
+  if (!effects?.length) return "trollArmEffect";
+  const games = playable(settings);
+  const ready = input => effects.some(effect => effect.name?.trim()
+    && games.some(game => usable(effect.kind, game, input)));
+  if (ready(inputAvailable)) return "";
+  return !inputAvailable && ready(true) ? "trollInputUnavailable" : "trollNeedsGame";
+}
+
 export function trollReady(settings, inputAvailable) {
-  if (!settings?.enabled || !settings.allowedChannelIds?.length || !settings.allowedRoleIds?.length) return false;
-  return settings.effects?.some(effect => effect.enabled && effect.name?.trim()
-    && playable(settings).some(game => usable(effect.kind, game, inputAvailable))) || false;
+  return !armReason(settings, inputAvailable);
 }
 
 // The catalogue lists effects by what they need: nothing, a key or the mouse.
@@ -188,19 +199,19 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
 
   function renderStatus() {
     const data = getBootstrap(), available = status?.inputAvailable === true;
-    const ready = trollReady(saved, available);
+    const missing = armReason(edited ? draft : saved, available);
     const state = !status ? "trollStatusUnknown" : status.busy ? "trollBusy" :
       status.armed ? "trollArmed" : "trollDisarmed";
     $("#troll-live-state").textContent = t(state);
     const capability = $("#troll-capability");
     capability.hidden = available;
     if (!available) capability.textContent = t(status ? "trollNoInput" : "trollStatusUnknown");
-    arm.disabled = !status || commanding || saving || edited || !ready ||
+    arm.disabled = !status || commanding || saving || edited || Boolean(missing) ||
       Boolean(data?.outputsPaused) || status.armed || status.busy;
     // A blocked Arm button says why instead of ignoring the click.
     const hint = $("#troll-arm-hint");
     const reason = !status || status.armed || status.busy ? "" :
-      data?.outputsPaused ? "livePanicActive" : ready ? "" : "trollArmNeeds";
+      data?.outputsPaused ? "livePanicActive" : missing;
     hint.hidden = !reason;
     hint.textContent = reason ? t(reason) : "";
     stop.disabled = commanding || Boolean(status && !status.armed && !status.busy);
@@ -222,7 +233,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
     || item.executable.split(/[\\/]/).pop().replace(/\.exe$/i, "");
 
   function where(kind) {
-    if (trollCatalog[kind].control === "visual") return t("trollWorksEverywhere");
+    if (trollCatalog[kind].control === "visual") return t(playable(draft).length ? "trollWorksEverywhere" : "trollNeedsGame");
     if (status?.inputAvailable === false) return t("trollInputOff");
     const names = draft.games.filter(item => usable(kind, item, true)).map(gameName);
     if (draft.anyFullScreenGame && usable(kind, generalGame, true)) names.push(t("trollAnyFullScreen"));
@@ -323,6 +334,8 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
 
   // One switch per effect. `focusKind` keeps focus on a switch the owner just used.
   function renderEffects(focusKind) {
+    const count = draft.effects.filter(effect => effect.enabled).length;
+    $("#troll-effects-summary").textContent = t("trollEffectsEnabled").replace("{count}", count);
     let focus = null;
     const rows = effectGroups.flatMap(([title, controls]) => [node("h4", "kicker troll-effects__group", t(title)),
       ...Object.entries(trollCatalog).filter(([, entry]) => controls.includes(entry.control)).map(([kind, entry]) => {
@@ -506,6 +519,7 @@ export function initializeGameTroll({ $, $$, t, invoke, setSaveState, queueConfi
         if (field.type === "checkbox") draft[name] = field.checked;
         else if (entered(typed(field))) draft[name] = typed(field);
       }
+      if (name === "anyFullScreenGame") renderEffects();
       mark();
     };
     field.addEventListener(field.type === "checkbox" ? "change" : "input", update);
