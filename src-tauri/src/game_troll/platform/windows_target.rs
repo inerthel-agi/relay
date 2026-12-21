@@ -1,6 +1,6 @@
 use super::{
     Target, any_full_screen, chromium_class, executable_path, forbidden_class, forbidden_name,
-    forbidden_product,
+    forbidden_product, java_executable,
 };
 use std::{
     ffi::{OsStr, OsString, c_void},
@@ -202,7 +202,7 @@ pub(super) fn loose_product_allowed(path: &Path) -> bool {
     };
     path.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| java(name) || !forbidden_name(name))
+        .is_some_and(|name| java_executable(name) || !forbidden_name(name))
         && !system_image(path)
         && is_executable_image(path)
         && info_ok().unwrap_or(false)
@@ -547,7 +547,7 @@ fn process_started(handle: HANDLE) -> Option<u64> {
     (started != 0).then_some(started)
 }
 
-fn process_image(handle: HANDLE) -> Option<PathBuf> {
+fn process_image(handle: HANDLE, allow_java: bool) -> Option<PathBuf> {
     let mut name = vec![0u16; 32768];
     let mut len = name.len() as u32;
     unsafe {
@@ -559,7 +559,8 @@ fn process_image(handle: HANDLE) -> Option<PathBuf> {
         )
         .ok()?
     };
-    executable_path(Path::new(&OsString::from_wide(name.get(..len as usize)?)))
+    let name = OsString::from_wide(name.get(..len as usize)?);
+    executable_path(Path::new(&name), allow_java)
 }
 
 /// Ends the game like Task Manager's End task, so its own quit prompt cannot keep it open.
@@ -580,7 +581,7 @@ pub(super) fn end_process(target: &Target, active: &dyn Fn() -> bool) -> bool {
         let handle = HANDLE(process.as_raw_handle());
         target.pid != std::process::id()
             && process_started(handle) == Some(target.started)
-            && process_image(handle).as_ref() == Some(&target.exe)
+            && process_image(handle, false).as_ref() == Some(&target.exe)
             && ordinary_pair(
                 ordinary_integrity(GetCurrentProcess()),
                 ordinary_integrity(handle),
@@ -631,7 +632,8 @@ pub(super) fn foreground() -> Option<Target> {
             return None;
         }
         let class = window_class(w)?;
-        let relaxed = any_full_screen() && chromium_class(&class);
+        let any = any_full_screen();
+        let relaxed = any && chromium_class(&class);
         if forbidden_class(&class) && !relaxed {
             return None;
         }
@@ -641,7 +643,8 @@ pub(super) fn foreground() -> Option<Target> {
         if pid == std::process::id() {
             return None;
         }
-        let exe = process_image(HANDLE(process.process.as_raw_handle()))?;
+        let exe = process_image(HANDLE(process.process.as_raw_handle()), any)?;
+        let java = java_executable(exe.file_name()?.to_str()?);
         let mut last_pid = 0;
         if GetForegroundWindow() != w
             || GetWindowThreadProcessId(w, Some(&mut last_pid)) != process.thread
@@ -650,17 +653,22 @@ pub(super) fn foreground() -> Option<Target> {
             return None;
         }
         let target = Target {
+            full_screen_only: false,
             hwnd: w.0 as isize,
             pid,
             started,
             exe,
         };
-        // A Chromium window passes only as a full-screen game, never as a windowed app.
-        (!forbidden_class(&class) || fills_monitor(&target)).then_some(target)
+        // Neither exception applies to a windowed app.
+        (!(relaxed || java) || fills_monitor(&target)).then_some(target)
     }
 }
 
 pub(super) fn current_window(target: &Target) -> bool {
+    (!target.full_screen_only || fills_monitor(target)) && window_in_front(target)
+}
+
+pub(super) fn window_in_front(target: &Target) -> bool {
     let mut pid = 0;
     unsafe {
         GetForegroundWindow() == hwnd(target)
@@ -866,24 +874,32 @@ pub(super) fn fills_monitor(target: &Target) -> bool {
     if monitor.is_invalid() || !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
         return false;
     }
-    let m = info.rcMonitor;
-    (i64::from(x), i64::from(y), i64::from(w), i64::from(h))
-        == (
-            i64::from(m.left),
-            i64::from(m.top),
-            i64::from(m.right) - i64::from(m.left),
-            i64::from(m.bottom) - i64::from(m.top),
-        )
+    covers_monitor((x, y, w, h), info.rcMonitor)
 }
 
-pub(super) fn visual_possible(target: &Target) -> bool {
-    use windows::Win32::UI::Shell::{
-        QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
-    };
-    bounds(target).is_some()
-        && unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| {
-            !matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
-        })
+fn covers_monitor((x, y, w, h): (i32, i32, u32, u32), m: RECT) -> bool {
+    // Allow one physical pixel of rounding per edge, including on negative-origin monitors.
+    x.abs_diff(m.left) <= 1
+        && y.abs_diff(m.top) <= 1
+        && (i64::from(x) + i64::from(w)).abs_diff(i64::from(m.right)) <= 1
+        && (i64::from(y) + i64::from(h)).abs_diff(i64::from(m.bottom)) <= 1
+}
+
+fn visual_state(
+    state: windows::Win32::UI::Shell::QUERY_USER_NOTIFICATION_STATE,
+) -> Result<(), &'static str> {
+    use windows::Win32::UI::Shell::{QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN};
+    match state {
+        QUNS_RUNNING_D3D_FULL_SCREEN => Err("trollExclusiveFullscreen"),
+        QUNS_PRESENTATION_MODE => Err("trollUnavailable"),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn visual_possible(target: &Target) -> Result<(), &'static str> {
+    use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+    bounds(target).ok_or("trollForeground")?;
+    visual_state(unsafe { SHQueryUserNotificationState() }.map_err(|_| "trollUnavailable")?)
 }
 
 fn place_owned(popup: HWND, target: &Target) -> bool {
@@ -968,7 +984,7 @@ pub(super) fn track_owned(popup: HWND, target: &Target) -> bool {
         let required = (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0 as isize;
         style & required == required
             && style & WS_EX_TOPMOST.0 as isize == 0
-            && visual_possible(target)
+            && visual_possible(target).is_ok()
             && IsWindowVisible(popup).as_bool()
             && !IsIconic(popup).as_bool()
             && DwmGetWindowAttribute(popup, DWMWA_CLOAKED, (&mut cloak as *mut u32).cast(), 4)
@@ -1172,6 +1188,8 @@ fn window_at(target: &Target, point: (i32, i32)) -> Option<(isize, u32)> {
 #[derive(Clone, Copy)]
 pub(super) struct PointerProof {
     start: (i32, i32),
+    origins: Origins,
+    rect: (i32, i32, u32, u32),
     hover: (isize, u32),
     profile: Option<MotionProfile>,
 }
@@ -1179,25 +1197,26 @@ pub(super) struct PointerProof {
 #[cfg(not(test))]
 impl PointerProof {
     fn over(self, target: &Target) -> Result<(), String> {
-        let now = cursor();
-        if now != Some(self.start) {
+        let now = cursor().ok_or("the cursor position is unavailable")?;
+        if !self.origins.contains(now) {
             return Err(format!(
                 "the cursor moved from {:?} to {now:?} between the check and the input",
                 self.start
             ));
         }
-        if window_at(target, self.start) != Some(self.hover) {
+        if window_at(target, now) != Some(self.hover) {
             return Err("another window came under the cursor".into());
         }
         Ok(())
     }
 
     fn unchanged(self, target: &Target) -> Result<(), String> {
-        if !self
-            .profile
-            .is_none_or(|profile| bounds(target).and_then(motion_profile) == Some(profile))
+        if bounds(target) != Some(self.rect)
+            || self
+                .profile
+                .is_some_and(|profile| motion_profile(self.rect) != Some(profile))
         {
-            return Err("the mouse speed or cursor clip changed".into());
+            return Err("the game area, mouse speed or cursor clip changed".into());
         }
         if game_child_thread(target.hwnd, target.pid, self.hover.0) != Some(self.hover.1) {
             return Err("the game window under the cursor changed".into());
@@ -1205,19 +1224,18 @@ impl PointerProof {
         self.over(target)
     }
 
-    pub(super) fn still_over(self, target: &Target) -> bool {
-        self.over(target)
-            .map_or_else(|reason| self.refuse(reason), |()| true)
-    }
-
     pub(super) fn current(self, target: &Target) -> bool {
         self.unchanged(target)
             .map_or_else(|reason| self.refuse(reason), |()| true)
     }
 
-    /// The cursor is no longer where this proof was checked from.
+    pub(super) fn still_over(self, target: &Target) -> bool {
+        self.over(target)
+            .map_or_else(|reason| self.refuse(reason), |()| true)
+    }
+
     pub(super) fn moved(self) -> bool {
-        cursor() != Some(self.start)
+        self.origins.moved(cursor())
     }
 
     /// Logs a refusal, except a moved cursor: the input is then checked again from there.
@@ -1251,18 +1269,23 @@ pub(super) fn until_passes<T, E>(
 }
 
 #[cfg(not(test))]
-pub(super) fn checked_pointer(target: &Target, dx: i32, dy: i32) -> Option<PointerProof> {
+pub(super) fn checked_pointer(
+    target: &Target,
+    dx: i32,
+    dy: i32,
+    mut widen: bool,
+) -> Option<PointerProof> {
     until_passes(
         std::time::Duration::from_millis(RECHECK_MS),
         std::time::Duration::from_millis(2),
-        || pointer_once(target, dx, dy),
+        || pointer_once(target, dx, dy, std::mem::replace(&mut widen, true)),
     )
     .map_err(|reason| noted(false, reason))
     .ok()
 }
 
 #[cfg(not(test))]
-fn pointer_once(target: &Target, dx: i32, dy: i32) -> Result<PointerProof, String> {
+fn pointer_once(target: &Target, dx: i32, dy: i32, widen: bool) -> Result<PointerProof, String> {
     let rect = bounds(target).ok_or("the game window has no size")?;
     let start = cursor().ok_or("the cursor position is unavailable")?;
     let hover = window_at(target, start)
@@ -1278,7 +1301,7 @@ fn pointer_once(target: &Target, dx: i32, dy: i32) -> Result<PointerProof, Strin
     let budget = std::time::Instant::now();
     let mut previous = hover;
     let stop = std::cell::Cell::new(None);
-    let owns = |x: i32, y: i32| {
+    let mut owns = |x: i32, y: i32| {
         if budget.elapsed() > std::time::Duration::from_millis(100) {
             stop.set(Some("checking the path took over 100 ms"));
             return false;
@@ -1296,22 +1319,24 @@ fn pointer_once(target: &Target, dx: i32, dy: i32) -> Result<PointerProof, Strin
         }
         true
     };
-    let allowed = motion_envelope(
-        rect,
-        start,
-        (dx, dy),
-        profile.unwrap_or(MotionProfile::Bounded(1)),
-        owns,
-    );
-    if !allowed {
+    let motion = profile.unwrap_or(MotionProfile::Bounded(1));
+    let mut check = |drift| checked_origins(rect, start, (dx, dy), motion, drift, &mut owns);
+    // Only retries pay for a wider scan. A blocked neighbour still allows a narrower proof.
+    let wide = match motion {
+        MotionProfile::Confined(_) if widen => check(CONFINED_DRIFT),
+        _ => None,
+    };
+    let Some(origins) = wide.or_else(|| check(1)).or_else(|| check(0)) else {
         return Err(format!(
             "{} (cursor {start:?}, move {dx},{dy}, {:?}, game {rect:?})",
             stop.get().unwrap_or("the path leaves the game area"),
-            profile.unwrap_or(MotionProfile::Bounded(1)),
+            motion,
         ));
-    }
+    };
     let proof = PointerProof {
         start,
+        origins,
+        rect,
         hover,
         profile,
     };
@@ -1324,41 +1349,62 @@ fn pointer_once(target: &Target, dx: i32, dy: i32) -> Result<PointerProof, Strin
 
 #[cfg(not(test))]
 pub(super) fn pointer_allows(target: &Target, dx: i32, dy: i32) -> bool {
-    checked_pointer(target, dx, dy).is_some()
+    checked_pointer(target, dx, dy, false).is_some()
 }
 
-fn motion_envelope(
+#[derive(Clone, Copy)]
+struct Origins {
+    x: (i32, i32),
+    y: (i32, i32),
+}
+
+impl Origins {
+    fn moved(self, now: Option<(i32, i32)>) -> bool {
+        now.is_none_or(|point| !self.contains(point))
+    }
+
+    fn contains(self, (x, y): (i32, i32)) -> bool {
+        (self.x.0..=self.x.1).contains(&x) && (self.y.0..=self.y.1).contains(&y)
+    }
+}
+
+const MAX_POINTER_PIXELS: i64 = 16_384;
+// A 16k scan took 24 ms on Windows. Limit speculative neighbours, never the required path.
+const NEIGHBOUR_PIXELS: i64 = 1_024;
+const CONFINED_DRIFT: i32 = 400;
+
+fn checked_origins(
     rect: (i32, i32, u32, u32),
     start: (i32, i32),
     delta: (i32, i32),
     profile: MotionProfile,
+    drift: i32,
     mut owns: impl FnMut(i32, i32) -> bool,
-) -> bool {
+) -> Option<Origins> {
     let raw = match profile {
         // Windows holds the cursor inside the clip, so the requested endpoint may lie past its
         // edge: the reachable stretch up to that edge is checked below.
-        MotionProfile::Confined(_) => start,
-        _ => match motion_endpoint(rect, start, delta) {
-            Some(raw) => raw,
-            None => return false,
-        },
+        MotionProfile::Confined(clip) => {
+            if !confined(rect, clip) {
+                return None;
+            }
+            start
+        }
+        _ => motion_endpoint(rect, start, delta)?,
     };
     if !owns(start.0, start.1) || !owns(raw.0, raw.1) {
-        return false;
+        return None;
     }
     let end = match profile {
         MotionProfile::Bounded(gain) => {
             if !(1..=4).contains(&gain) {
-                return false;
+                return None;
             }
-            let (Some(dx), Some(dy)) = (delta.0.checked_mul(gain), delta.1.checked_mul(gain))
-            else {
-                return false;
-            };
-            let Some(end) = motion_endpoint(rect, start, (dx, dy)) else {
-                return false;
-            };
-            end
+            motion_endpoint(
+                rect,
+                start,
+                (delta.0.checked_mul(gain)?, delta.1.checked_mul(gain)?),
+            )?
         }
         MotionProfile::Clip((left, top, right, bottom))
         | MotionProfile::Confined((left, top, right, bottom)) => {
@@ -1366,7 +1412,7 @@ fn motion_envelope(
             // pushed past the edge. Either way its possible endpoints stop at the existing clip
             // (or desktop) edge in the direction of travel.
             if !(left..right).contains(&start.0) || !(top..bottom).contains(&start.1) {
-                return false;
+                return None;
             }
             let edge = |origin: i32, d: i32, low: i32, high: i32| match d.cmp(&0) {
                 std::cmp::Ordering::Less => low,
@@ -1377,26 +1423,68 @@ fn motion_envelope(
                 edge(start.0, delta.0, left, right),
                 edge(start.1, delta.1, top, bottom),
             );
-            if motion_endpoint(rect, end, (0, 0)).is_none() {
-                return false;
-            }
-            end
+            motion_endpoint(rect, end, (0, 0))?
         }
     };
-    let width = (i64::from(end.0) - i64::from(start.0)).abs() + 1;
-    let height = (i64::from(end.1) - i64::from(start.1)).abs() + 1;
-    // Large catalogue motions use a single axis. Only the small shake spans both axes.
-    if width.saturating_mul(height) > 16_384 {
-        return false;
+    // Cover every reachable path from the neighbouring starts, including acceleration.
+    let mut origins = Origins {
+        x: (start.0.saturating_sub(drift), start.0.saturating_add(drift)),
+        y: (start.1.saturating_sub(drift), start.1.saturating_add(drift)),
+    };
+    let mut left = origins.x.0.min(end.0.saturating_sub(drift));
+    let mut top = origins.y.0.min(end.1.saturating_sub(drift));
+    let mut right = origins.x.1.max(end.0.saturating_add(drift));
+    let mut bottom = origins.y.1.max(end.1.saturating_add(drift));
+    match profile {
+        MotionProfile::Confined((l, t, r, b)) => {
+            left = left.max(l);
+            top = top.max(t);
+            right = right.min(r - 1);
+            bottom = bottom.min(b - 1);
+            let width = i64::from(r) - i64::from(l);
+            let height = i64::from(b) - i64::from(t);
+            if drift > 1 && width.saturating_mul(height) <= NEIGHBOUR_PIXELS {
+                (left, top, right, bottom) = (l, t, r - 1, b - 1);
+            } else if drift > 0 {
+                // On long sweeps check just the current row or column. Moving off
+                // it requires a fresh proof from the new cursor position.
+                let radius = |span: i64| ((NEIGHBOUR_PIXELS / span - 1) / 2) as i32;
+                if delta.1 == 0 {
+                    let dy = radius(i64::from(right) - i64::from(left) + 1);
+                    top = top.max(start.1.saturating_sub(dy));
+                    bottom = bottom.min(start.1.saturating_add(dy));
+                } else if delta.0 == 0 {
+                    let dx = radius(i64::from(bottom) - i64::from(top) + 1);
+                    left = left.max(start.0.saturating_sub(dx));
+                    right = right.min(start.0.saturating_add(dx));
+                }
+            }
+            // From anywhere in this band the same motion stops at the same clip edge.
+            origins = Origins {
+                x: (left, right),
+                y: (top, bottom),
+            };
+        }
+        MotionProfile::Bounded(_) => {
+            motion_endpoint(rect, (left, top), (0, 0))?;
+            motion_endpoint(rect, (right, bottom), (0, 0))?;
+        }
+        MotionProfile::Clip(_) if drift != 0 => return None,
+        MotionProfile::Clip(_) => {}
     }
-    for y in start.1.min(end.1)..=start.1.max(end.1) {
-        for x in start.0.min(end.0)..=start.0.max(end.0) {
+    let width = i64::from(right) - i64::from(left) + 1;
+    let height = i64::from(bottom) - i64::from(top) + 1;
+    if width.saturating_mul(height) > MAX_POINTER_PIXELS {
+        return None;
+    }
+    for y in top..=bottom {
+        for x in left..=right {
             if !owns(x, y) {
-                return false;
+                return None;
             }
         }
     }
-    true
+    Some(origins)
 }
 
 fn motion_endpoint(
@@ -1422,6 +1510,158 @@ fn motion_endpoint(
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GUITHREADINFO_FLAGS};
+
+    fn motion_envelope(
+        rect: (i32, i32, u32, u32),
+        start: (i32, i32),
+        delta: (i32, i32),
+        profile: MotionProfile,
+        owns: impl FnMut(i32, i32) -> bool,
+    ) -> bool {
+        checked_origins(rect, start, delta, profile, 0, owns).is_some()
+    }
+
+    #[test]
+    fn confined_checks_fit_a_frame_without_skipping_pixels_on_a_new_path() {
+        let game = (0, 0, 1040, 480);
+        let held = MotionProfile::Confined((16, 16, 1024, 464));
+        for (delta, edge) in [
+            ((20, 0), (1023, 240)),
+            ((-20, 0), (16, 240)),
+            ((0, 4), (520, 463)),
+            ((0, -4), (520, 16)),
+        ] {
+            let start = (520, 240);
+            let mut visits = 0;
+            let area = checked_origins(game, start, delta, held, CONFINED_DRIFT, |_, _| {
+                visits += 1;
+                true
+            })
+            .unwrap();
+            assert!(visits <= 1024 + 2, "scanned {visits} pixels");
+            assert!(area.contains(edge));
+            assert!(area.moved(Some((920, 266))));
+            let blocked = |x, y| (x, y) != edge;
+            assert!(checked_origins(game, start, delta, held, CONFINED_DRIFT, blocked).is_none());
+        }
+        // The new row must be checked all the way to the clip edge.
+        assert!(!motion_envelope(game, (920, 266), (20, 0), held, |x, y| {
+            (x, y) != (1000, 266)
+        }));
+    }
+
+    #[test]
+    fn a_confined_cursor_can_cross_the_verified_clip_but_not_an_obstruction() {
+        let game = (-1920, 0, 1920, 1080);
+        let clip = MotionProfile::Confined((-1460, 200, -1430, 230));
+        let check = |blocked| {
+            checked_origins(
+                game,
+                (-1450, 201),
+                (-20, 0),
+                clip,
+                CONFINED_DRIFT,
+                |x, y| (x, y) != blocked,
+            )
+        };
+        let area = check((-1430, 200)).unwrap();
+        assert!(area.contains((-1431, 227)));
+        assert!(area.contains((-1460, 229)));
+        assert!(!area.contains((-1430, 200)));
+        assert!(!area.contains((-1460, 230)));
+        assert!(check((-1440, 213)).is_none());
+        assert!(!motion_envelope(
+            game,
+            (-1450, 201),
+            (-20, 0),
+            MotionProfile::Confined((-1500, 200, 1, 230)),
+            |_, _| true
+        ));
+        assert!(motion_envelope(
+            game,
+            (-1450, 201),
+            (-20, 0),
+            clip,
+            |x, _| x != -1440
+        ));
+    }
+
+    #[test]
+    fn a_large_confined_clip_only_accepts_a_verified_strip() {
+        let game = (0, 0, 2560, 1440);
+        let held = MotionProfile::Confined((0, 0, 2560, 1440));
+        for (delta, inside, outside) in [
+            ((20, 0), (880, 720), (1280, 721)),
+            ((0, -20), (1280, 746), (1281, 720)),
+        ] {
+            let mut visits = 0;
+            let area = checked_origins(game, (1280, 720), delta, held, CONFINED_DRIFT, |_, _| {
+                visits += 1;
+                true
+            })
+            .unwrap();
+            assert!(visits <= 16_384 + 2);
+            assert!(area.contains(inside));
+            assert!(!area.contains(outside));
+            let blocked = |x, y| (x, y) != inside;
+            assert!(
+                checked_origins(game, (1280, 720), delta, held, CONFINED_DRIFT, blocked).is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn cursor_drift_requires_the_entire_neighbouring_path_to_be_safe() {
+        let game = (0, 0, 100, 100);
+        let start = (40, 50);
+        let held = MotionProfile::Confined((0, 0, 100, 100));
+        let band = checked_origins(game, start, (20, 0), held, 1, |_, _| true).unwrap();
+        assert!(band.contains((41, 49)));
+        assert!(band.contains((99, 51)));
+        assert!(!band.contains((100, 50)));
+        assert!(!band.contains((38, 50)));
+        assert!(!band.contains((40, 52)));
+        let bounded = checked_origins(
+            game,
+            start,
+            (20, 0),
+            MotionProfile::Bounded(1),
+            1,
+            |_, _| true,
+        )
+        .unwrap();
+        assert!(!bounded.moved(Some((41, 49))));
+        assert!(bounded.moved(Some((42, 49))));
+        assert!(bounded.moved(None));
+        assert!(!bounded.contains((42, 50)));
+        let check = |profile, blocked| {
+            checked_origins(game, start, (20, 0), profile, 1, |x, y| (x, y) != blocked).is_some()
+        };
+        assert!(check(held, (100, 50)));
+        assert!(!check(held, (99, 51)));
+        assert!(!check(held, (39, 49)));
+        assert!(!check(MotionProfile::Bounded(2), (81, 49)));
+        assert!(check(MotionProfile::Bounded(2), (82, 49)));
+        assert!(!check(MotionProfile::Clip((0, 0, 100, 100)), (100, 50)));
+        assert!(
+            checked_origins(
+                game,
+                (79, 50),
+                (20, 0),
+                MotionProfile::Bounded(1),
+                1,
+                |_, _| true
+            )
+            .is_none()
+        );
+        assert!(motion_envelope(
+            game,
+            (79, 50),
+            (20, 0),
+            MotionProfile::Bounded(1),
+            |_, _| true
+        ));
+    }
 
     const ROOT: isize = 1;
     const GAME: u32 = 77;
@@ -1790,12 +2030,18 @@ mod tests {
         assert!(loose_product_allowed(&path));
         for (name, ok) in [
             ("javaw.exe", true),
+            ("JAVA.EXE", true),
+            ("obs64.exe", false),
+            ("python.exe", false),
             ("chrome.exe", false),
             ("Discord.exe", false),
         ] {
             let other = dir.path().join(name);
             std::fs::write(&other, bytes).unwrap();
             assert_eq!(loose_product_allowed(&other), ok, "{name}");
+            assert_eq!(executable_path(&other, true).is_some(), ok, "{name}");
+            assert!(executable_path(&other, false).is_none());
+            assert!(super::super::canonical_game(&other).is_none());
         }
     }
     #[test]
@@ -1811,6 +2057,37 @@ mod tests {
         assert_eq!(integrity_rid(&[1, 1, 0, 0, 0, 0, 0, 5, 0, 32, 0, 0]), None);
         assert_eq!(integrity_rid(&[1, 1, 0, 0]), None);
     }
+    #[test]
+    fn fullscreen_tolerates_one_pixel_per_edge_but_not_a_taskbar_or_a_shifted_window() {
+        let m = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
+        assert!(covers_monitor((-1920, 0, 1920, 1080), m));
+        assert!(covers_monitor((-1919, -1, 1918, 1082), m));
+        assert!(!covers_monitor((-1919, 0, 1921, 1080), m));
+        assert!(!covers_monitor((-1920, 0, 1920, 1040), m));
+        assert!(!covers_monitor((-1922, 0, 1922, 1080), m));
+    }
+
+    #[test]
+    fn exclusive_fullscreen_has_a_distinct_visual_refusal() {
+        use windows::Win32::UI::Shell::{
+            QUNS_ACCEPTS_NOTIFICATIONS, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        assert_eq!(
+            visual_state(QUNS_RUNNING_D3D_FULL_SCREEN),
+            Err("trollExclusiveFullscreen")
+        );
+        assert_eq!(
+            visual_state(QUNS_PRESENTATION_MODE),
+            Err("trollUnavailable")
+        );
+        assert_eq!(visual_state(QUNS_ACCEPTS_NOTIFICATIONS), Ok(()));
+    }
+
     #[test]
     fn intended_motion_must_start_and_end_inside_the_same_game_without_cursor_repositioning() {
         let rect = (-2000, 100, 1000, 800);

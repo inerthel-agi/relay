@@ -8,6 +8,7 @@ use std::sync::{
 
 fn game() -> Target {
     Target {
+        full_screen_only: false,
         hwnd: 10,
         pid: 20,
         started: 30,
@@ -21,12 +22,14 @@ struct Fake {
     panic_on_check: AtomicBool,
     panic_before_send: AtomicBool,
     preflight: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    postflight: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     physically_down: Mutex<HashSet<Key>>,
     synthetic: Mutex<HashSet<Key>>,
     events: Mutex<Vec<Input>>,
     acceptance: Mutex<VecDeque<usize>>,
     available: AtomicBool,
     readable: AtomicBool,
+    full_screen: AtomicBool,
     pointer_on_game: AtomicBool,
     cursor_x: AtomicI32,
     cursor_y: AtomicI32,
@@ -50,12 +53,14 @@ impl Fake {
             panic_on_check: AtomicBool::new(false),
             panic_before_send: AtomicBool::new(false),
             preflight: Mutex::new(None),
+            postflight: Mutex::new(None),
             physically_down: Mutex::new(HashSet::new()),
             synthetic: Mutex::new(HashSet::new()),
             events: Mutex::new(vec![]),
             acceptance: Mutex::new(VecDeque::new()),
             available: AtomicBool::new(true),
             readable: AtomicBool::new(true),
+            full_screen: AtomicBool::new(true),
             pointer_on_game: AtomicBool::new(true),
             cursor_x: AtomicI32::new(3000),
             cursor_y: AtomicI32::new(3000),
@@ -100,6 +105,13 @@ impl Fake {
     }
 }
 impl Device for Fake {
+    fn window_in_front(&self, target: &Target) -> bool {
+        self.foreground()
+            .is_some_and(|window| window.hwnd == target.hwnd && window.pid == target.pid)
+    }
+    fn full_screen(&self, _: &Target) -> bool {
+        self.full_screen.load(Ordering::SeqCst)
+    }
     fn foreground(&self) -> Option<Target> {
         self.target.lock().unwrap().clone()
     }
@@ -132,8 +144,9 @@ impl Device for Fake {
         events: &[Input],
         _owned: &[Key],
         active: &dyn Fn() -> bool,
+        commit: &Submit<'_>,
     ) -> Dispatch {
-        if self.foreground().as_ref() != Some(target) {
+        if !self.on_target(target) {
             return Dispatch {
                 accepted: 0,
                 target_unchanged: false,
@@ -149,11 +162,16 @@ impl Device for Fake {
                 target_unchanged: true,
             };
         }
-        assert!(
-            !self.panic_before_send.swap(false, Ordering::SeqCst),
-            "simulated panic in pre-send validation"
-        );
-        let accepted = self.accept(events);
+        let accepted = commit(&|| {
+            assert!(
+                !self.panic_before_send.swap(false, Ordering::SeqCst),
+                "simulated panic at the final send"
+            );
+            self.accept(events)
+        });
+        if let Some(postflight) = self.postflight.lock().unwrap().take() {
+            postflight();
+        }
         if let Some(cancel) = self.cancel_after_send.lock().unwrap().take() {
             cancel.send_replace(true);
         }
@@ -162,7 +180,7 @@ impl Device for Fake {
         }
         Dispatch {
             accepted,
-            target_unchanged: self.foreground().as_ref() == Some(target),
+            target_unchanged: self.on_target(target),
         }
     }
     fn release(&self, keys: &[Key]) -> usize {
@@ -1315,4 +1333,92 @@ async fn a_full_timer_without_native_countdown_attestation_cannot_issue_the_clos
         Err("trollCancelled")
     );
     assert!(logged(&r).is_empty());
+}
+
+#[test]
+fn stop_can_interrupt_native_preflight_without_waiting_for_send_or_close() {
+    for close in [false, true] {
+        let r = runner();
+        r.state().current = Some(27);
+        let (_tx, rx) = watch::channel(false);
+        let observer = r.clone();
+        *r.device.preflight.lock().unwrap() = Some(Box::new(move || {
+            assert!(
+                observer.state.try_lock().is_ok(),
+                "native preflight holds the Panic lock"
+            );
+            observer.stop();
+        }));
+        let result = if close {
+            r.end_game(27, &game(), open_gate(&rx))
+        } else {
+            r.dispatch(27, &game(), &[Input::Down(Key::Space)], open_gate(&rx))
+        };
+        assert_eq!(result, Err("trollCancelled"));
+        assert!(logged(&r).is_empty() && ended(&r).is_empty());
+        assert!(r.state().keys.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn windowed_transition_releases_the_key_of_an_unlisted_game() {
+    let r = runner();
+    let task = r.clone();
+    let (_tx, rx) = watch::channel(false);
+    let work = tokio::spawn(async move {
+        let target = Target {
+            full_screen_only: true,
+            ..game()
+        };
+        task.run(&target, &hold(), rx, "en").await
+    });
+    until(|| !logged(&r).is_empty()).await;
+    r.device.full_screen.store(false, Ordering::SeqCst);
+    assert_eq!(work.await.unwrap(), Err("trollForeground"));
+    assert!(r.state().keys.is_empty());
+    assert!(matches!(logged(&r).as_slice(), [Input::Down(a), Input::Up(b)] if a == b));
+}
+
+#[test]
+fn panic_after_partial_submission_releases_before_device_postcheck() {
+    let r = runner();
+    let (_tx, rx) = watch::channel(false);
+    r.state().current = Some(27);
+    r.device.acceptance.lock().unwrap().push_back(1);
+    let observer = r.clone();
+    *r.device.postflight.lock().unwrap() = Some(Box::new(move || {
+        assert_eq!(observer.state.try_lock().unwrap().keys, [Key::Space]);
+        observer.stop();
+        assert!(observer.device.synthetic.lock().unwrap().is_empty());
+    }));
+    assert_eq!(
+        r.dispatch(
+            27,
+            &game(),
+            &[Input::Down(Key::Space), Input::Up(Key::Space)],
+            open_gate(&rx)
+        ),
+        Err("trollCancelled")
+    );
+    assert_eq!(logged(&r), [Input::Down(Key::Space), Input::Up(Key::Space)]);
+    assert!(!r.started());
+}
+
+#[tokio::test]
+async fn an_unlisted_game_leaving_full_screen_is_not_an_alt_tab() {
+    let r = runner();
+    let task = r.clone();
+    let (_tx, rx) = watch::channel(false);
+    let work = tokio::spawn(async move {
+        let target = Target {
+            full_screen_only: true,
+            ..game()
+        };
+        task.run(&target, &Action::Ink { seconds: 1 }, rx, "en")
+            .await
+    });
+    until(|| r.started()).await;
+    r.device.full_screen.store(false, Ordering::SeqCst);
+    assert_eq!(work.await.unwrap(), Err("trollForeground"));
+    assert!(!r.device.visual_open.load(Ordering::SeqCst));
 }

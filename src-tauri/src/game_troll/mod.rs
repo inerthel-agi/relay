@@ -523,7 +523,7 @@ impl Lease<'_> {
     }
     fn target(&self, platform: &dyn Platform, target: &Target) -> Result<(), Error> {
         self.current()?;
-        if platform.foreground().as_ref() != Some(target) {
+        if !target.matches(platform.foreground(), || platform.full_screen(target)) {
             return Err("trollForeground".into());
         }
         Ok(())
@@ -740,9 +740,10 @@ async fn run<F: Future<Output = Option<bool>>>(
     let runtime = &core.game_troll;
     let lease = runtime.reserve(actor, choice, core.outputs_paused(), received)?;
     let platform = runtime.platform.get().ok_or("trollUnavailable")?;
-    let target = platform.foreground().ok_or("trollForeground")?;
+    let mut target = platform.foreground().ok_or("trollForeground")?;
     let game = game_in_front(&lease.settings, &target, platform.full_screen(&target))
         .ok_or("trollForeground")?;
+    target.full_screen_only = game.executable.is_empty();
     let input = platform.input_available();
     let catalogue = Catalogue {
         settings: &lease.settings,

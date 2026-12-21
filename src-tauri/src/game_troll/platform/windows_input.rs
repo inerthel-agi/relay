@@ -577,6 +577,7 @@ mod live {
         events: &[Input],
         owned: &[Key],
         active: &dyn Fn() -> bool,
+        commit: &super::super::executor::Submit<'_>,
     ) -> Dispatch {
         let Some(context) = Desktop::capture().filter(|desktop| desktop.for_target(target)) else {
             windows_target::noted(false, "the input desktop is not the game's");
@@ -590,12 +591,18 @@ mod live {
             [Input::Wheel(_)] => Some((0, 0)),
             _ => None,
         };
-        // A free cursor moves with the player, as in Minecraft menus: when it moves between the
-        // check and the input, nothing is sent and the check runs again from where it is now.
+        // Recheck from the new position if the cursor leaves the verified paths before dispatch.
+        let mut widen = false;
         windows_target::until_passes(
             std::time::Duration::from_millis(windows_target::RECHECK_MS),
             std::time::Duration::from_millis(2),
             || {
+                if !active() {
+                    return Ok(Dispatch {
+                        accepted: 0,
+                        target_unchanged: true,
+                    });
+                }
                 let origin = std::cell::Cell::new(None);
                 // Set when the pointer proof itself fails, as opposed to the game or the desktop.
                 let stale = std::cell::Cell::new(false);
@@ -605,7 +612,8 @@ mod live {
                 };
                 let safe = || {
                     if let Some((x, y)) = pointer {
-                        let Some(point) = windows_target::checked_pointer(target, x, y) else {
+                        let Some(point) = windows_target::checked_pointer(target, x, y, widen)
+                        else {
                             return false;
                         };
                         origin.set(Some(point));
@@ -615,19 +623,18 @@ mod live {
                 let mut first_full = true;
                 let unchanged = || {
                     let preparing = std::mem::take(&mut first_full);
-                    windows_target::noted(
-                        device.foreground().as_ref() == Some(target),
-                        "the game left the foreground",
-                    ) && if preparing {
-                        origin
-                            .get()
-                            .is_none_or(|proof| fresh(proof.current(target)))
-                    } else {
-                        pointer.is_none_or(|_| windows_target::pointer_allows(target, 0, 0))
-                    } && windows_target::noted(
-                        Desktop::capture() == Some(context),
-                        "the input desktop changed",
-                    )
+                    windows_target::noted(device.on_target(target), "the game left the foreground")
+                        && if preparing {
+                            origin
+                                .get()
+                                .is_none_or(|proof| fresh(proof.current(target)))
+                        } else {
+                            pointer.is_none_or(|_| windows_target::pointer_allows(target, 0, 0))
+                        }
+                        && windows_target::noted(
+                            Desktop::capture() == Some(context),
+                            "the input desktop changed",
+                        )
                 };
                 let mut before = true;
                 let dispatch = guarded_send(
@@ -650,20 +657,21 @@ mod live {
                             )
                         };
                         if std::mem::take(&mut before) {
-                            origin
-                                .get()
-                                .is_none_or(|proof| fresh(proof.still_over(target)))
-                                && route()
+                            route()
                                 && active()
+                                && origin
+                                    .get()
+                                    .is_none_or(|proof| fresh(proof.still_over(target)))
                                 && window()
                         } else {
                             window() && route()
                         }
                     },
-                    submit,
+                    |records| commit(&|| submit(records)),
                 );
                 match origin.get() {
                     Some(proof) if dispatch.accepted == 0 && stale.get() && proof.moved() => {
+                        widen = true;
                         Err(dispatch)
                     }
                     _ => Ok(dispatch),
@@ -1083,6 +1091,21 @@ mod tests {
                 target_unchanged: true
             }
         );
+    }
+
+    #[test]
+    fn a_late_pointer_refusal_does_not_submit_a_prepared_move() {
+        let dispatch = guarded_send(
+            &[Input::Move(20, 0)],
+            &[],
+            || true,
+            || true,
+            || true,
+            || false,
+            |_| panic!("a failed final pointer check must prevent submission"),
+        );
+        assert_eq!(dispatch.accepted, 0);
+        assert!(!dispatch.target_unchanged);
     }
 
     #[test]

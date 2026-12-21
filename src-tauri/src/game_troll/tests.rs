@@ -368,6 +368,7 @@ async fn fixture(
     std::fs::write(&path, b"fixture").unwrap();
     cfg.games[0].executable = path.to_string_lossy().to_string();
     let target = Target {
+        full_screen_only: false,
         hwnd: 10,
         pid: 11,
         started: 12,
@@ -1329,4 +1330,30 @@ fn running_cooldowns_survive_a_restart_on_the_wall_clock() {
         before.saved(5_000 + week, 0),
         policy::SavedCooldowns::default()
     );
+}
+
+#[tokio::test]
+async fn unlisted_target_losing_full_screen_during_live_check_is_refused() {
+    let mut cfg = settings(&[Kind::Jump]);
+    cfg.any_full_screen_game = true;
+    cfg.live_only = true;
+    let (_dir, core, fake, mut calls) = fixture(cfg, true, false, None).await;
+    fake.target.lock().unwrap().as_mut().unwrap().exe = "C:\\Games\\other.exe".into();
+    fake.full_screen.store(true, AtomicOrdering::SeqCst);
+    core.game_troll.arm(true, || false).unwrap();
+    let result = run(
+        &core,
+        &actor(),
+        Choice::Named(Kind::Jump),
+        core.game_troll.received(),
+        0,
+        |_| async {
+            fake.full_screen.store(false, AtomicOrdering::SeqCst);
+            Some(true)
+        },
+        &mut "unknown",
+    )
+    .await;
+    assert!(matches!(result, Err(Error::Key("trollForeground"))));
+    assert!(calls.try_recv().is_err());
 }

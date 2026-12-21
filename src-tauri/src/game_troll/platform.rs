@@ -34,6 +34,22 @@ pub(crate) struct Target {
     pub pid: u32,
     pub started: u64,
     pub exe: PathBuf,
+    pub full_screen_only: bool,
+}
+
+impl Target {
+    pub(super) fn matches(
+        &self,
+        current: Option<Self>,
+        full_screen: impl FnOnce() -> bool,
+    ) -> bool {
+        current.is_some_and(|other| {
+            self.hwnd == other.hwnd
+                && self.pid == other.pid
+                && self.started == other.started
+                && self.exe == other.exe
+        }) && (!self.full_screen_only || full_screen())
+    }
 }
 
 pub(crate) trait Platform: Send + Sync {
@@ -47,7 +63,7 @@ pub(crate) trait Platform: Send + Sync {
         false
     }
     fn eligible(&self, target: &Target, action: &Action) -> Result<(), &'static str> {
-        if self.foreground().as_ref() != Some(target) {
+        if !target.matches(self.foreground(), || self.full_screen(target)) {
             return Err("trollForeground");
         }
         if (action.is_input() || matches!(action, Action::CloseCountdown))
@@ -309,12 +325,24 @@ fn local_path(path: &Path) -> bool {
     })
 }
 
-fn executable_path(path: &Path) -> Option<PathBuf> {
-    if !local_path(path) || forbidden_name(path.file_name()?.to_str()?) {
+fn java_executable(name: &str) -> bool {
+    name.eq_ignore_ascii_case("java.exe") || name.eq_ignore_ascii_case("javaw.exe")
+}
+
+fn executable_path(path: &Path, allow_java: bool) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let java = allow_java && java_executable(name);
+    if !local_path(path) || (!java && forbidden_name(name)) {
         return None;
     }
     let path = std::fs::canonicalize(path).ok()?;
-    if !local_path(&path) || !path.is_file() || forbidden_name(path.file_name()?.to_str()?) {
+    let resolved = path.file_name()?.to_str()?;
+    let allowed = if java {
+        java_executable(resolved)
+    } else {
+        !forbidden_name(resolved)
+    };
+    if !local_path(&path) || !path.is_file() || !allowed {
         return None;
     }
     if path
@@ -352,7 +380,7 @@ fn executable_path(path: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn canonical_game(path: &Path) -> Option<PathBuf> {
-    let path = executable_path(path)?;
+    let path = executable_path(path, false)?;
     #[cfg(windows)]
     if !windows_target::product_allowed(&path) {
         return None;
@@ -364,7 +392,7 @@ pub(crate) fn matches_game(target: &Target, executable: &str) -> bool {
     target.hwnd != 0
         && target.pid != 0
         && target.started != 0
-        && executable_path(Path::new(executable)).as_ref() == Some(&target.exe)
+        && executable_path(Path::new(executable), false).as_ref() == Some(&target.exe)
 }
 
 pub(crate) struct NativePlatform(executor::Runner<NativeDevice>);
@@ -379,6 +407,18 @@ impl NativePlatform {
     }
 }
 
+fn native_full_screen(target: &Target) -> bool {
+    #[cfg(windows)]
+    {
+        windows_target::fills_monitor(target)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = target;
+        false
+    }
+}
+
 impl Platform for NativePlatform {
     fn foreground(&self) -> Option<Target> {
         self.0.foreground()
@@ -387,15 +427,7 @@ impl Platform for NativePlatform {
         input_available()
     }
     fn full_screen(&self, target: &Target) -> bool {
-        #[cfg(windows)]
-        {
-            windows_target::fills_monitor(target)
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = target;
-            false
-        }
+        native_full_screen(target)
     }
     fn started(&self) -> bool {
         self.0.started()
@@ -426,6 +458,20 @@ struct NativeDevice {
     last_product: Mutex<Option<(Target, (bool, bool))>>,
 }
 impl executor::Device for NativeDevice {
+    fn window_in_front(&self, target: &Target) -> bool {
+        #[cfg(windows)]
+        {
+            windows_target::window_in_front(target)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = target;
+            false
+        }
+    }
+    fn full_screen(&self, target: &Target) -> bool {
+        native_full_screen(target)
+    }
     fn foreground(&self) -> Option<Target> {
         #[cfg(windows)]
         {
@@ -485,14 +531,15 @@ impl executor::Device for NativeDevice {
         events: &[executor::Input],
         owned: &[executor::Key],
         active: &dyn Fn() -> bool,
+        commit: &executor::Submit<'_>,
     ) -> executor::Dispatch {
         #[cfg(all(windows, not(test)))]
         {
-            windows_input::send(self, target, events, owned, active)
+            windows_input::send(self, target, events, owned, active, commit)
         }
         #[cfg(any(not(windows), test))]
         {
-            let _ = (target, events, owned, active);
+            let _ = (target, events, owned, active, commit);
             executor::Dispatch {
                 accepted: 0,
                 target_unchanged: false,
@@ -630,6 +677,7 @@ mod tests {
         std::fs::write(&a, []).unwrap();
         std::fs::write(&b, []).unwrap();
         let mut target = Target {
+            full_screen_only: false,
             hwnd: 1,
             pid: 2,
             started: 3,

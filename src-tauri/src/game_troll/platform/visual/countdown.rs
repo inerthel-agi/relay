@@ -142,7 +142,7 @@ static ACTIVE: Mutex<Option<Observation>> = Mutex::new(None);
 fn visible(id: u64, popup: HWND, target: &Target, region: Region) -> bool {
     let mut pid = 0;
     windows_target::current_window(target)
-        && windows_target::visual_possible(target)
+        && windows_target::visual_possible(target).is_ok()
         && unsafe {
             IsWindowVisible(popup).as_bool()
                 && !IsIconic(popup).as_bool()

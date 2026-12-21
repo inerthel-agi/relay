@@ -170,7 +170,14 @@ pub(super) struct Dispatch {
     pub target_unchanged: bool,
 }
 
+pub(super) type Submit<'a> = dyn Fn(&dyn Fn() -> usize) -> usize + 'a;
+
 pub(super) trait Device: Send + Sync {
+    fn full_screen(&self, target: &Target) -> bool;
+    fn window_in_front(&self, target: &Target) -> bool;
+    fn on_target(&self, target: &Target) -> bool {
+        target.matches(self.foreground(), || self.full_screen(target))
+    }
     fn foreground(&self) -> Option<Target>;
     fn input_available(&self) -> bool;
     fn down(&self, key: Key) -> Option<bool>;
@@ -182,6 +189,7 @@ pub(super) trait Device: Send + Sync {
         events: &[Input],
         owned: &[Key],
         active: &dyn Fn() -> bool,
+        commit: &Submit<'_>,
     ) -> Dispatch;
     /// Cleanup accepts only key-ups for entries that the runner owns.
     fn release(&self, keys: &[Key]) -> usize;
@@ -479,7 +487,7 @@ impl<D: Device + 'static> Runner<D> {
             }
             _ => {}
         }
-        if self.foreground().as_ref() != Some(target) {
+        if !self.device.on_target(target) {
             return Err(refused(
                 "trollForeground",
                 "the game is not in front at the start",
@@ -613,7 +621,7 @@ impl<D: Device + 'static> Runner<D> {
                 if Instant::now() >= until
                     || *stop.borrow()
                     || stop.has_changed().is_err()
-                    || device.foreground().as_ref() != Some(&expected)
+                    || !device.on_target(&expected)
                 {
                     watcher.store(false, Ordering::SeqCst);
                     return;
@@ -691,7 +699,7 @@ impl<D: Device + 'static> Runner<D> {
                 "the streamer pressed Shift, Ctrl or Alt during the effect",
             ));
         }
-        if self.foreground().as_ref() != Some(target) {
+        if !self.device.on_target(target) {
             return Err("trollForeground");
         }
         if visual && !self.device.still_showing(id, target) {
@@ -729,29 +737,11 @@ impl<D: Device + 'static> Runner<D> {
         events: &[Input],
         gate: DispatchGate<'_>,
     ) -> Result<(), &'static str> {
-        let active = || gate.open(target);
-        let (owned, can_prepare) = {
-            let state = self.state();
-            if state.current != Some(id) {
+        let owned = {
+            let mut state = self.state();
+            if state.current != Some(id) || state.exiting || !gate.open(target) {
                 return Err("trollCancelled");
             }
-            (state.keys.clone(), !state.exiting && active())
-        };
-        let checked = if can_prepare {
-            self.check_batch(target, events, &owned)
-        } else {
-            Err("trollCancelled")
-        };
-        // Only the guarded syscall and its receipt must be serialized with Panic/exit.
-        let mut state = self.state();
-        if state.current != Some(id) {
-            return Err("trollCancelled");
-        }
-        let result = checked.and_then(|()| {
-            if state.exiting || state.keys != owned || !active() {
-                return Err("trollCancelled");
-            }
-            // No allocation or fallible work may separate delivery from recording its receipt.
             state
                 .keys
                 .try_reserve(
@@ -761,24 +751,43 @@ impl<D: Device + 'static> Runner<D> {
                         .count(),
                 )
                 .map_err(|_| refused("trollInputUnavailable", "no memory to track the keys"))?;
-            let sent = self.device.send(target, events, &owned, &active);
-            for event in events.iter().take(sent.accepted) {
+            state.keys.clone()
+        };
+        let permitted = |state: &Activity| {
+            state.current == Some(id) && !state.exiting && state.keys == owned && gate.open(target)
+        };
+        let active = || permitted(&self.state());
+        // Only serialize the final OS submission and its receipt with key release.
+        let commit = |submit: &dyn Fn() -> usize| {
+            let mut state = self.state();
+            if !permitted(&state) {
+                return 0;
+            }
+            let accepted = submit();
+            for event in events.iter().take(accepted) {
                 match *event {
                     Input::Down(key) => state.keys.push(key),
                     Input::Up(key) => state.keys.retain(|&owned| owned != key),
                     _ => {}
                 }
             }
-            if sent.accepted != 0 {
+            if accepted != 0 {
                 self.started.store(true, Ordering::Release);
             }
+            accepted
+        };
+        let result = self.check_batch(target, events, &owned).and_then(|()| {
+            if !active() {
+                return Err("trollCancelled");
+            }
+            let sent = self.device.send(target, events, &owned, &active, &commit);
             if !sent.target_unchanged {
                 return Err(refused(
                     "trollForeground",
                     "the game left the foreground during the input",
                 ));
             }
-            if !active() {
+            if self.state().current != Some(id) || !gate.open(target) {
                 return Err("trollCancelled");
             }
             if sent.accepted != events.len() {
@@ -790,9 +799,12 @@ impl<D: Device + 'static> Runner<D> {
             Ok(())
         });
         if result.is_err() {
-            state.current = None;
-            state.close_permit = None;
-            self.release(&mut state);
+            let mut state = self.state();
+            if state.current == Some(id) {
+                state.current = None;
+                state.close_permit = None;
+                self.release(&mut state);
+            }
         }
         result
     }
@@ -804,24 +816,29 @@ impl<D: Device + 'static> Runner<D> {
         target: &Target,
         gate: DispatchGate<'_>,
     ) -> Result<(), &'static str> {
-        let active = || gate.open(target);
-        if self.foreground().as_ref() != Some(target) {
+        let active = || {
+            let state = self.state();
+            state.current == Some(id) && !state.exiting && gate.open(target)
+        };
+        if !self.device.on_target(target) {
             return Err(refused(
                 "trollForeground",
                 "the game is not in front before closing it",
             ));
         }
-        // Serialized with Panic/exit like an input batch.
-        let state = self.state();
-        if state.current != Some(id) || state.exiting || !active() {
+        if !active() {
             return Err("trollCancelled");
         }
         if self.device.end_process(target, &active) {
+            let state = self.state();
+            if state.current != Some(id) || state.exiting || !gate.open(target) {
+                return Err("trollCancelled");
+            }
             self.started.store(true, Ordering::Release);
             Ok(())
         } else if !active() {
             Err("trollCancelled")
-        } else if self.foreground().as_ref() != Some(target) {
+        } else if !self.device.on_target(target) {
             Err(refused(
                 "trollForeground",
                 "the game left the foreground while closing it",
@@ -884,7 +901,7 @@ impl<D: Device + 'static> Runner<D> {
                 _ => {}
             }
         }
-        if self.foreground().as_ref() != Some(target) {
+        if !self.device.on_target(target) {
             crate::app_log::info("Game Troll check refused: the game left the foreground");
             return Err("trollForeground");
         }
@@ -1058,9 +1075,10 @@ impl<D: Device + 'static> Runner<D> {
         // with the game behind the other window, and OBS keeps showing its copy. The countdown
         // that closes the game must stay in front for all five seconds.
         let away_allowed = kind != visual::Kind::Countdown;
-        let away = || away_allowed && self.foreground().as_ref() != Some(target);
+        // Leaving full screen in the same foreground window is not an Alt-Tab.
+        let away = || away_allowed && !self.device.window_in_front(target);
         let alive = |cancel: &watch::Receiver<bool>| match self.alive(id, target, cancel, false) {
-            Err("trollForeground") if away_allowed => Ok(()),
+            Err("trollForeground") if away() => Ok(()),
             result => result,
         };
         loop {

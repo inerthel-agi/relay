@@ -271,11 +271,15 @@ pub(super) async fn present(
 ) -> Result<tokio::time::Instant, &'static str> {
     use super::windows_target;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
-    if windows_target::foreground().as_ref() != Some(target)
-        || !windows_target::visual_possible(target)
-    {
-        return Err("trollForeground");
-    }
+    let check_target = |target: &Target| {
+        if !target.matches(windows_target::foreground(), || {
+            windows_target::fills_monitor(target)
+        }) {
+            return Err("trollForeground");
+        }
+        windows_target::visual_possible(target)
+    };
+    check_target(target)?;
     let display = app.state::<Display>();
     let (ready, loaded) = oneshot::channel();
     let (painted, mut frame) = oneshot::channel();
@@ -339,10 +343,8 @@ pub(super) async fn present(
         on_popup_thread(&window, move |popup, hwnd| {
             let display = popup.app_handle().state::<Display>();
             display.reveal(id, || {
-                if windows_target::foreground().as_ref() != Some(&expected)
-                    || !windows_target::visual_possible(&expected)
-                    || !windows_target::show_owned(hwnd, &expected)
-                {
+                check_target(&expected)?;
+                if !windows_target::show_owned(hwnd, &expected) {
                     return Err("trollForeground");
                 }
                 mask_countdown(hwnd, &expected, true)
@@ -369,11 +371,7 @@ pub(super) async fn present(
     on_popup_thread(&window, move |popup, hwnd| {
         let display = popup.app_handle().state::<Display>();
         display.reveal(id, || {
-            if windows_target::foreground().as_ref() != Some(&expected)
-                || !windows_target::visual_possible(&expected)
-            {
-                return Err("trollForeground");
-            }
+            check_target(&expected)?;
             if warning.is_none() && !windows_target::show_owned(hwnd, &expected) {
                 return Err("trollUnavailable");
             }
