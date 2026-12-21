@@ -595,6 +595,13 @@ impl StageScheduler {
         };
         {
             let mut state = self.inner.state.lock().await;
+            if self.is_paused() {
+                return WaitingTicket {
+                    ticket: StageTicket(0),
+                    scheduler: self.clone(),
+                    started: false,
+                };
+            }
             let soft_buffered = state.soft_paused;
             if soft_buffered && state.waiting_count() >= SOFT_QUEUE_LIMIT {
                 crate::app_log::warn(format_args!(
@@ -882,7 +889,11 @@ impl StageScheduler {
         duration_ms: Option<u64>,
     ) -> Readiness {
         if ticket.0 == 0 {
-            return Readiness::Dropped("queue_full");
+            return Readiness::Dropped(if self.is_paused() {
+                "outputs_paused"
+            } else {
+                "queue_full"
+            });
         }
         let readiness = {
             let mut state = self.inner.state.lock().await;

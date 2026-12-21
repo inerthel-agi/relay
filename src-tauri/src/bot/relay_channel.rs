@@ -488,7 +488,9 @@ async fn relay_channel_message(
         }
     }
 
-    if submit_embedded_gifs(core, http, message, staff, Some(gifs)).await {
+    if (!gifs.is_empty() || has_gif_link(&message.content))
+        && submit_embedded_gifs(core, http, message, staff, Some(gifs)).await
+    {
         cancel_stage_tickets(core, &stage_tickets).await;
     }
 }

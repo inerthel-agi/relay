@@ -506,6 +506,15 @@ pub(super) fn moderation_gate(
 ) -> bool {
     use crate::moderation::{GateDecision, GateInput, Lane, MessageVerdict};
     let message_id = message.id.to_string();
+    if core.outputs_paused() && !lanes.contains(&Lane::Music) {
+        core.moderation_runtime().reject_verdict(
+            &message_id,
+            &message.author.id.to_string(),
+            &message.channel_id.to_string(),
+            now_ms(),
+        );
+        return false;
+    }
     let mut media_keys = message
         .attachments
         .iter()
@@ -524,13 +533,10 @@ pub(super) fn moderation_gate(
             .map(|sticker| format!("s:{}", sticker.id)),
     );
     // Only the embeds shown as a GIF: a link preview is not media.
-    media_keys.extend(
-        message
-            .embeds
-            .iter()
-            .filter(|embed| embedded_gif(embed).is_some())
-            .filter_map(|embed| embed.url.as_ref().map(|url| format!("e:{url}"))),
-    );
+    media_keys.extend(message.embeds.iter().filter_map(|embed| {
+        let gif = embedded_gif(embed)?;
+        Some(format!("e:{}", embed.url.as_deref().unwrap_or(&gif.url)))
+    }));
     // A GIF link has no embed yet when the message arrives: the link itself
     // is the key, or the duplicate rule would never see it.
     for link in gif_links(&message.content) {
@@ -560,11 +566,11 @@ pub(super) fn moderation_gate(
     #[cfg(test)]
     tests::wait_for_other_gate();
     let mut runtime = core.moderation_runtime();
-    let known = runtime.verdict(&message_id);
+    let mut known = runtime.verdict(&message_id);
     // An edit can feed a lane the first check never saw, such as a GIF link
     // typed into a text already shown: only that lane is checked now.
     let mut unchecked = lanes.to_vec();
-    if let Some(verdict) = &known {
+    if let Some(verdict) = &mut known {
         if verdict.rejected
             || config
                 .moderation
@@ -574,7 +580,32 @@ pub(super) fn moderation_gate(
             return false;
         }
         unchecked.retain(|lane| !verdict.lanes.contains(lane));
-        if verdict.trusted || unchecked.is_empty() {
+        if verdict.trusted {
+            return true;
+        }
+        if lanes.contains(&Lane::Media) && verdict.lanes.contains(&Lane::Media) {
+            let new_keys = input
+                .media_keys
+                .iter()
+                .filter(|key| !verdict.media_keys.contains(key))
+                .cloned()
+                .collect::<Vec<_>>();
+            if !new_keys.is_empty() {
+                if !runtime.admit_late_keys(&new_keys, input.now_ms, &config.moderation) {
+                    drop(runtime);
+                    core.record_moderation(
+                        Some(Lane::Media),
+                        crate::moderation::log::LogAction::Ignored,
+                        "duplicate",
+                        Some(message.author.id.to_string()),
+                    );
+                    return false;
+                }
+                verdict.media_keys.clone_from(&input.media_keys);
+                runtime.remember_verdict(&message_id, verdict.clone(), input.now_ms);
+            }
+        }
+        if unchecked.is_empty() {
             return true;
         }
     }
@@ -595,6 +626,9 @@ pub(super) fn moderation_gate(
         GateDecision::Hold(_) => {}
     }
     if !(edited && matches!(decision, GateDecision::Drop(_))) {
+        if unchecked.contains(&Lane::Media) {
+            verdict.media_keys = input.media_keys;
+        }
         verdict.lanes.extend_from_slice(&unchecked);
         runtime.remember_verdict(&message_id, verdict, input.now_ms);
     }

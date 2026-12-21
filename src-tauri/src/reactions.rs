@@ -165,6 +165,14 @@ struct PendingReaction {
     member: Option<(u64, String, Vec<String>)>,
 }
 
+impl PendingReaction {
+    fn ignored(&self, config: &crate::config::AppConfig) -> bool {
+        self.member
+            .as_ref()
+            .is_some_and(|(id, _, _)| config.moderation.blocked_user_ids.contains(&id.to_string()))
+    }
+}
+
 #[derive(Default)]
 pub struct ReactionRuntime {
     pub active: Option<ReactionPlayback>,
@@ -296,7 +304,10 @@ fn start_or_wait<'a>(
             Box::pin(async move {
                 let Some(core) = weak.upgrade() else { return };
                 let mut runtime = core.reactions.lock().await;
-                let settings = core.config.read().await.reactions.clone();
+                let (settings, ignored) = {
+                    let config = core.config.read().await;
+                    (config.reactions.clone(), saved.ignored(&config))
+                };
                 let Some(definition) = settings.definitions.iter().find(|def| {
                     def.id == saved.definition.id
                         && def.enabled
@@ -305,6 +316,7 @@ fn start_or_wait<'a>(
                     return;
                 };
                 if !settings.enabled
+                    || ignored
                     || saved
                         .member
                         .as_ref()
@@ -477,7 +489,11 @@ pub async fn stop(core: &Arc<AppCore>, expected: Option<&str>) {
         return;
     }
     runtime.active = None;
-    let settings = core.config.read().await.reactions.clone();
+    let settings = {
+        let config = core.config.read().await;
+        runtime.pending.retain(|request| !request.ignored(&config));
+        config.reactions.clone()
+    };
     runtime.retain_pending(&settings);
     let connected = {
         let status = core.server_status.read().await;
@@ -815,6 +831,51 @@ mod tests {
             .await
             .unwrap();
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[tokio::test]
+    async fn ignored_member_loses_both_queued_and_soft_paused_reactions() {
+        for soft in [false, true] {
+            let (directory, core, definitions) = fifo_fixture().await;
+            if soft {
+                change_soft_pause(&core, Some(true)).await.unwrap();
+            } else {
+                trigger(&core, &definitions[0].id, None).await.unwrap();
+            }
+            trigger(
+                &core,
+                &definitions[1].id,
+                Some((10, "1".into(), vec!["2".into()])),
+            )
+            .await
+            .unwrap();
+            trigger(&core, &definitions[2].id, None).await.unwrap();
+            core.config
+                .write()
+                .await
+                .moderation
+                .blocked_user_ids
+                .push("10".into());
+            let mut events = core.relay_tx.subscribe();
+            if soft {
+                change_soft_pause(&core, Some(false)).await.unwrap();
+            } else {
+                assert!(skip(&core).await);
+            }
+            let next = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    if let RelayEvent::Reaction(Some(item)) = events.recv().await.unwrap() {
+                        break item;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(next.reaction.id, definitions[2].id);
+            stop(&core, Some(&next.playback_id)).await;
+            assert!(core.reactions.lock().await.active.is_none());
+            let _ = std::fs::remove_dir_all(directory);
+        }
     }
 
     #[tokio::test]

@@ -508,6 +508,7 @@ pub struct MessageVerdict {
     pub channel_id: String,
     /// Lanes this verdict covers. An edit can feed another one later.
     pub lanes: Vec<Lane>,
+    pub(crate) media_keys: Vec<String>,
     pub(crate) at_ms: u64,
 }
 
@@ -615,18 +616,37 @@ impl ModerationRuntime {
         {
             return Some(reason);
         }
-        if settings.block_duplicates && lane == Lane::Media && !input.media_keys.is_empty() {
-            let window_ms = u64::from(settings.duplicate_window_seconds) * 1_000;
-            let duplicate = input.media_keys.iter().all(|key| {
-                self.recent_media.iter().any(|(recent, at)| {
-                    recent == key && input.now_ms.saturating_sub(*at) < window_ms
-                })
-            });
-            if duplicate {
-                return Some("duplicate");
-            }
+        if lane == Lane::Media && self.duplicate(&input.media_keys, input.now_ms, settings) {
+            return Some("duplicate");
         }
         None
+    }
+
+    fn duplicate(&self, keys: &[String], now: u64, settings: &ModerationSettings) -> bool {
+        let window_ms = u64::from(settings.duplicate_window_seconds) * 1_000;
+        settings.block_duplicates
+            && !keys.is_empty()
+            && keys.iter().all(|key| {
+                self.recent_media
+                    .iter()
+                    .any(|(recent, at)| recent == key && now.saturating_sub(*at) < window_ms)
+            })
+    }
+
+    // Only the newly resolved embeds need a check. The original post already paid its cooldown.
+    pub(crate) fn admit_late_keys(
+        &mut self,
+        keys: &[String],
+        now: u64,
+        settings: &ModerationSettings,
+    ) -> bool {
+        self.prune(now);
+        if self.duplicate(keys, now, settings) {
+            return false;
+        }
+        self.recent_media
+            .extend(keys.iter().cloned().map(|key| (key, now)));
+        true
     }
 
     fn hold_reason(

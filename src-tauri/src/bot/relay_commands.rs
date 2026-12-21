@@ -318,6 +318,13 @@ pub(super) async fn handle_relay(
         return Ok("Invalid Relay command.".into());
     };
     let config = core.config.read().await.clone();
+    if config
+        .moderation
+        .blocked_user_ids
+        .contains(&command.user.id.to_string())
+    {
+        return Ok("This Relay command is not available to your Discord account.".into());
+    }
     let lock_can_restore = option.name == "lock" && config.channel_lock.is_some();
     if !command_enabled(&config, &option.name) && !lock_can_restore {
         return Ok(format!(

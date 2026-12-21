@@ -3336,3 +3336,143 @@ async fn a_post_that_reaches_the_queue_while_another_is_admitted_still_counts() 
     // The first post still waits: the second one is over the maximum of one.
     assert!(!second.await.unwrap());
 }
+
+#[tokio::test]
+async fn late_gif_keys_are_checked_once_per_post() {
+    use crate::moderation::Lane;
+    let mut cfg = relay_config();
+    cfg.moderation.block_duplicates = true;
+    let (_dir, core) = relay_core(cfg.clone()).await;
+    let mut first = relay_message(101, "https://relay.invalid/page");
+    let mut second = relay_message(102, "https://relay.invalid/page");
+    let gate = |msg: &Message| apply_moderation_gate(&core, msg, &[], false, &[Lane::Media], &cfg);
+    assert!(gate(&first) && gate(&second));
+    first.embeds = vec![gifv_embed(&first.content)];
+    second.embeds = first.embeds.clone();
+    assert!(gate(&first) && gate(&first));
+    assert!(!gate(&second));
+    assert!(!gate(&second));
+    cfg.moderation.user_cooldown_seconds = 60;
+    cfg.moderation.raid_limit_per_minute = 1;
+    let mut other = relay_message(103, "https://relay.invalid/another");
+    let (_dir, fresh) = relay_core(cfg.clone()).await;
+    assert!(apply_moderation_gate(
+        &fresh,
+        &other,
+        &[],
+        false,
+        &[Lane::Media],
+        &cfg
+    ));
+    other.embeds = vec![gifv_embed(&other.content)];
+    assert!(apply_moderation_gate(
+        &fresh,
+        &other,
+        &[],
+        false,
+        &[Lane::Media],
+        &cfg
+    ));
+    assert!(fresh.moderation_verdict("103").unwrap().hold.is_none());
+}
+
+#[tokio::test]
+async fn plain_text_does_not_consume_media_admission_before_an_edit() {
+    let mut cfg = relay_config();
+    cfg.moderation.user_cooldown_seconds = 60;
+    let (_dir, core) = relay_core(cfg.clone()).await;
+    let msg = relay_message(123, "hello");
+    route_relay_message(&core, &Http::new(""), &msg, &cfg, &[], false).await;
+    assert_eq!(
+        core.moderation_verdict("123").unwrap().lanes,
+        [crate::moderation::Lane::Notifications]
+    );
+}
+
+#[tokio::test]
+async fn posts_during_panic_do_not_enter_review_or_return_as_updates() {
+    let mut cfg = relay_config();
+    cfg.moderation_enabled = true;
+    cfg.moderation_allow_images = true;
+    let (_dir, core) = relay_core(cfg.clone()).await;
+    let mut msg = relay_message(123, "");
+    msg.attachments
+        .push(attachment(17, "fixture.png", "image/png"));
+    core.set_outputs_paused(true).await;
+    route_relay_message(&core, &Http::new(""), &msg, &cfg, &[], false).await;
+    core.set_outputs_paused(false).await;
+    assert!(core.pending_media.read().await.is_empty());
+    assert!(!apply_moderation_gate(
+        &core,
+        &msg,
+        &[],
+        false,
+        &[crate::moderation::Lane::Media],
+        &cfg
+    ));
+}
+
+#[tokio::test]
+async fn ignored_administrator_cannot_trigger_output_tests() {
+    let mut cfg = relay_config();
+    cfg.moderation
+        .blocked_user_ids
+        .push("123456789012345678".into());
+    let (_dir, core) = relay_core(cfg).await;
+    let mut member = serenity::all::Member::default();
+    member.user.id = UserId::new(123456789012345678);
+    member.permissions = Some(Permissions::ADMINISTRATOR);
+    let command = serde_json::from_value(serde_json::json!({"id":"71","application_id":"72","guild_id":"59","member":member,
+        "channel_id":RELAY_CHANNEL,"token":"fixture","version":1,"locale":"en-US","entitlements":[],"attachment_size_limit":1024,
+        "data":{"id":"73","name":"relay","type":1,"options":[{"name":"test","type":1,"options":[{"name":"output","type":3,"value":"visual"}]}]}})).unwrap();
+    let http = serenity::http::HttpBuilder::new("offline")
+        .proxy("http://127.0.0.1:0")
+        .ratelimiter_disabled(true)
+        .build();
+    let result = handle_relay(&core, &http, &command).await;
+    assert!(
+        matches!(result, Ok(text) if text == "This Relay command is not available to your Discord account.")
+    );
+}
+
+#[tokio::test]
+async fn edits_recover_the_event_member_even_if_rest_is_unavailable() {
+    let mut message = relay_message(123, "fixture");
+    let event: MessageUpdateEvent = serde_json::from_value(serde_json::json!({
+        "id":"123", "channel_id":RELAY_CHANNEL, "guild_id":"45", "member":{"roles":["67"],"deaf":false,"mute":false,"flags":0}
+    })).unwrap();
+    let http = serenity::http::HttpBuilder::new("offline")
+        .proxy("http://127.0.0.1:0")
+        .ratelimiter_disabled(true)
+        .build();
+    restore_update_member(&mut message, &event, &http).await;
+    assert_eq!(message.guild_id, Some(GuildId::new(45)));
+    assert_eq!(message_role_ids(&message), ["67"]);
+}
+
+#[tokio::test]
+async fn rest_edits_restore_guild_and_roles_and_never_grant_missing_roles() {
+    let mut member = serenity::all::Member::default();
+    member.user.id = UserId::new(223_456_789_012_345_678);
+    member.roles = vec![serenity::all::RoleId::new(67)];
+    let app = axum::Router::new().fallback(move || async move { axum::Json(member) });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let event: MessageUpdateEvent = serde_json::from_value(serde_json::json!({
+        "id":"123", "channel_id":RELAY_CHANNEL, "guild_id":"45"
+    }))
+    .unwrap();
+    for available in [true, false] {
+        let mut message = relay_message(123, "fixture");
+        let port = if available { address.port() } else { 0 };
+        let http = serenity::http::HttpBuilder::new("offline")
+            .proxy(format!("http://127.0.0.1:{port}"))
+            .ratelimiter_disabled(true)
+            .build();
+        restore_update_member(&mut message, &event, &http).await;
+        assert_eq!(message.guild_id, Some(GuildId::new(45)));
+        assert_eq!(message_role_ids(&message).contains(&"67".into()), available);
+    }
+    server.abort();
+}

@@ -14,6 +14,7 @@ impl Handler {
             .await
             .relays_media(&event.channel_id.to_string());
         if !relays_media
+            || self.core.outputs_paused()
             || (new.is_none() && event.embeds.is_none())
             || !fresh_for_embeds(event.id, now_ms() / 1_000)
         {
@@ -47,21 +48,35 @@ impl Handler {
                 }
             },
         };
-        // A message fetched over REST has no server and no member: without
-        // them the author loses their roles and the timeout is skipped.
-        message.guild_id = message.guild_id.or(event.guild_id);
-        if message.member.is_none()
-            && let Some(guild) = message.guild_id
-            && let Ok(Ok(member)) = tokio::time::timeout(
-                DISCORD_FETCH_TIMEOUT,
-                guild.member(&context, message.author.id),
-            )
-            .await
+        if !has_gif_link(&message.content)
+            && message_gifs(&message.content, &message.embeds).is_empty()
         {
-            message.member = Some(Box::new(member.into()));
+            return;
         }
+        restore_update_member(&mut message, &event, &context).await;
         let staff = is_server_staff(&context.cache, &message);
         submit_embedded_gifs(&self.core, &context.http, &message, staff, None).await;
+    }
+}
+
+pub(super) async fn restore_update_member(
+    message: &mut Message,
+    event: &MessageUpdateEvent,
+    source: impl serenity::http::CacheHttp,
+) {
+    message.guild_id = message.guild_id.or(event.guild_id);
+    if let Some(Some(member)) = &event.member {
+        message.member = Some(member.clone());
+    }
+    if message.member.is_none()
+        && let Some(guild) = message.guild_id
+        && let Ok(Ok(member)) = tokio::time::timeout(
+            DISCORD_FETCH_TIMEOUT,
+            guild.member(source, message.author.id),
+        )
+        .await
+    {
+        message.member = Some(Box::new(member.into()));
     }
 }
 

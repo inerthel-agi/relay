@@ -1200,3 +1200,14 @@ async fn a_held_item_whose_check_is_slow_does_not_keep_the_others_waiting() {
     let shown = tokio::time::timeout(Duration::from_millis(700), rx.recv()).await;
     assert!(matches!(shown, Ok(Ok(RelayEvent::Media(item))) if item.message_id == "20"));
 }
+
+#[tokio::test]
+async fn panic_admission_cannot_become_ready_after_resume() {
+    let (tx, mut rx) = broadcast::channel(16);
+    let stage = StageScheduler::new(tx);
+    stage.set_paused(true);
+    let pending = stage.reserve_waiting(1, "10", 0, StageLane::Media).await;
+    stage.set_paused(false);
+    stage.ready(pending.begin(), media(1, "10")).await;
+    assert!(rx.try_recv().is_err());
+}
