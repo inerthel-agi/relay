@@ -12,8 +12,9 @@ function classList() {
   };
 }
 
-function createHarness() {
+function createHarness(search = "?secret=private") {
   const elements = {
+    "#sticker-stage": { style: {} },
     "#sticker": {
       alt: "",
       classList: classList(),
@@ -45,26 +46,92 @@ function createHarness() {
   const window = {
     location: {
       protocol: "http:", host: "127.0.0.1:4590", port: "4590",
-      href: "http://127.0.0.1:4590/stickers?secret=private", search: "?secret=private",
+      href: "http://127.0.0.1:4590/stickers" + search, search,
       replace() {},
     },
-    addEventListener() {},
+    innerWidth: 1280, innerHeight: 720,
+    listeners: {},
+    addEventListener(name, fn) { this.listeners[name] = fn; },
     clearTimeout() {},
     requestAnimationFrame(callback) { callback(); },
     setTimeout(_, delay) { delays.push(delay); return delays.length; },
   };
+  const root = { classList: classList() };
   const context = vm.createContext({
     URL,
     URLSearchParams,
     WebSocket: MockWebSocket,
-    document: { listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, querySelector: (selector) => elements[selector] },
+    document: { documentElement: root, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, querySelector: (selector) => elements[selector] },
     encodeURIComponent,
     window,
   });
   vm.runInContext(fs.readFileSync(__dirname + "/../outputs/connection.js", "utf8"), context);
+  vm.runInContext(fs.readFileSync(__dirname + "/../outputs/layout.js", "utf8"), context);
   vm.runInContext(fs.readFileSync(__dirname + "/stickers.js", "utf8"), context);
-  return { elements, socket: sockets[0], sockets, delays };
+  const socket = sockets[0];
+  const configure = (mediaObsGeometry) => socket.emit("message", JSON.stringify({ type: "config", payload: { mediaObsGeometry } }));
+  return { elements, socket, sockets, delays, window, configure, root };
 }
+
+test("stickers follow OBS geometry during playback, resize and return to legacy centering", () => {
+  const html = fs.readFileSync(__dirname + "/index.html", "utf8");
+  assert.match(html, /src="\/output-layout\.js"[\s\S]*src="\/sticker-assets\/stickers\.js"/);
+  const { elements, socket, window, configure } = createHarness();
+  const stage = elements["#sticker-stage"];
+  socket.emit("message", JSON.stringify({ type: "sticker", payload: { format: "png", url: "/small.png" } }));
+  socket.emit("message", JSON.stringify({ type: "stageClock", payload: { mediaBusy: true, stickerBusy: true } }));
+  elements["#sticker"].onload();
+  configure({ anchor: "topRight", marginX: 20, marginY: 10, contentScale: 150, maxSize: 80 });
+  assert.equal(stage.style.width, "360px");
+  assert.equal(stage.style.left, "900px");
+  assert.equal(stage.style.top, "10px");
+  window.innerWidth = 320;
+  window.innerHeight = 220;
+  window.listeners.resize();
+  assert.equal(stage.style.width, "160px");
+  assert.equal(stage.style.height, "160px");
+  assert.equal(stage.style.left, "140px");
+  configure({ anchor: "legacy", contentScale: 400, maxSize: 10 });
+  assert.equal(stage.style.width, "19.6px");
+  assert.equal(stage.style.height, "19.6px");
+  assert.equal(stage.style.left, "");
+  assert.equal(stage.style.top, "");
+  assert.equal(stage.style.margin, "");
+  assert.equal(elements["#sticker"].classList.contains("is-visible"), true);
+});
+
+test("only previews have a black background and large margins leave room for the sticker", () => {
+  const { root, elements, window, configure } = createHarness("?preview=1&sample=sticker");
+  assert.ok(root.classList.contains("sticker-preview"));
+  assert.equal(createHarness().root.classList.contains("sticker-preview"), false);
+  assert.match(fs.readFileSync(__dirname + "/stickers.css", "utf8"), /html\.sticker-preview,\s*html\.sticker-preview body\s*\{\s*background:\s*#000;/);
+  const style = elements["#sticker-stage"].style;
+  configure({ anchor: "legacy", contentScale: 50 });
+  assert.equal(style.width, "120px");
+  configure({ anchor: "legacy" });
+  assert.equal(style.width, "240px");
+  window.innerWidth = 240;
+  window.innerHeight = 120;
+  configure({ anchor: "bottomRight", marginX: 200, marginY: 200 });
+  assert.equal(style.width, "40px");
+  assert.equal(style.width, style.height);
+  assert.equal(style.left, "120px");
+  assert.equal(style.top, "40px");
+});
+
+test("sticker preview follows config and ignores live playback without claiming the stage", () => {
+  const { elements, socket, delays, configure } = createHarness("?preview=1&sample=sticker");
+  assert.match(socket.url, /role=sticker&source=sticker&client=preview&/);
+  configure({ anchor: "bottomLeft", marginX: 10, marginY: 20, contentScale: 50 });
+  for (const type of ["sticker", "stageClock", "skip", "clear"]) {
+    socket.emit("message", JSON.stringify({ type, payload: { url: "/live.png", stickerBusy: true } }));
+  }
+  assert.equal(elements["#sticker-stage"].style.top, "580px");
+  assert.equal(elements["#sticker"].src, "/overlay-assets/relay-radar.png");
+  assert.equal(elements["#sticker"].classList.contains("is-visible"), true);
+  assert.deepEqual(socket.sent, []);
+  assert.deepEqual(delays, []);
+});
 
 test("sticker output identifies itself and accepts isolated tests", () => {
   const { elements, socket } = createHarness();

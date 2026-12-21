@@ -88,6 +88,51 @@ test("output readiness distinguishes live OBS, previews, widgets, and missing ou
   assert.equal(harness.testButtons.get("audio").disabled, true);
 });
 
+test("sample previews use their output page without a live source URL", () => {
+  const start = panelSource.indexOf("function updateSamplePreview()");
+  const source = panelSource.slice(start, panelSource.indexOf("\n}", start) + 2);
+  const previewElement = {}, select = {};
+  const update = vm.runInNewContext(source + "\nupdateSamplePreview", {
+    URL, bootstrap: { config: { port: 4901 } }, previewElement, document: { querySelector: () => select },
+  });
+  for (const [sample, page] of [["sticker", "stickers"], ["notification", "notifications"], ["portrait", "medias"]]) {
+    select.value = sample;
+    update();
+    assert.equal(previewElement.src, `http://127.0.0.1:4901/${page}?preview=1&sample=${sample}`);
+  }
+});
+
+test("only visible output previews load and they resume after hiding the panel", () => {
+  const source = panelSource.slice(panelSource.indexOf("function syncOutputPreviews"), panelSource.indexOf("function parseStoredAccent"));
+  function frame() {
+    return {
+      closed: true, src: "",
+      closest(selector) { return selector === "[hidden], details:not([open])" && this.closed; },
+      removeAttribute(name) { assert.equal(name, "src"); this.src = ""; },
+    };
+  }
+  const sample = frame(), style = frame(), geometry = frame();
+  const document = { hidden: false };
+  const sync = vm.runInNewContext(source + "\nsyncOutputPreviews", {
+    document, URL, bootstrap: { config: { port: 4901 } }, language: "en",
+    previewElement: sample, updateSamplePreview() { sample.src = "sample"; },
+    $: () => style, streamStyleUi: { setPreviewPort() { style.src = "style"; } },
+    outputGeometryGridElement: { querySelector: () => geometry },
+    outputGeometryTargets: { mediaWidget: { widget: "media" } },
+  });
+  const loaded = () => { sync(); return [sample, style, geometry].map((item) => Boolean(item.src)); };
+  assert.deepEqual(loaded(), [false, false, false]);
+  sample.closed = false;
+  assert.deepEqual(loaded(), [true, false, false]);
+  sample.closed = true;
+  style.closed = geometry.closed = false;
+  assert.deepEqual(loaded(), [false, true, true]);
+  document.hidden = true;
+  assert.deepEqual(loaded(), [false, false, false]);
+  document.hidden = false;
+  assert.deepEqual(loaded(), [false, true, true]);
+});
+
 test("output readiness center exposes one local test control per source", () => {
   for (const target of targets) {
     assert.match(panelHtml, new RegExp(`data-output-card="${target}"`));

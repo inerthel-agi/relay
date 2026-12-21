@@ -1180,11 +1180,14 @@ fn output_connection(role: &str, query: &AccessQuery) -> Option<OutputConnection
     };
     if matches!(client, OutputClient::Widget | OutputClient::Preview)
         && !matches!(
-            source,
-            OutputSource::Visual
-                | OutputSource::Notification
-                | OutputSource::All
-                | OutputSource::Reaction
+            (source, client),
+            (
+                OutputSource::Visual
+                    | OutputSource::Notification
+                    | OutputSource::All
+                    | OutputSource::Reaction,
+                _
+            ) | (OutputSource::Sticker, OutputClient::Preview)
         )
     {
         return None;

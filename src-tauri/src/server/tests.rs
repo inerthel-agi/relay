@@ -198,6 +198,14 @@ fn classifies_valid_output_sources_and_client_contexts() {
     assert_eq!(visual_preview.source, OutputSource::Visual);
     assert_eq!(visual_preview.client, OutputClient::Preview);
 
+    let sticker_preview =
+        output_connection("sticker", &access_query(Some("sticker"), Some("preview")))
+            .expect("sticker preview should be accepted");
+    assert_eq!(sticker_preview.source, OutputSource::Sticker);
+    assert_eq!(sticker_preview.client, OutputClient::Preview);
+    assert!(!output_reports_stage_clock(Some(sticker_preview)));
+    assert!(output_connection("sticker", &access_query(Some("sticker"), Some("widget"))).is_none());
+
     let combined = output_connection("overlay", &access_query(None, None))
         .expect("legacy overlay should remain supported");
     assert_eq!(combined.source, OutputSource::All);

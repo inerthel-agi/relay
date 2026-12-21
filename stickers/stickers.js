@@ -1,12 +1,15 @@
+const stage = document.querySelector("#sticker-stage");
 const stickerElement = document.querySelector("#sticker");
 const fallbackElement = document.querySelector("#sticker-fallback");
 const parameters = new URLSearchParams(window.location.search);
+const isPreview = parameters.get("preview") === "1";
+if (isPreview) document.documentElement.classList.add("sticker-preview");
 const relaySecret = RelayConnection.secret(parameters);
 const queue = [];
 
 function stickerSocketUrl(
   host,
-  client = "obs",
+  client = isPreview ? "preview" : "obs",
   protocol = window.location.protocol === "https:" ? "wss:" : "ws:",
 ) {
   return `${protocol}//${host}/ws?role=sticker&source=sticker&client=${encodeURIComponent(client)}&secret=${encodeURIComponent(relaySecret)}&deadlines=1${RelayConnection.legacySource(client)}`;
@@ -21,6 +24,26 @@ let stickerBusy = false;
 let reportedMediaStageBusy = false;
 let mediaStageClaimPending = false;
 let lastStageClockPayload = {};
+
+function placeSticker() {
+  const geometry = config.mediaObsGeometry || {};
+  const { innerWidth: width, innerHeight: height } = window;
+  const scale = Math.min(400, Math.max(50, Number(geometry.contentScale) || 100)) / 100;
+  const share = Math.min(100, Math.max(10, Number(geometry.maxSize) || 100)) / 100;
+  const legacy = !geometry.anchor || geometry.anchor === "legacy";
+  const margin = (value, extent) => Math.min(200, Math.floor(extent / 3), legacy ? 12 : Math.max(0, Number(value) || 0));
+  const marginX = margin(geometry.marginX, width);
+  const marginY = margin(geometry.marginY, height);
+  const available = Math.min(width - 2 * marginX, height - 2 * marginY);
+  const size = Math.max(1, Math.min(240 * scale, available * share));
+  const placement = RelayLayout.position(size, size, width, height, { anchor: geometry.anchor, marginX, marginY });
+  Object.assign(stage.style, {
+    width: size + "px", height: size + "px",
+    margin: placement ? "0" : "",
+    left: placement ? placement.left + "px" : "",
+    top: placement ? placement.top + "px" : "",
+  });
+}
 
 function queueLimit() {
   return 50;
@@ -182,6 +205,9 @@ function handleMessage(event) {
     if (reloadAfterRelayRestart(message.payload?.relaySession)) return;
     config = { ...config, ...message.payload };
     reconnect.setPort(Number(message.payload?.port));
+    placeSticker();
+  } else if (isPreview) {
+    return;
   } else if (message.type === "sticker") {
     enqueue(message.payload);
   } else if (message.type === "mediaExpired") {
@@ -218,7 +244,7 @@ function connect() {
   });
   socket.addEventListener("message", handleMessage);
   socket.addEventListener("close", () => {
-    interruptStickerPlayback();
+    if (!isPreview) interruptStickerPlayback();
     stickerBusy = false;
     mediaStageClaimPending = false;
     reportedMediaStageBusy = false;
@@ -235,4 +261,9 @@ window.addEventListener("beforeunload", () => {
   socket?.close();
 });
 
+window.addEventListener("resize", placeSticker);
+if (isPreview) {
+  stickerElement.src = "/overlay-assets/relay-radar.png";
+  stickerElement.classList.add("is-visible");
+}
 connect();

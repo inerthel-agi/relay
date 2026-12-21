@@ -523,7 +523,7 @@ function applyLanguage() {
   obsSetup?.applyLanguage();
   streamStyleUi?.applyLanguage();
   moderationUi?.applyLanguage();
-  if (bootstrap?.config?.port) streamStyleUi?.setPreviewPort(bootstrap.config.port, language);
+  syncOutputPreviews();
   if (bootstrap) {
     setBotStatus(bootstrap.bot);
     setServerStatus(bootstrap.server);
@@ -941,10 +941,21 @@ function setOutputGeometryDefaults(target) {
   }
 }
 
-function setOutputGeometryPreviewUrls() {
+function syncOutputPreviews() {
+  if (!bootstrap) return;
+  // Hidden previews keep output pages alive in the widgets' WebView2 processes.
+  function showPreview(frame) {
+    if (!document.hidden && !frame.closest("[hidden], details:not([open])")) return true;
+    frame.removeAttribute("src");
+    return false;
+  }
+
+  if (showPreview(previewElement)) updateSamplePreview();
+  if (showPreview($("#stream-style-preview"))) streamStyleUi.setPreviewPort(bootstrap.config.port, language);
   const port = bootstrap.config.port;
   for (const [target, metadata] of Object.entries(outputGeometryTargets)) {
     const iframe = outputGeometryGridElement.querySelector(`[data-geometry-target="${target}"] [data-geometry-preview]`);
+    if (!showPreview(iframe)) continue;
     // Use 127.0.0.1 short pages (not /obs/visual) so panel CSP + preview=1 work without
     // nested iframes or localhost frame-src blocks ("This content is blocked").
     const path = metadata.previewKey === "notificationUrl" ? "/notifications" : "/medias";
@@ -1087,6 +1098,7 @@ function showPage(page, { recordHistory = true, moveFocus = false, target = null
     element.hidden = !active;
     element.classList.toggle("is-active", active);
   }
+  syncOutputPreviews();
   clearRouteFocus(document);
   if (route.focus) focusRoute($(`[data-page="${route.page || page}"]`), page, route.focus !== "list");
   for (const button of $$("[data-page-target]")) {
@@ -2094,15 +2106,7 @@ function applyBootstrap(nextBootstrap, reconnect = false) {
   $("#reactions-url").value = `http://127.0.0.1:${bootstrap.config.port}/reactions`;
   inviteRowElement.hidden = !bootstrap.inviteUrl;
   inviteUrlElement.value = bootstrap.inviteUrl || "";
-  // Live preview stays on /medias (not the OBS composite) so preview=1 works.
-  const previewUrl = new URL(`http://127.0.0.1:${bootstrap.config.port}/medias`);
-  previewUrl.searchParams.set("preview", "1");
-  previewUrl.searchParams.set("sample", document.querySelector("#preview-sample")?.value || "portrait");
-  if (previewElement.src !== previewUrl.href) {
-    previewElement.src = previewUrl.href;
-  }
-  setOutputGeometryPreviewUrls();
-  streamStyleUi?.setPreviewPort(bootstrap.config.port, language);
+  syncOutputPreviews();
   if (reconnect) {
     connectPanelSocket();
   }
@@ -3303,14 +3307,18 @@ function updateSampleTestButton() {
 
 function updateSamplePreview() {
   if (!bootstrap) return;
-  updateSampleTestButton();
   const sample = document.querySelector("#preview-sample").value;
-  const notification = sample === "notification" || sample === "sticker";
-  const url = new URL("http://127.0.0.1:" + bootstrap.config.port + (notification ? "/notifications" : "/medias"));
-  url.searchParams.set("preview", "1"); url.searchParams.set("sample", sample);
-  previewElement.src = url.href;
+  const path = sample === "sticker" ? "/stickers" : sample === "notification" ? "/notifications" : "/medias";
+  const previewUrl = new URL("http://127.0.0.1:" + bootstrap.config.port + path);
+  previewUrl.searchParams.set("preview", "1");
+  previewUrl.searchParams.set("sample", sample);
+  if (previewElement.src !== previewUrl.href) previewElement.src = previewUrl.href;
 }
-document.querySelector("#preview-sample").addEventListener("change", updateSamplePreview);
+$('[data-page="overlay"]').addEventListener("toggle", syncOutputPreviews, true);
+document.querySelector("#preview-sample").addEventListener("change", () => {
+  updateSampleTestButton();
+  updateSamplePreview();
+});
 document.querySelector("#send-preview-sample").addEventListener("click", async (event) => {
   const button = event.currentTarget; button.disabled = true;
   const state = document.querySelector("#preview-sample-state");
@@ -3347,6 +3355,7 @@ try {
   moduleControls = initializeModules({ invoke, t, getBootstrap: () => bootstrap });
   connectPanelSocket();
   document.addEventListener("visibilitychange", () => {
+    syncOutputPreviews();
     if (!document.hidden) void refreshRuntimeStatus();
   });
   statusTimer = window.setInterval(refreshRuntimeStatus, 1500);
