@@ -1126,3 +1126,26 @@ fn an_allowlisted_word_does_not_hide_a_longer_word_that_contains_it() {
         "  says"
     );
 }
+
+#[test]
+fn public_words_cannot_mask_part_of_a_private_email() {
+    let mut cfg = config();
+    for word in [
+        "example",
+        "viewer",
+        "test",
+        "example.test",
+        "viewer@example.test",
+    ] {
+        cfg.privacy_allowlist = vec![word.into()];
+        let report = classify_text(Some("viewer@example.test"), &cfg);
+        assert_eq!(
+            report.categories.contains(&PrivacyCategory::Email),
+            word != "viewer@example.test",
+            "{word}"
+        );
+    }
+    cfg.privacy_allowlist = vec!["example".into()];
+    assert!(crate::ai::advice::prepare_text("viewer@example.test", &cfg).is_err());
+    assert!(crate::ai::advice::prepare_text("viewer [at] example [dot] test", &cfg).is_err());
+}

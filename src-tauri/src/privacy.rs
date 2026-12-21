@@ -534,7 +534,11 @@ pub fn classify_text(text: Option<&str>, config: &AppConfig) -> PrivacyReport {
         );
     }
 
-    if normalized.is_empty() {
+    // A public word inside a private address must not split it before detection.
+    let has_email = config.privacy_scan_enabled
+        && category_enabled(config, PrivacyCategory::Email)
+        && contains_unlisted_email(&cleaned, &config.privacy_allowlist);
+    if normalized.is_empty() && !has_email {
         if text_truncated {
             report.merge(PrivacyReport::low("scan_incomplete"));
         }
@@ -578,7 +582,6 @@ pub fn classify_text(text: Option<&str>, config: &AppConfig) -> PrivacyReport {
     }
 
     let rule_words = normalize_rule_words(&masked);
-    let has_email = category_enabled(config, PrivacyCategory::Email) && contains_email(&masked);
     if has_email {
         report.add_signal(
             PrivacyCategory::Email,
@@ -1461,7 +1464,7 @@ fn deobfuscate_contact_text(text: &str) -> String {
     clippy::expect_used,
     reason = "constant regex pattern, compiled once and covered by tests"
 )]
-fn contains_email(text: &str) -> bool {
+fn contains_unlisted_email(text: &str, allowlist: &[String]) -> bool {
     static EMAIL: OnceLock<Regex> = OnceLock::new();
     let email = EMAIL.get_or_init(|| {
         Regex::new(
@@ -1469,7 +1472,13 @@ fn contains_email(text: &str) -> bool {
         )
         .expect("valid email matcher")
     });
-    email.is_match(&deobfuscate_contact_text(text))
+    email
+        .find_iter(&deobfuscate_contact_text(text))
+        .any(|address| {
+            !allowlist
+                .iter()
+                .any(|entry| entry.trim().eq_ignore_ascii_case(address.as_str()))
+        })
 }
 
 fn numeric_candidates(text: &str) -> Vec<(String, String)> {
@@ -1819,7 +1828,7 @@ fn contains_sensitive_url(text: &str) -> bool {
                     | "phone"
                     | "telephone"
                     | "token"
-            ) || contains_email(&value)
+            ) || contains_unlisted_email(&value, &[])
                 // The whole value, not a digit run inside a hash or an ID
                 // token (`hm=` on Discord links, `cid=` on Giphy).
                 || (value.chars().all(|character| {

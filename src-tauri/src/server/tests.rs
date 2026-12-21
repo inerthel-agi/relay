@@ -1691,3 +1691,14 @@ fn page_errors_are_logged_without_the_output_secret() {
         "fetch ws://127.0.0.1:4590/ws?source=overlay&secret=[redacted]&x=1 failed, Token=[redacted]"
     );
 }
+
+#[test]
+fn page_log_does_not_repeat_arbitrary_client_text() {
+    for msg in [
+        "private-fixture",
+        "unhandled rejection: private-fixture",
+        "private-fixture?secret=fixture",
+    ] {
+        assert!(!page_error_for_log(msg).contains("private-fixture"));
+    }
+}

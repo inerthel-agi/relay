@@ -298,6 +298,17 @@ fn redact_secrets(text: &str) -> String {
     SECRET.replace_all(text, "${1}=[redacted]").into_owned()
 }
 
+// Error messages can contain arbitrary page content, even after URL redaction.
+fn page_error_for_log(text: &str) -> &'static str {
+    if redact_secrets(text) != text {
+        "sensitive details omitted"
+    } else if text.starts_with("unhandled rejection:") {
+        "unhandled rejection"
+    } else {
+        "script error"
+    }
+}
+
 /// Page errors logged per connection: a page failing in a loop cannot fill the log.
 const CLIENT_ERRORS_PER_CONNECTION: u32 = 20;
 
@@ -1010,7 +1021,7 @@ async fn handle_socket(
                                         || "unknown page".to_owned(),
                                         |output| format!("{:?} {:?}", output.source, output.client),
                                     );
-                                    let text: String = redact_secrets(&text).chars().take(300).collect();
+                                    let text = page_error_for_log(&text);
                                     crate::app_log::warn(format_args!("Output page error ({page}): {text}"));
                                 }
                             }
