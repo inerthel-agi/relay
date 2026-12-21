@@ -664,19 +664,25 @@ impl AppCore {
                 StageLane::Sticker,
             )
             .await;
-        self.submit_sticker_with_ticket_and_roles(ticket, sticker, text, bytes, report, role_ids)
-            .await;
+        if let Some(event) = self
+            .prepare_sticker(sticker, text, bytes, report, role_ids)
+            .await
+        {
+            self.complete_sticker(ticket, event).await;
+        } else {
+            self.cancel_stage_output(ticket).await;
+        }
     }
 
-    pub async fn submit_sticker_with_ticket_and_roles(
+    /// Inspect, hold or cache the sticker before choosing its output.
+    pub(crate) async fn prepare_sticker(
         &self,
-        ticket: StageTicket,
         mut sticker: StickerEvent,
         text: Option<&str>,
         bytes: Option<Vec<u8>>,
         report: Option<PrivacyReport>,
         role_ids: &[String],
-    ) {
+    ) -> Option<StickerEvent> {
         let config = self.config.read().await.clone();
         let scoped_config = crate::moderation::scope_config(
             privacy::scoped_config_for_roles(&config, role_ids),
@@ -737,8 +743,7 @@ impl AppCore {
                 authoritative_report.primary_reason().unwrap_or("privacy"),
                 verdict.map(|verdict| verdict.author_id),
             );
-            self.cancel_stage_output(ticket).await;
-            return;
+            return None;
         }
         let media_kind = if sticker.format == "gif" {
             MediaKind::Gif
@@ -772,11 +777,9 @@ impl AppCore {
         let Some(route) = review_route(&config, media.kind, privacy_action, verdict.as_ref())
         else {
             self.record_type_not_reviewed(verdict);
-            self.cancel_stage_output(ticket).await;
-            return;
+            return None;
         };
         if !matches!(route, ReviewRoute::Publish) {
-            self.cancel_stage_output(ticket).await;
             self.enqueue_pending(moderation_queue::PendingEntry {
                 media,
                 sticker: Some(sticker),
@@ -787,7 +790,7 @@ impl AppCore {
                 role_ids,
             })
             .await;
-            return;
+            return None;
         }
         if let Some(bytes) = bytes {
             let cache_id = format!("sticker-{}", sticker.id);
@@ -795,7 +798,7 @@ impl AppCore {
                 .await;
             sticker.cached_media_id = Some(cache_id);
         }
-        self.publish_sticker_with_ticket(ticket, sticker).await;
+        Some(sticker)
     }
 
     pub async fn approve_media(&self, id: u64) -> bool {
@@ -903,7 +906,36 @@ impl AppCore {
                 .await;
                 sticker_event.cached_media_id = Some(cache_id);
             }
-            self.publish_sticker(sticker_event).await;
+            if matches!(sticker_event.format.as_str(), "png" | "apng" | "gif")
+                && item
+                    .channel_id
+                    .as_deref()
+                    .and_then(|id| config.channel_feeds(id))
+                    .is_some_and(|feeds| feeds.notifications)
+            {
+                let ticket = self
+                    .register_stage_output(
+                        media.timestamp,
+                        &media.message_id,
+                        0,
+                        StageLane::Notification,
+                    )
+                    .await;
+                self.decide_notification(
+                    ticket,
+                    media.message_id,
+                    String::new(),
+                    media.author,
+                    media.guild_tag,
+                    media.timestamp,
+                    vec![sticker_event.notification_segment()],
+                    &role_ids,
+                    None,
+                )
+                .await;
+            } else {
+                self.publish_sticker(sticker_event).await;
+            }
             return true;
         }
         self.publish_media(media).await;
@@ -1199,10 +1231,6 @@ impl AppCore {
                 StageLane::Sticker,
             )
             .await;
-        self.publish_sticker_with_ticket(ticket, sticker).await;
-    }
-
-    async fn publish_sticker_with_ticket(&self, ticket: StageTicket, sticker: StickerEvent) {
         self.complete_sticker(ticket, sticker).await;
     }
 

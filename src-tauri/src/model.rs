@@ -234,6 +234,20 @@ pub struct StickerEvent {
     pub message_id: String,
 }
 
+impl StickerEvent {
+    pub(crate) fn notification_segment(self) -> VisualSegment {
+        let url = self
+            .cached_media_id
+            .map_or(self.url, |id| format!("/media-cache/{id}"));
+        VisualSegment {
+            kind: "sticker".into(),
+            value: self.name,
+            url: matches!(self.format.as_str(), "png" | "apng" | "gif").then_some(url),
+            animated: matches!(self.format.as_str(), "apng" | "gif"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualSegment {

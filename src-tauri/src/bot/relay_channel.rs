@@ -74,6 +74,8 @@ pub(super) struct RelayMessagePlan {
     /// messages, messages holding only GIF links, former media channels, and
     /// messages with a supported attachment when media cards show the text.
     pub(super) notification_text: Option<String>,
+    pub(super) inline_stickers: bool,
+    pub(super) stickers: Vec<(usize, String)>,
     /// Supported attachments as (index in the message, kind): Discord order, at most three.
     pub(super) attachments: Vec<(usize, MediaKind)>,
 }
@@ -117,8 +119,23 @@ impl RelayMessagePlan {
             || !message.embeds.is_empty()
             || message.content.contains("https://")
             || message.content.contains("http://");
+        let stickers: Vec<_> = message
+            .sticker_items
+            .iter()
+            .take(3)
+            .enumerate()
+            .filter_map(|(index, sticker)| Some((index, sticker.image_url()?)))
+            .collect();
+        // Lottie has no browser image. Keep the existing fallback for unsupported formats.
+        let inline_stickers = feeds.notifications
+            && stickers.iter().any(|(index, _)| {
+                matches!(
+                    message.sticker_items[*index].format_type,
+                    StickerFormatType::Png | StickerFormatType::Apng | StickerFormatType::Gif
+                )
+            });
         let mut lanes = Vec::new();
-        if notification_text.is_some() {
+        if notification_text.is_some() || inline_stickers {
             lanes.push(Lane::Notifications);
         }
         if may_carry_media || notification_text.is_none() {
@@ -127,6 +144,8 @@ impl RelayMessagePlan {
         Self {
             lanes,
             notification_text,
+            inline_stickers,
+            stickers,
             attachments,
         }
     }
@@ -181,10 +200,9 @@ fn looks_like_command(text: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
 }
 
-/// Relays one Relay channel message: the text as a notification, then each
-/// supported sticker, attachment and GIF once, in Discord order. The
-/// notification passes its own filters before the media starts processing.
-async fn relay_channel_message(
+/// Text and supported Discord stickers share one notification. Attachments
+/// and GIF links keep their own stage places in Discord order.
+pub(super) async fn relay_channel_message(
     core: &Arc<AppCore>,
     http: &Http,
     message: &Message,
@@ -217,19 +235,24 @@ async fn relay_channel_message(
     };
     let timestamp = message_timestamp(message);
     let message_id = message.id.to_string();
-    let notification_ticket = match plan.notification_text {
-        Some(_) => Some(
-            core.register_stage_output(timestamp, &message_id, 0, StageLane::Notification)
-                .await,
-        ),
-        None => None,
+    let mut stage_tickets = Vec::new();
+    let mut notification_ticket = if plan.notification_text.is_some() || plan.inline_stickers {
+        let ticket = core
+            .stage_scheduler
+            .reserve_waiting(timestamp, &message_id, 0, StageLane::Notification)
+            .await;
+        stage_tickets.push(ticket.ticket);
+        Some(ticket)
+    } else {
+        None
     };
-    let mut stage_tickets = notification_ticket.into_iter().collect::<Vec<_>>();
     let mut sticker_tickets = Vec::new();
-    for (index, sticker) in message.sticker_items.iter().take(3).enumerate() {
-        let Some(url) = sticker.image_url() else {
+    for &(index, ref url) in &plan.stickers {
+        let sticker = &message.sticker_items[index];
+        if plan.inline_stickers {
+            sticker_tickets.push((sticker, url, None));
             continue;
-        };
+        }
         let ticket = core
             .stage_scheduler
             .reserve_waiting(
@@ -240,7 +263,7 @@ async fn relay_channel_message(
             )
             .await;
         stage_tickets.push(ticket.ticket);
-        sticker_tickets.push((sticker, url, ticket));
+        sticker_tickets.push((sticker, url, Some(ticket)));
     }
     let mut attachment_tickets = Vec::new();
     for (index, (attachment_index, kind)) in plan.attachments.iter().copied().enumerate() {
@@ -267,18 +290,25 @@ async fn relay_channel_message(
     )
     .await;
     stage_tickets.extend(gifs.iter().map(|reserved| reserved.ticket));
-    if let (Some(text), Some(ticket)) = (plan.notification_text.as_deref(), notification_ticket) {
-        match publish_notification(core, message, config, role_ids, ticket, text, Vec::new()).await
-        {
+    let publish_card = async |ticket, segments| {
+        let text = plan.notification_text.as_deref().unwrap_or_default();
+        match publish_notification(core, message, config, role_ids, ticket, text, segments).await {
             crate::state::TextDecision::Allowed => {}
             crate::state::TextDecision::Held(reason) => {
                 core.hold_message_for_review(&message_id, reason)
             }
             crate::state::TextDecision::Rejected => {
                 cancel_stage_tickets(core, &stage_tickets).await;
-                return;
+                return false;
             }
         }
+        true
+    };
+    if !plan.inline_stickers
+        && let Some(ticket) = notification_ticket.take()
+        && !publish_card(ticket.begin(), Vec::new()).await
+    {
+        return;
     }
     // Only a message that downloads media takes one of the shared slots: a
     // plain text never waits behind slow media checks. Its stage places are
@@ -296,12 +326,13 @@ async fn relay_channel_message(
         false => None,
     };
 
+    let mut inline = Vec::new();
     for (sticker, url, stage_ticket) in sticker_tickets {
-        let stage_ticket = stage_ticket.begin();
+        let stage_ticket = stage_ticket.map(|ticket| ticket.begin());
         let (format, _) = sticker_format(sticker.format_type);
         let sticker_text = format!("{}\n{}", message.content, sticker.name);
         let (privacy_report, bytes) =
-            inspect_sticker(&url, format, Some(&sticker_text), &scoped_config).await;
+            inspect_sticker(url, format, Some(&sticker_text), &scoped_config).await;
         let current = current_lane_config(core, role_ids, crate::moderation::Lane::Media).await;
         let image = (format != "lottie").then_some((
             MediaKind::Image,
@@ -323,26 +354,38 @@ async fn relay_channel_message(
             cancel_stage_tickets(core, &stage_tickets).await;
             return;
         };
-        core.submit_sticker_with_ticket_and_roles(
-            stage_ticket,
-            StickerEvent {
-                display_ticket: None,
-                ends_at: None,
-                id: sticker.id.to_string(),
-                name: sticker.name.clone(),
-                format: format.into(),
-                url,
-                cached_media_id: None,
-                author: message_author(message, config),
-                timestamp: message_timestamp(message),
-                message_id: message.id.to_string(),
-            },
-            Some(&sticker_text),
-            bytes,
-            Some(privacy_report),
-            role_ids,
-        )
-        .await;
+        let approved = core
+            .prepare_sticker(
+                StickerEvent {
+                    display_ticket: None,
+                    ends_at: None,
+                    id: sticker.id.to_string(),
+                    name: sticker.name.clone(),
+                    format: format.into(),
+                    url: url.clone(),
+                    cached_media_id: None,
+                    author: message_author(message, config),
+                    timestamp: message_timestamp(message),
+                    message_id: message.id.to_string(),
+                },
+                Some(&sticker_text),
+                bytes,
+                Some(privacy_report),
+                role_ids,
+            )
+            .await;
+        match (stage_ticket, approved) {
+            (Some(ticket), Some(event)) => core.complete_sticker(ticket, event).await,
+            (Some(ticket), None) => core.cancel_stage_output(ticket).await,
+            (None, Some(event)) => inline.push(event.notification_segment()),
+            (None, None) => {}
+        }
+    }
+    // The card's ready timeout starts after the stickers finish their media checks.
+    if let Some(ticket) = notification_ticket
+        && !publish_card(ticket.begin(), inline).await
+    {
+        return;
     }
 
     for (index, ((attachment_index, kind), stage_ticket)) in plan

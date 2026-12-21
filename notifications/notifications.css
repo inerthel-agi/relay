@@ -540,3 +540,24 @@ html:root[data-output-style="vice-city"] .notification-card {
 html.notification-widget[data-output-style="vice-city"] .notification-card__message {
   min-height: max-content;
 }
+
+/* Discord stickers belong to the message. Keep their aspect ratio on short widgets. */
+html:not(.notification-widget) .notification-card__sticker {
+  width: calc(144px * var(--notification-scale));
+  height: calc(144px * var(--notification-scale));
+}
+
+:root[data-output-style="vice-city"] .notification-card__sticker {
+  display: block;
+  margin: 0;
+}
+
+html.notification-widget[data-output-style="vice-city"] .notification-card__sticker {
+  width: calc(72px * var(--notification-scale));
+  height: calc(72px * var(--notification-scale));
+}
+
+html.notification-widget[data-output-style="vice-city"] .notification-card.is-sticker-only {
+  width: 100%;
+  max-width: 400px;
+}

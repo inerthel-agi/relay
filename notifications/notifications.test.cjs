@@ -1484,3 +1484,35 @@ test("replies show one safe context line, hide it on ordinary messages and redac
     assert.equal(elements["#reply-author"].textContent, "");
   }
 });
+
+test("a cached sticker stays in the message on both outputs without forwarding credentials", () => {
+  for (const target of ["obs", "widget"]) {
+    const { elements, socket } = createHarness(target);
+    const send = (type, payload) => socket.emit("message", JSON.stringify({ type, payload }));
+    send("config", { notificationsObsEnabled: true });
+    const path = "/media-cache/sticker-411";
+    const remote = "https://relay.invalid/media-cache/sticker-412";
+    const segments = [{ kind: "text", value: "Hello" },
+      { kind: "sticker", value: "wave", url: path },
+      { kind: "sticker", value: "cheer", url: remote }];
+    send("notification", { ...notification("1"), segments });
+    const children = elements["#notification-message"].children;
+    assert.equal(children.length, 3);
+    assert.equal(children[0].textContent, "Hello");
+    assert.equal(children[1].src, path + "?secret=private");
+    assert.equal(children[2].src, remote);
+    assert.ok(!JSON.stringify(socket.sent).includes("?secret="));
+  }
+});
+
+test("sticker-only cards use the sticker duration while captions use the message duration", () => {
+  const { socket, timerDelays } = createHarness("widget");
+  const send = (type, payload) => socket.emit("message", JSON.stringify({ type, payload }));
+  send("config", { stickerDurationMs: 5000, notificationDurationMs: 9000 });
+  const sticker = { kind: "sticker", value: "wave", url: "wave.png" };
+  send("notification", { ...notification("1"), segments: [sticker] });
+  assert.equal(timerDelays.at(-1), 5000);
+  send("clear", {});
+  send("notification", { ...notification("2"), segments: [{ kind: "text", value: "Hi" }, sticker] });
+  assert.equal(timerDelays.at(-1), 9000);
+});

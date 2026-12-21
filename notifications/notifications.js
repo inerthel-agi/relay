@@ -200,7 +200,10 @@ function queueLimit() {
 }
 
 function displayDuration() {
-  return Math.min(60000, Math.max(1000, Number(config.notificationDurationMs) || 8000));
+  const duration = cardElement.classList.contains("is-sticker-only")
+    ? config.stickerDurationMs ?? config.notificationDurationMs
+    : config.notificationDurationMs;
+  return Math.min(60000, Math.max(1000, Number(duration) || 8000));
 }
 
 function applyOutputGeometry() {
@@ -325,7 +328,10 @@ function setCardContent(notification) {
         image.className = segment.kind === "sticker"
           ? "notification-card__sticker"
           : "notification-card__emoji";
-        image.src = segment.url;
+        // Keep the output secret out of the notification payload and remote URLs.
+        image.src = segment.kind === "sticker" && /^\/media-cache\/sticker-\d+$/.test(segment.url)
+          ? `${segment.url}?secret=${encodeURIComponent(relaySecret)}`
+          : segment.url;
         image.alt = segment.value || segment.kind;
         image.onerror = () => image.replaceWith(document.createTextNode(segment.value || ""));
         messageElement.append(image);

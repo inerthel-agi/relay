@@ -3815,3 +3815,115 @@ async fn an_older_discord_reply_is_rechecked_without_replaying_or_charging_the_o
     let hidden = notification_reply(&core, &reply, &cfg).await.unwrap();
     assert!(hidden.author.is_none() && hidden.text.is_empty());
 }
+
+#[tokio::test]
+async fn discord_stickers_share_one_notification_with_the_caption_and_never_reach_the_media_outputs()
+ {
+    for (index, (format, text)) in [
+        (StickerFormatType::Png, ""),
+        (StickerFormatType::Apng, "Hello"),
+        (StickerFormatType::Gif, "Hello"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let config = AppConfig {
+            privacy_scan_enabled: false,
+            ..relay_config()
+        };
+        let (_dir, core) = relay_core(config.clone()).await;
+        let mut message = relay_message(1_000_000_000_000_004_000 + index as u64, text);
+        let mut sticker = lottie_sticker(410, "wave");
+        sticker.format_type = format;
+        message.sticker_items.push(sticker);
+        let mut plan = RelayMessagePlan::new(
+            &message,
+            config.channel_feeds(RELAY_CHANNEL).unwrap(),
+            false,
+        );
+        assert!(plan.inline_stickers);
+        assert_eq!(
+            plan.lanes,
+            [
+                crate::moderation::Lane::Notifications,
+                crate::moderation::Lane::Media
+            ]
+        );
+        // Use the real bounded downloader's offline host refusal.
+        plan.stickers[0].1 = "https://relay.invalid/wave.png".into();
+        assert!(apply_moderation_gate(
+            &core,
+            &message,
+            &[],
+            false,
+            &plan.lanes,
+            &config
+        ));
+        let mut events = core.relay_tx.subscribe();
+        relay_channel_message(&core, &Http::new(""), &message, &config, &[], false, &plan).await;
+        let crate::model::RelayEvent::Notification(card) = events.try_recv().unwrap() else {
+            panic!("expected a sticker in a notification");
+        };
+        assert_eq!(card.text, text);
+        assert_eq!(card.segments.len(), if text.is_empty() { 1 } else { 2 });
+        let segment = card.segments.last().unwrap();
+        assert_eq!(segment.kind, "sticker");
+        assert_eq!(segment.value, "wave");
+        assert_eq!(segment.animated, format != StickerFormatType::Png);
+        core.stage_scheduler.skip_active().await;
+        assert!(events.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn reviewed_discord_sticker_waits_then_uses_one_cached_notification() {
+    let config = AppConfig {
+        privacy_scan_enabled: false,
+        moderation_enabled: true,
+        moderation_allow_images: true,
+        ..relay_config()
+    };
+    let (_dir, core) = relay_core(config.clone()).await;
+    let message = relay_message(1_000_000_000_000_004_010, "");
+    assert!(apply_moderation_gate(
+        &core,
+        &message,
+        &[],
+        false,
+        &[
+            crate::moderation::Lane::Notifications,
+            crate::moderation::Lane::Media
+        ],
+        &config
+    ));
+    let event = StickerEvent {
+        display_ticket: None,
+        ends_at: None,
+        id: "411".into(),
+        name: "wave".into(),
+        format: "png".into(),
+        url: "https://relay.invalid/wave.png".into(),
+        cached_media_id: None,
+        author: message_author(&message, &config),
+        timestamp: message_timestamp(&message),
+        message_id: message.id.to_string(),
+    };
+    let mut events = core.relay_tx.subscribe();
+    assert!(
+        core.prepare_sticker(event, None, Some(vec![1, 2, 3]), None, &[])
+            .await
+            .is_none()
+    );
+    assert!(events.try_recv().is_err());
+    let id = core.pending_media.read().await.front().unwrap().id;
+    assert!(core.approve_media(id).await);
+    let crate::model::RelayEvent::Notification(card) = events.try_recv().unwrap() else {
+        panic!("expected a reviewed sticker notification");
+    };
+    assert_eq!(
+        card.segments[0].url.as_deref(),
+        Some("/media-cache/sticker-411")
+    );
+    assert!(!core.approve_media(id).await);
+    assert!(events.try_recv().is_err());
+}
