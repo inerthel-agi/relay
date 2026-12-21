@@ -1357,3 +1357,40 @@ async fn unlisted_target_losing_full_screen_during_live_check_is_refused() {
     assert!(matches!(result, Err(Error::Key("trollForeground"))));
     assert!(calls.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn startup_retry_limit_does_not_disable_manual_arming_or_ready_saves() {
+    let mut cfg = settings(&[Kind::Jump]);
+    cfg.stay_armed = true;
+    let (_dir, core, fake, _rx) = fixture(cfg, false, false, None).await;
+    let runtime = &core.game_troll;
+    let mut attempts = 0;
+    let outcome = crate::retry_auto_arm(Duration::ZERO, || {
+        attempts += 1;
+        if attempts > 60 {
+            return None;
+        }
+        runtime.auto_arm(|| false)
+    })
+    .await;
+    assert_eq!(attempts, 60);
+    assert_eq!(outcome, "input unavailable after 60 retries");
+    assert!(!runtime.status().armed);
+    fake.input.store(true, AtomicOrdering::SeqCst);
+    assert!(runtime.arm(true, || false).unwrap().armed);
+    core.update_config(|cfg| cfg.game_troll.member_cooldown_seconds += 1)
+        .await
+        .unwrap();
+    assert!(runtime.status().armed);
+    let mut calls = 0;
+    let result = crate::retry_auto_arm(Duration::ZERO, || {
+        calls += 1;
+        if calls < 60 {
+            Some(Err(Error::Key("trollInputUnavailable")))
+        } else {
+            runtime.auto_arm(|| false)
+        }
+    })
+    .await;
+    assert_eq!((calls, result), (60, "armed"));
+}

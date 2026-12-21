@@ -121,6 +121,19 @@ async fn run_diagnostic_pipe(
     }
 }
 
+async fn retry_auto_arm(
+    interval: Duration,
+    mut attempt: impl FnMut() -> Option<Result<game_troll::Status, game_troll::Error>>,
+) -> &'static str {
+    for _ in 0..60 {
+        tokio::time::sleep(interval).await;
+        if let Some(outcome) = auto_arm_retry_outcome(attempt()) {
+            return outcome;
+        }
+    }
+    "input unavailable after 60 retries"
+}
+
 fn auto_arm_retry_outcome(
     result: Option<Result<game_troll::Status, game_troll::Error>>,
 ) -> Option<&'static str> {
@@ -226,16 +239,11 @@ pub fn run() {
                 if matches!(result, Err(game_troll::Error::Key("trollInputUnavailable"))) {
                     let core = core.clone();
                     tauri::async_runtime::spawn(async move {
-                        loop {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                            let result = core.game_troll.auto_arm(|| core.outputs_paused());
-                            if let Some(outcome) = auto_arm_retry_outcome(result) {
-                                app_log::info(format_args!(
-                                    "Game Troll stay armed retry ended: {outcome}"
-                                ));
-                                break;
-                            }
-                        }
+                        let outcome = retry_auto_arm(Duration::from_secs(2), || {
+                            core.game_troll.auto_arm(|| core.outputs_paused())
+                        })
+                        .await;
+                        app_log::info(format_args!("Game Troll stay armed retry ended: {outcome}"));
                     });
                 }
             }
