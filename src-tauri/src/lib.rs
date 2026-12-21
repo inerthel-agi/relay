@@ -106,6 +106,21 @@ const STARTUP_ARGUMENT: &str = "--startup";
 const QUIT_ARGUMENT: &str = "--quit";
 const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
+#[cfg(windows)]
+async fn run_diagnostic_pipe(
+    name: &'static str,
+    task: impl Future<Output = std::io::Result<()>>,
+    warn: impl FnOnce(String),
+) {
+    if let Err(error) = task.await {
+        // The raw OS message may contain a private path.
+        warn(format!(
+            "Diagnostic pipe stopped ({name}): {:?}",
+            error.kind()
+        ));
+    }
+}
+
 fn auto_arm_retry_outcome(
     result: Option<Result<game_troll::Status, game_troll::Error>>,
 ) -> Option<&'static str> {
@@ -227,8 +242,16 @@ pub fn run() {
             app.manage(core.clone());
             #[cfg(windows)]
             {
-                tauri::async_runtime::spawn(core.clone().serve_cache_usage());
-                tauri::async_runtime::spawn(obs::serve_stream_clock(core.clone()));
+                tauri::async_runtime::spawn(run_diagnostic_pipe(
+                    "cache usage",
+                    core.clone().serve_cache_usage(),
+                    app_log::warn,
+                ));
+                tauri::async_runtime::spawn(run_diagnostic_pipe(
+                    "OBS stream clock",
+                    obs::serve_stream_clock(core.clone()),
+                    app_log::warn,
+                ));
             }
             voice_scan::remove_old_models(&core.data_directory);
             updater::remove_old_installers();
@@ -1607,5 +1630,25 @@ fn load_dotenv() {
             let _ = dotenvy::from_path(candidate);
             break;
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn diagnostic_pipe_failures_report_only_the_pipe_and_error_kind() {
+    for name in ["cache usage", "OBS stream clock"] {
+        let mut warning = None;
+        let failure = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "private-fixture");
+        run_diagnostic_pipe(name, async { Err(failure) }, |message| {
+            warning = Some(message)
+        })
+        .await;
+        assert_eq!(
+            warning,
+            Some(format!(
+                "Diagnostic pipe stopped ({name}): PermissionDenied"
+            ))
+        );
+        run_diagnostic_pipe(name, async { Ok(()) }, |_| panic!("unexpected warning")).await;
     }
 }
