@@ -2829,7 +2829,9 @@ async fn discord_receives_music_and_clip_acknowledgements_while_the_queue_is_loc
         ..relay_config()
     })
     .await;
-    for clip in [false, true] {
+    let paused_notice = music_locale(&core).await.relay_paused;
+    for (clip, paused) in [(false, false), (true, false), (false, true), (true, true)] {
+        core.set_outputs_paused(paused).await;
         let guard = core.music.lock().await;
         let mut wire = json!({"id":"71","application_id":"72","channel_id":music_channel,
             "token":"fixture","version":1,"locale":"en-US","entitlements":[],"attachment_size_limit":1024});
@@ -2859,8 +2861,11 @@ async fn discord_receives_music_and_clip_acknowledgements_while_the_queue_is_loc
         if clip {
             assert_eq!(body["data"]["flags"], 64);
         }
-        assert!(!handler.is_finished());
-        drop(guard);
+        let mut guard = Some(guard);
+        if !paused {
+            assert!(!handler.is_finished());
+            drop(guard.take());
+        }
         let (method, callback, body) =
             tokio::time::timeout(std::time::Duration::from_secs(2), requests.recv())
                 .await
@@ -2869,6 +2874,10 @@ async fn discord_receives_music_and_clip_acknowledgements_while_the_queue_is_loc
         assert!(!callback);
         assert_eq!(method, if clip { Method::PATCH } else { Method::POST });
         assert!(body["content"].as_str().is_some_and(|s| !s.is_empty()));
+        if paused {
+            assert_eq!(body["content"], paused_notice);
+        }
+        drop(guard);
         handler.await.unwrap();
     }
     server.abort();
@@ -3413,6 +3422,33 @@ async fn posts_during_panic_do_not_enter_review_or_return_as_updates() {
 }
 
 #[tokio::test]
+async fn music_selection_rechecks_current_title_and_channel_filters() {
+    let (_dir, core) = relay_core(name_filter_config("forbidden")).await;
+    let strings = music_locale(&core).await;
+    for (title, channel) in [
+        ("forbidden", "artist"),
+        ("song", "forbidden"),
+        ("song", "artist"),
+    ] {
+        let selection = MusicSelection {
+            owner_id: 7,
+            owner_name: "owner".into(),
+            channel_id: 9,
+            track: youtube::YouTubeTrack {
+                video_id: "aaaaaaaaaaa".into(),
+                title: title.into(),
+                channel_title: channel.into(),
+                thumbnail: String::new(),
+                duration_seconds: 180,
+            },
+        };
+        core.music.lock().await.restore_selection("s1", selection);
+        let result = take_selection_to_start(&core, "s1", 7, &strings).await;
+        assert_eq!(result.is_ok(), title == "song" && channel == "artist");
+    }
+}
+
+#[tokio::test]
 async fn ignored_administrator_cannot_trigger_output_tests() {
     let mut cfg = relay_config();
     cfg.moderation
@@ -3451,6 +3487,59 @@ async fn edits_recover_the_event_member_even_if_rest_is_unavailable() {
 }
 
 #[tokio::test]
+async fn music_panic_and_cooldown_use_no_search_and_never_lock_across_discord() {
+    use axum::{Json, Router};
+    let (observed, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let router = Router::new().fallback(move |Json(body): Json<serde_json::Value>| {
+        let observed = observed.clone();
+        async move {
+            observed.send(body["content"].clone()).unwrap();
+            std::future::pending::<()>().await
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let http = Arc::new(
+        serenity::http::HttpBuilder::new("offline")
+            .proxy(format!("http://{address}"))
+            .ratelimiter_disabled(true)
+            .build(),
+    );
+    let cfg = relay_config();
+    let (_dir, core) = relay_core(cfg.clone()).await;
+    let message = relay_message(91, "fixture");
+    let user = message.author.id.get();
+    let strings = music_locale(&core).await;
+    core.set_outputs_paused(true).await;
+    let mut paused = Box::pin(handle_music_message(&core, &http, &message, &cfg));
+    tokio::select! {
+        _ = &mut paused => panic!("missing pause notice"),
+        text = tokio::time::timeout(Duration::from_secs(2), requests.recv()) => assert_eq!(text.unwrap().unwrap(), strings.relay_paused),
+    }
+    drop(paused);
+    assert!(
+        core.music
+            .lock()
+            .await
+            .search_cooldown_remaining(user, Instant::now())
+            .is_none()
+    );
+    assert!(!music_handlers::admit_music_attempt(&core, &http, &message, &strings).await);
+    core.set_outputs_paused(false).await;
+    assert!(music_handlers::admit_music_attempt(&core, &http, &message, &strings).await);
+    let mut notice = Box::pin(music_handlers::admit_music_attempt(
+        &core, &http, &message, &strings,
+    ));
+    tokio::select! {
+        _ = &mut notice => panic!("missing cooldown notice"),
+        text = tokio::time::timeout(Duration::from_secs(2), requests.recv()) => assert!(text.unwrap().is_some()),
+    }
+    assert!(core.music.try_lock().is_ok());
+    server.abort();
+}
+
+#[tokio::test]
 async fn rest_edits_restore_guild_and_roles_and_never_grant_missing_roles() {
     let mut member = serenity::all::Member::default();
     member.user.id = UserId::new(223_456_789_012_345_678);
@@ -3475,4 +3564,25 @@ async fn rest_edits_restore_guild_and_roles_and_never_grant_missing_roles() {
         assert_eq!(message_role_ids(&message).contains(&"67".into()), available);
     }
     server.abort();
+}
+
+#[test]
+fn music_filter_uses_provider_titles_even_for_an_exempt_requester() {
+    let mut cfg = name_filter_config("forbidden");
+    cfg.privacy_filter_exempt_role_ids = vec!["67".into()];
+    let scoped = privacy::scoped_config_for_roles(&cfg, &["67".into()]);
+    assert!(!privacy::filter_words_match("forbidden", &scoped));
+    let track = youtube::YouTubeTrack {
+        video_id: "aaaaaaaaaaa".into(),
+        title: "song".into(),
+        channel_title: "forbidden".into(),
+        thumbnail: String::new(),
+        duration_seconds: 180,
+    };
+    assert!(!music_track_allowed(&track, &cfg));
+    cfg.moderation.filter_scopes.music = false;
+    assert!(music_track_allowed(&track, &cfg));
+    cfg.moderation.filter_scopes.music = true;
+    cfg.moderation.filter_music_titles = false;
+    assert!(music_track_allowed(&track, &cfg));
 }

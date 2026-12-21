@@ -1471,9 +1471,15 @@ fn follow_music_events(music_clock_state: RelayServerState) {
     // Keep musicBusy on the stage clock in sync with the server jukebox so
     // lagged overlay/notification sockets cannot strand musicActive=true.
     let mut music_events = music_clock_state.core.relay_tx.subscribe();
+    let mut shutdown = music_clock_state.client_shutdown.subscribe();
     tokio::spawn(async move {
         loop {
-            match music_events.recv().await {
+            let event = tokio::select! {
+                biased;
+                _ = shutdown.recv() => break,
+                event = music_events.recv() => event,
+            };
+            match event {
                 Ok(RelayEvent::MusicPlay(playback)) => {
                     let started_at_ms = mark_music_clock(&music_clock_state, &playback.playback_id);
                     watch_music_end(&music_clock_state, playback, started_at_ms);

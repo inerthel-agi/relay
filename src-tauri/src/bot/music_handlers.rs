@@ -16,6 +16,29 @@ pub(super) async fn music_notice(
     }
 }
 
+pub(super) async fn admit_music_attempt(
+    core: &Arc<AppCore>,
+    http: &Arc<Http>,
+    message: &Message,
+    strings: &MusicStrings,
+) -> bool {
+    let user_id = message.author.id.get();
+    let mut music = core.music.lock().await;
+    if core.outputs_paused() {
+        return false;
+    }
+    let now = Instant::now();
+    if let Some(remaining) = music.search_cooldown_remaining(user_id, now) {
+        drop(music);
+        let seconds = cooldown_wait_seconds(remaining).to_string();
+        let reply = music_i18n::fill(strings.search_cooldown, &[("seconds", &seconds)]);
+        music_notice(core, http, message.channel_id, &reply).await;
+        return false;
+    }
+    music.mark_search_attempt(user_id, now);
+    true
+}
+
 pub(super) async fn handle_music_message(
     core: &Arc<AppCore>,
     http: &Arc<Http>,
@@ -65,28 +88,20 @@ pub(super) async fn handle_music_message(
         }
     };
 
-    let user_id = message.author.id.get();
-    {
-        let mut music = core.music.lock().await;
-        let now = Instant::now();
-        if let Some(remaining) = music.search_cooldown_remaining(user_id, now) {
-            let seconds = cooldown_wait_seconds(remaining).to_string();
-            let reply = music_i18n::fill(strings.search_cooldown, &[("seconds", &seconds)]);
-            music_notice(core, http, message.channel_id, &reply).await;
-            return;
-        }
-        // Mark before the API call so failed/retried spam still burns the cooldown.
-        music.mark_search_attempt(user_id, now);
+    if !admit_music_attempt(core, http, message, &strings).await {
+        return;
     }
-
+    let user_id = message.author.id.get();
     // A pasted link skips search.list: 1 quota unit instead of 101.
     let found = match youtube::video_id_from_link(query) {
         Some(video_id) => {
-            let admitted = core
-                .music
-                .lock()
-                .await
-                .admit_link(Instant::now(), scoped_config.youtube_daily_quota);
+            let admitted = {
+                let mut music = core.music.lock().await;
+                if core.outputs_paused() {
+                    return;
+                }
+                music.admit_link(Instant::now(), scoped_config.youtube_daily_quota)
+            };
             if admitted.is_err() {
                 music_notice(core, http, message.channel_id, strings.search_daily_limit).await;
                 return;
@@ -96,12 +111,18 @@ pub(super) async fn handle_music_message(
         None => {
             let cached = youtube::cached_search(query);
             let now = Instant::now();
-            let admitted = core.music.lock().await.admit_search(
-                user_id,
-                now,
-                cached.is_some(),
-                scoped_config.youtube_daily_quota,
-            );
+            let admitted = {
+                let mut music = core.music.lock().await;
+                if core.outputs_paused() {
+                    return;
+                }
+                music.admit_search(
+                    user_id,
+                    now,
+                    cached.is_some(),
+                    scoped_config.youtube_daily_quota,
+                )
+            };
             match (admitted, cached) {
                 // Links cost 1 unit and keep working: the reserve is kept for them.
                 (Err(SearchRefusal::Daily), _) => {
@@ -145,21 +166,12 @@ pub(super) async fn handle_music_message(
     };
     // Titles and channel names end up on the music card: keep only clean results.
     // They are YouTube's text, not the member's, so a role exemption does not cover them.
-    let config = crate::moderation::scope_config(
-        core.config.read().await.clone(),
-        crate::moderation::Lane::Music,
-    );
-    if config.moderation.filter_music_titles {
-        results.retain(|track| {
-            !privacy::filter_words_match(
-                &format!(
-                    "{}
-{}",
-                    track.title, track.channel_title
-                ),
-                &config,
-            )
-        });
+    if core.outputs_paused() {
+        return;
+    }
+    {
+        let config = core.config.read().await;
+        results.retain(|track| music_track_allowed(track, &config));
     }
     if results.is_empty() {
         music_notice(core, http, message.channel_id, strings.no_results).await;
@@ -223,6 +235,15 @@ pub(super) async fn handle_music_message(
     }
 }
 
+pub(super) fn music_track_allowed(track: &youtube::YouTubeTrack, config: &AppConfig) -> bool {
+    !config.moderation.filter_music_titles
+        || !config.moderation.filter_scopes.music
+        || !privacy::filter_words_match(
+            &format!("{}\n{}", track.title, track.channel_title),
+            config,
+        )
+}
+
 /// Buttons and modals outlive the checks made on the message that opened them:
 /// an ignored member, or a channel that no longer plays music, is refused.
 pub(super) fn music_interaction_allowed(config: &AppConfig, user_id: u64, channel_id: u64) -> bool {
@@ -260,6 +281,10 @@ pub(super) async fn handle_music_component(
         }
     }
     let strings = music_locale(core).await;
+    if core.outputs_paused() {
+        respond_music_component(core, http, component, strings.relay_paused, Vec::new()).await;
+        return;
+    }
     if let Some(search_id) = custom_id.strip_prefix(MUSIC_SEARCH_PREFIX) {
         let Some(video_id) = (match &component.data.kind {
             ComponentInteractionDataKind::StringSelect { values } => values.first().cloned(),
@@ -749,6 +774,10 @@ pub(super) async fn handle_music_custom_modal(
         return;
     }
     let strings = music_locale(core).await;
+    if core.outputs_paused() {
+        respond_music_modal(core, http, modal, strings.relay_paused).await;
+        return;
+    }
     let start_raw = modal_input_value(modal, MUSIC_CUSTOM_START_ID).unwrap_or_default();
     let end_raw = modal_input_value(modal, MUSIC_CUSTOM_END_ID).unwrap_or_default();
     let (Some(start_seconds), Some(end_seconds)) =
@@ -834,11 +863,15 @@ pub(super) async fn take_selection_to_start(
     user_id: u64,
     strings: &MusicStrings,
 ) -> Result<MusicSelection, &'static str> {
+    let config = core.config.read().await.clone();
     let mut music = core.music.lock().await;
     match music.take_selection(selection_id, user_id) {
         SelectionTake::Taken(selection) if core.outputs_paused() => {
             music.restore_selection(selection_id, selection);
             Err(strings.relay_paused)
+        }
+        SelectionTake::Taken(selection) if !music_track_allowed(&selection.track, &config) => {
+            Err(strings.no_results)
         }
         SelectionTake::Taken(selection) => Ok(selection),
         SelectionTake::NotOwner => Err(strings.selection_not_owner),

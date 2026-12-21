@@ -2055,3 +2055,21 @@ async fn a_looped_track_waiting_again_can_be_moved_in_the_queue() {
         [waiting[1].clone(), waiting[0].clone()]
     );
 }
+
+#[tokio::test]
+async fn local_stop_never_waits_for_discord_card_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = AppCore::load(dir.path().join("fixture.json")).unwrap();
+    core.start_music(history_music_selection(), MusicPlaybackMode::Full, 1, "1")
+        .await;
+    let id = core.current_music().await.unwrap().playback_id;
+    assert!(core.music.lock().await.set_now_playing_message_id(&id, 123));
+    let mut events = core.relay_tx.subscribe();
+    let _discord = core.bot_runtime.lock().await;
+    tokio::time::timeout(Duration::from_secs(1), core.clear_all_music())
+        .await
+        .unwrap();
+    assert!(core.current_music().await.is_none());
+    assert!(matches!(events.try_recv(), Ok(RelayEvent::MusicStop(_))));
+    assert!(matches!(events.try_recv(), Ok(RelayEvent::MusicIdle)));
+}

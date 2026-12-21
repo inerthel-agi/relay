@@ -1692,6 +1692,19 @@ fn page_errors_are_logged_without_the_output_secret() {
     );
 }
 
+#[tokio::test]
+async fn music_listener_exits_with_its_server() {
+    let (_dir, core, _port, _) = start_test_server().await;
+    stop_server(&core).await;
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while core.relay_tx.receiver_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the old server still receives music events");
+}
+
 #[test]
 fn page_log_does_not_repeat_arbitrary_client_text() {
     for msg in [

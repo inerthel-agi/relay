@@ -357,7 +357,7 @@ impl AppCore {
     }
 
     /// Clear current music and the entire pending queue (force-clear / overlay clear).
-    pub async fn clear_all_music(&self) -> Option<MusicPlaybackEvent> {
+    pub async fn clear_all_music(self: &Arc<Self>) -> Option<MusicPlaybackEvent> {
         // Tickets drained under the `music` lock (order music → tickets, as
         // everywhere): a track queued meanwhile keeps both its entry and its ticket.
         let (cards, stopped, tickets) = {
@@ -374,9 +374,15 @@ impl AppCore {
         for ticket in tickets {
             self.cancel_stage_output(ticket).await;
         }
-        for (channel, message) in cards {
-            self.delete_now_playing_message(channel, Some(message))
-                .await;
+        // Discord cleanup must never delay Panic or Clear on local outputs.
+        if !cards.is_empty() {
+            let core = self.clone();
+            tokio::spawn(async move {
+                for (channel, message) in cards {
+                    core.delete_now_playing_message(channel, Some(message))
+                        .await;
+                }
+            });
         }
         if let Some(stopped) = &stopped {
             let _ = self.relay_tx.send(RelayEvent::MusicStop(MusicStopEvent {
