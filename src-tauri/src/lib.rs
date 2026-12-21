@@ -228,7 +228,6 @@ pub fn run() {
 
             register_skip_shortcut(app, core.clone())?;
             tauri::async_runtime::spawn(review_overlay::run(app.handle().clone(), core.clone()));
-            build_tray_panel(app)?;
 
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("application icon").clone())
@@ -427,6 +426,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to build Relay")
         .run(|app, event| {
+            // The tray icon must stay usable even when the last webview is released.
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = &event
+            {
+                api.prevent_exit();
+            }
             if let tauri::RunEvent::Exit = event {
                 game_troll::release_process_input();
                 let Some(core) = app.try_state::<Arc<AppCore>>() else {
@@ -582,7 +588,7 @@ fn register_skip_shortcut(app: &mut tauri::App, core: Arc<AppCore>) -> tauri::Re
     Ok(())
 }
 
-fn build_tray_panel(app: &mut tauri::App) -> tauri::Result<()> {
+fn build_tray_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let window =
         WebviewWindowBuilder::new(app, TRAY_PANEL_LABEL, WebviewUrl::App("tray.html".into()))
             .title("Relay - Tray")
@@ -607,15 +613,98 @@ fn build_tray_panel(app: &mut tauri::App) -> tauri::Result<()> {
             {
                 *hidden_at = Some(Instant::now());
             }
-            let _ = window_to_hide.hide();
+            hide_tray_panel(&window_to_hide);
         }
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = window_to_hide.hide();
+            hide_tray_panel(&window_to_hide);
+        }
+        tauri::WindowEvent::Destroyed => {
+            let reopen = tray_transition().finish();
+            if let Some(click) = reopen {
+                create_tray_panel(window_to_hide.app_handle(), click);
+            }
         }
         _ => {}
     });
-    Ok(())
+    Ok(window)
+}
+
+// A click during creation or destruction toggles the pending show.
+#[derive(Default)]
+struct TrayTransition {
+    busy: bool,
+    pending: Option<PhysicalPosition<f64>>,
+}
+
+impl TrayTransition {
+    fn queue_if_busy(&mut self, click: PhysicalPosition<f64>) -> bool {
+        if self.busy {
+            self.pending = self.pending.is_none().then_some(click);
+        }
+        self.busy
+    }
+
+    fn finish(&mut self) -> Option<PhysicalPosition<f64>> {
+        self.busy = false;
+        self.pending.take()
+    }
+}
+
+fn tray_transition() -> std::sync::MutexGuard<'static, TrayTransition> {
+    static TRANSITION: std::sync::Mutex<TrayTransition> = std::sync::Mutex::new(TrayTransition {
+        busy: false,
+        pending: None,
+    });
+    TRANSITION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+static TRAY_PANEL_SHOWN: AtomicU64 = AtomicU64::new(0);
+
+fn hide_tray_panel(window: &WebviewWindow) {
+    if window.hide().is_err() || window.label() != TRAY_PANEL_LABEL {
+        return;
+    }
+    let shown = TRAY_PANEL_SHOWN.load(Ordering::SeqCst);
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(MAIN_WINDOW_RELEASE_DELAY).await;
+        let panel = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if TRAY_PANEL_SHOWN.load(Ordering::SeqCst) != shown
+                || panel.is_visible().unwrap_or(true)
+                || tray_transition().busy
+            {
+                return;
+            }
+            tray_transition().busy = true;
+            if panel.destroy().is_err() {
+                tray_transition().finish();
+            }
+        });
+    });
+}
+
+fn create_tray_panel(app: &AppHandle, click: PhysicalPosition<f64>) {
+    *tray_transition() = TrayTransition {
+        busy: true,
+        pending: Some(click),
+    };
+    // Like the main panel, WebView2 must be built off the event thread.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let result = build_tray_panel(&app);
+        let _ = app.run_on_main_thread(move || {
+            let click = tray_transition().finish();
+            match (result, click) {
+                (Ok(window), Some(click)) => present_tray_panel(&window, click),
+                (Ok(window), None) => hide_tray_panel(&window),
+                (Err(error), _) => app_log::warn(format_args!("Tray panel not built: {error}")),
+            }
+        });
+    });
 }
 
 /// When the open panel lost focus and hid itself. Pressing the tray icon gives
@@ -630,11 +719,15 @@ fn tray_click_reopens(focus_hidden_at: Option<Instant>, now: Instant) -> bool {
 }
 
 fn toggle_tray_panel(app: &AppHandle, click: PhysicalPosition<f64>) {
+    if tray_transition().queue_if_busy(click) {
+        return;
+    }
     let Some(window) = app.get_webview_window(TRAY_PANEL_LABEL) else {
+        create_tray_panel(app, click);
         return;
     };
     if window.is_visible().unwrap_or(false) {
-        let _ = window.hide();
+        hide_tray_panel(&window);
         return;
     }
     let hidden_at = TRAY_PANEL_FOCUS_HIDDEN_AT
@@ -644,7 +737,12 @@ fn toggle_tray_panel(app: &AppHandle, click: PhysicalPosition<f64>) {
     if !tray_click_reopens(hidden_at, Instant::now()) {
         return;
     }
-    if let Ok(position) = tray_panel_position(app, click) {
+    present_tray_panel(&window, click);
+}
+
+fn present_tray_panel(window: &WebviewWindow, click: PhysicalPosition<f64>) {
+    TRAY_PANEL_SHOWN.fetch_add(1, Ordering::SeqCst);
+    if let Ok(position) = tray_panel_position(window.app_handle(), click) {
         let _ = window.set_position(position);
     }
     let _ = window.eval("window.refreshTray?.()");
@@ -738,8 +836,9 @@ fn configure_main_window(
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = panel.hide();
-            release_main_window_later(panel.clone(), true);
+            if panel.hide().is_ok() {
+                release_main_window_later(panel.clone(), true);
+            }
         }
         tauri::WindowEvent::Destroyed => {
             let reopen = {
@@ -797,6 +896,8 @@ fn restore_window_placement(
 /// After a close the panel is asked first, and keeps itself loaded while
 /// something typed is not saved; a startup launch has nothing typed yet.
 fn release_main_window_later(window: WebviewWindow, ask_panel: bool) {
+    // Hiding the native window alone leaves the WebView2 controller visible.
+    let _ = window.as_ref().hide();
     let shown = MAIN_WINDOW_SHOWN.load(Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(MAIN_WINDOW_RELEASE_DELAY).await;
@@ -904,6 +1005,7 @@ fn show_main_window(app: &tauri::AppHandle, page: Option<&'static str>) {
 }
 
 fn present_main_window(window: &WebviewWindow) {
+    let _ = window.as_ref().show();
     let _ = window.unminimize();
     if window.show().is_ok() {
         app_log::window_shown();
@@ -1067,6 +1169,22 @@ mod tray_page_tests {
         assert_eq!(tray_panel_page("liveReview"), Some("liveReview"));
         assert_eq!(tray_panel_page("about"), None);
         assert_eq!(tray_panel_page("../moderation"), None);
+    }
+
+    #[test]
+    fn clicks_during_tray_creation_or_release_toggle_the_pending_show() {
+        use super::{PhysicalPosition, TrayTransition};
+        let click = PhysicalPosition::new(10.0, 20.0);
+        let mut transition = TrayTransition::default();
+        assert!(!transition.queue_if_busy(click));
+        transition.busy = true;
+        assert!(transition.queue_if_busy(click));
+        assert_eq!(transition.finish(), Some(click));
+        transition.busy = true;
+        transition.pending = Some(click);
+        assert!(transition.queue_if_busy(click));
+        assert_eq!(transition.finish(), None);
+        assert!(!transition.busy);
     }
 
     /// The click that took the focus from the open panel closes it for good.
@@ -1386,7 +1504,7 @@ const fn colorref([red, green, blue]: [u8; 3]) -> u32 {
 
 #[tauri::command]
 fn tray_open_control_panel(app: AppHandle, window: WebviewWindow, page: Option<String>) {
-    let _ = window.hide();
+    hide_tray_panel(&window);
     show_main_window(&app, page.as_deref().and_then(tray_panel_page));
 }
 

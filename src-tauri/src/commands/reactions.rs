@@ -63,6 +63,7 @@ pub async fn search_discord_members(
 
 #[tauri::command]
 pub async fn save_reactions(
+    app: AppHandle,
     core: State<'_, Arc<AppCore>>,
     mut settings: ReactionSettings,
 ) -> Result<SaveReactionsResult, String> {
@@ -147,6 +148,11 @@ pub async fn save_reactions(
             ));
         }
         return Err("Unable to save reaction settings.".into());
+    }
+    if previous.reactions.enabled != settings.enabled
+        && let Err(error) = restore_audio(&app, &core).await
+    {
+        crate::app_log::error(format_args!("Reaction audio not restored: {error}"));
     }
 
     // Taken only now: Panic, Skip and `/relay reaction` need this lock, and the
@@ -312,8 +318,18 @@ pub async fn preview_reaction_sound(
 }
 // Keep a local audio receiver alive even when the main panel is hidden.
 // This window never displays reaction visuals or appears in the taskbar.
+// No reaction can start while reactions are off: no renderer is kept for them.
 pub async fn restore_audio(app: &AppHandle, core: &AppCore) -> Result<(), String> {
-    let port = core.config.read().await.port;
+    let (port, enabled) = {
+        let config = core.config.read().await;
+        (config.port, config.reactions.enabled)
+    };
+    if !enabled {
+        if let Some(window) = app.get_webview_window("reaction-widget") {
+            window.destroy().map_err(|error| error.to_string())?;
+        }
+        return Ok(());
+    }
     let url = format!("http://127.0.0.1:{port}/reactions?client=widget&audioOnly=1")
         .parse()
         .map_err(|_| "Invalid reaction audio URL.")?;
