@@ -14,6 +14,8 @@ mod commands;
 mod config;
 mod credentials;
 mod custom_commands;
+#[cfg(windows)]
+mod diagnostic_pipe;
 mod discord_check;
 mod game_troll;
 mod hidden_process;
@@ -223,6 +225,11 @@ pub fn run() {
                 }
             }
             app.manage(core.clone());
+            #[cfg(windows)]
+            {
+                tauri::async_runtime::spawn(core.clone().serve_cache_usage());
+                tauri::async_runtime::spawn(obs::serve_stream_clock(core.clone()));
+            }
             voice_scan::remove_old_models(&core.data_directory);
             updater::remove_old_installers();
 

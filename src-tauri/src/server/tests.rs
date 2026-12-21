@@ -300,6 +300,7 @@ async fn serves_authenticated_overlay_and_broadcasts_under_load() {
         id: "223456789012345678".into(),
         content_type: "image/png".into(),
         bytes: axum::body::Bytes::from_static(b"PNG-test"),
+        buffer_capacity: 0,
     });
     assert!(http_status(port, "/media-artwork/223456789012345678").starts_with("HTTP/1.1 401"));
     assert!(
@@ -313,6 +314,7 @@ async fn serves_authenticated_overlay_and_broadcasts_under_load() {
         id: "323456789012345678".into(),
         content_type: "audio/mpeg".into(),
         bytes: axum::body::Bytes::from_static(b"ID3-original-audio"),
+        buffer_capacity: 0,
     });
     assert!(http_status(port, "/media-audio/323456789012345678").starts_with("HTTP/1.1 401"));
     assert!(
@@ -326,6 +328,7 @@ async fn serves_authenticated_overlay_and_broadcasts_under_load() {
         id: "423456789012345678-embed-0".into(),
         content_type: "video/mp4".into(),
         bytes: axum::body::Bytes::from_static(b"0123456789"),
+        buffer_capacity: 0,
     });
     assert!(
         http_status(port, "/media-cache/423456789012345678-embed-0").starts_with("HTTP/1.1 401")
@@ -1108,6 +1111,7 @@ fn serves_cached_video_byte_ranges_inline() {
             id: "gif".into(),
             content_type: "video/mp4".into(),
             bytes: axum::body::Bytes::from_static(b"0123456789"),
+            buffer_capacity: 0,
         },
         Some(&HeaderValue::from_static("bytes=2-5")),
     );

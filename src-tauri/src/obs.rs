@@ -194,6 +194,10 @@ impl ObsClient {
             .with_context(|| format!("OBS refused {request_type}."))
     }
 
+    async fn stream_status(&mut self) -> Result<Value> {
+        self.require("GetStreamStatus", json!({})).await
+    }
+
     /// Bounded like every other step: a frozen OBS must not hold the panel.
     async fn close(mut self) {
         let close = self
@@ -231,9 +235,70 @@ pub async fn list_scenes(port: u16, password: Option<&str>) -> Result<ObsScenes>
 /// True while OBS is streaming (used by the automatic live preset).
 pub async fn stream_active(port: u16, password: Option<&str>) -> Result<bool> {
     let mut client = ObsClient::connect(port, password).await?;
-    let data = client.require("GetStreamStatus", json!({})).await;
+    let data = client.stream_status().await;
     client.close().await;
     Ok(data?["outputActive"].as_bool().unwrap_or(false))
+}
+
+// Only a confirmed inactive stream is offline. Missing fields are not a zero clock.
+fn stream_clock_ms(status: &Value) -> Option<i64> {
+    match status["outputActive"].as_bool()? {
+        false => Some(-1),
+        true if status["outputReconnecting"].as_bool() == Some(true) => None,
+        true => status["outputDuration"].as_i64().filter(|ms| *ms >= 0),
+    }
+}
+
+/// A separate local pipe keeps OBS latency out of cache sampling and moderation.
+/// Only the stream clock leaves Relay. No capture reader means no OBS polling.
+#[cfg(windows)]
+pub(crate) async fn serve_stream_clock(
+    core: std::sync::Arc<crate::state::AppCore>,
+) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let name = format!(r"\\.\pipe\Relay.StreamClock.v1.{}", std::process::id());
+    let mut pipe = crate::diagnostic_pipe::create(&name, true)?;
+    let mut session: Option<(u16, ObsClient)> = None;
+    loop {
+        if session.is_some() {
+            match timeout(Duration::from_secs(65), pipe.connect()).await {
+                Ok(connected) => connected?,
+                Err(_) => {
+                    session = None;
+                    continue;
+                }
+            }
+        } else {
+            pipe.connect().await?;
+        }
+        let next = crate::diagnostic_pipe::create(&name, false)?;
+        let probe = async {
+            let saved = (*core.startup_obs_port.borrow()).filter(|port| *port != 0);
+            let port = saved.unwrap_or(core.config.read().await.moderation.live_obs_port);
+            let mut client = match session.take() {
+                Some((current, client)) if current == port => client,
+                _ => {
+                    let password =
+                        tokio::task::spawn_blocking(crate::credentials::load_obs_password)
+                            .await??;
+                    ObsClient::connect(port, password.as_deref()).await?
+                }
+            };
+            let status = client.stream_status().await?;
+            session = Some((port, client));
+            Ok::<_, anyhow::Error>(status)
+        };
+        match timeout(Duration::from_millis(600), probe).await {
+            Ok(Ok(status)) => {
+                if let Some(ms) = stream_clock_ms(&status) {
+                    let _ = pipe.write_all(&ms.to_le_bytes()).await;
+                }
+            }
+            _ => session = None,
+        }
+        pipe = next;
+    }
 }
 
 /// Refresh existing Relay browser pages after their local HTTP server is listening.
@@ -535,7 +600,10 @@ mod protocol_tests {
                                 )
                             }
                             "GetSceneItemId" => (false, json!({})),
-                            "GetStreamStatus" => (true, json!({ "outputActive": true })),
+                            "GetStreamStatus" => (
+                                true,
+                                json!({ "outputActive": true, "outputDuration": 3_723_450 }),
+                            ),
                             _ => (true, json!({})),
                         };
                         let response = json!({ "op": 7, "d": {
@@ -585,6 +653,36 @@ mod protocol_tests {
         let scenes = list_scenes(port, Some(PASSWORD)).await.unwrap();
         assert_eq!(scenes.scenes, vec!["Live".to_owned(), "Break".to_owned()]);
         assert_eq!(scenes.current.as_deref(), Some("Live"));
+    }
+
+    #[test]
+    fn only_a_valid_live_clock_can_supply_a_vod_offset() {
+        assert_eq!(
+            stream_clock_ms(&json!({"outputActive": false, "outputDuration": 55})),
+            Some(-1)
+        );
+        assert_eq!(
+            stream_clock_ms(&json!({"outputActive": true, "outputDuration": 0})),
+            Some(0)
+        );
+        for status in [
+            json!({}),
+            json!({"outputActive": true}),
+            json!({"outputActive": true, "outputDuration": -1}),
+            json!({"outputActive": true, "outputDuration": 1200, "outputReconnecting": true}),
+        ] {
+            assert_eq!(stream_clock_ms(&status), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_capture_reads_the_running_stream_clock_without_changing_obs() {
+        let (port, log) = fake_obs(vec![]).await;
+        let mut client = ObsClient::connect(port, Some(PASSWORD)).await.unwrap();
+        let data = client.stream_status().await.unwrap();
+        assert_eq!(stream_clock_ms(&data), Some(3_723_450));
+        assert_eq!(*log.lock().unwrap(), ["GetStreamStatus:"]);
+        client.close().await;
     }
 
     #[tokio::test]

@@ -61,6 +61,7 @@ pub struct MediaArtwork {
     pub id: String,
     pub content_type: String,
     pub bytes: Bytes,
+    pub(crate) buffer_capacity: usize,
 }
 
 #[derive(Clone)]
@@ -68,6 +69,7 @@ pub struct MediaAudio {
     pub id: String,
     pub content_type: String,
     pub bytes: Bytes,
+    pub(crate) buffer_capacity: usize,
 }
 
 #[derive(Clone)]
@@ -75,6 +77,7 @@ pub struct CachedMedia {
     pub id: String,
     pub content_type: String,
     pub bytes: Bytes,
+    pub(crate) buffer_capacity: usize,
 }
 
 pub struct BotRuntime {
