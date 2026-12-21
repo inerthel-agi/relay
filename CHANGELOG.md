@@ -17,7 +17,14 @@ This changelog is maintained in English. Interface translations are maintained i
 
 ### English
 
+#### Added
+
+- **Vice City notification style.** Choose Vice City under Settings → Outputs → Notification style. The avatar, name, server tag and send time sit above the message. Automatic uses a light gray bubble. You can also select a dark background.
+- **Discord replies.** A line above the sender shows the original author's avatar, name and up to 80 characters of the quoted message. Relay shows a reply label instead when the original is unavailable, hidden or fails its checks.
+
 #### Changed
+
+- **Discord stickers.** PNG, APNG and GIF stickers now appear with their text in one notification on Windows and OBS. A sticker sent alone uses the sticker duration. A sticker held for review can appear separately after approval.
 
 - **Output previews.** Relay loads previews when you expand their sections on the Outputs page. It unloads them when you collapse a section, leave the page or hide the panel.
 - **Background windows.** Relay hides the panel's web content on tray startup. The tray menu opens on demand and releases its window five seconds after hiding. Turning off reactions also closes the hidden audio window.
@@ -27,11 +34,11 @@ This changelog is maintained in English. Interface translations are maintained i
 #### Fixed
 
 - **Panic and Clear.** Local playback stops without waiting for Discord to delete music cards. Cooldown replies and reaction saves release playback locks before waiting for Discord. Clearing a pending media request frees its place.
-- **Playback order.** Relay withdraws unclaimed audio and video after three seconds before sending the next item. This timeout ends once an output claims the item. Changing ports stops the old music listener and moves combined OBS sources together.
+- **Playback order.** Relay withdraws unclaimed images, GIFs, audio and video after three seconds before sending the next item. This timeout ends once an output claims the item. Changing ports stops the old music listener and moves combined OBS sources together.
 - **Live queue.** Pinning a message while another card waits no longer stalls notifications. Relay skips queued reactions and featured messages if they fail to start or take over 20 seconds. Slow checks no longer stall the queue after a pause. Overflow logs omit message text.
-- **OBS stickers.** Stickers and small images up to 512 × 512 pixels follow the OBS media anchor, margins, scale and size limit. `Current layout` centers them. The panel preview uses the same sticker renderer on a black background.
+- **OBS sticker output.** Small images up to 512 × 512 pixels sent to the dedicated sticker output follow the OBS media anchor, margins, scale and size limit. `Current layout` centers them. The panel preview for this output uses the same renderer on a black background.
 - **Windows widgets.** The media and notification widgets request exclusion from screen capture to avoid a second copy in OBS Display Capture. Relay ignores minimized window positions when saving placement.
-- **Game Troll arming.** Stay armed retries at startup if Windows input is temporarily unavailable and applies after a valid settings save. Stop and Panic block automatic arming until you arm manually or restart Relay. The panel shows the enabled count, missing requirements and disabled controls.
+- **Game Troll arming.** Stay armed retries up to 60 times at startup if Windows input is temporarily unavailable and applies after a valid settings save. Stop and Panic block automatic arming until you arm manually or restart Relay. The panel shows the enabled count, missing requirements and disabled controls.
 - **Game Troll input.** Full-screen detection allows one pixel of rounding per edge. Relay reports when exclusive full screen prevents a visual effect. Mouse effects tolerate motion within verified paths, including a confined cursor. Only the left and right mouse buttons are exempt from the held-key check for modifier effects.
 - **Game Troll cooldowns.** Focus loss after an effect starts counts toward its cooldown. Panic and disarming remain exempt. Relay reports unreadable cooldown files and flushes saves before replacing the previous file.
 - **Settings.** Relay saves the YouTube daily quota and removals from reaction access lists. Empty number fields keep their last valid values. Hidden invalid fields no longer block Game Troll saves. Hiding the panel flushes pending Game Troll changes.
