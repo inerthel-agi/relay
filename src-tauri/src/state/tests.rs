@@ -375,7 +375,10 @@ async fn exempt_role_publishes_filter_word_media_and_notifications_but_not_gps()
     )
     .await;
     assert_eq!(core.history.read().await.len(), 1);
-    assert!(matches!(events.recv().await.unwrap(), RelayEvent::Media(_)));
+    let RelayEvent::Media(first) = events.recv().await.unwrap() else {
+        panic!("expected the exempt image")
+    };
+    assert_eq!(first.message_id, "exempt-media");
 
     core.submit_analyzed_media_with_text_and_roles(
         media(MediaKind::Image, "exempt-regex"),
@@ -385,7 +388,13 @@ async fn exempt_role_publishes_filter_word_media_and_notifications_but_not_gps()
     )
     .await;
     assert_eq!(core.history.read().await.len(), 2);
-    assert!(matches!(events.recv().await.unwrap(), RelayEvent::Media(_)));
+    // No output claims the first image in this test, so Relay withdraws it before the second.
+    assert!(
+        matches!(events.recv().await.unwrap(), RelayEvent::MediaExpired(id) if Some(id) == first.display_ticket)
+    );
+    assert!(
+        matches!(events.recv().await.unwrap(), RelayEvent::Media(item) if item.message_id == "exempt-regex")
+    );
 
     assert!(
         core.publish_notification_card_if_allowed_with_roles(

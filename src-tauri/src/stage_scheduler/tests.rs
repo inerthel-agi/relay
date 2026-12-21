@@ -1242,3 +1242,39 @@ async fn unclaimed_video_is_revoked_before_dispatching_the_next_ticket() {
     assert!(stage.media_on_screen().await);
     assert!(rx.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn unclaimed_images_and_gifs_expire_while_claimed_ones_keep_their_deadline() {
+    for kind in [MediaKind::Image, MediaKind::Gif] {
+        let (tx, mut rx) = broadcast::channel(16);
+        let stage =
+            StageScheduler::with_timeouts(tx, Duration::from_secs(2), Duration::from_millis(40));
+        let timed = |id| {
+            let RelayEvent::Media(mut item) = media(1, id) else {
+                unreachable!()
+            };
+            item.kind = kind;
+            RelayEvent::Media(item)
+        };
+        let a = stage.reserve(1, "10", 0, StageLane::Media).await;
+        let b = stage.reserve(2, "11", 0, StageLane::Media).await;
+        stage.ready_timed(a, timed("10"), Some(180)).await;
+        stage.ready_timed(b, timed("11"), Some(300)).await;
+        assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(m)) if m.display_ticket == Some(a.0)));
+        assert!(
+            matches!(tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap(),
+            Ok(RelayEvent::MediaExpired(id)) if id == a.0)
+        );
+        assert!(matches!(rx.try_recv(), Ok(RelayEvent::Media(m)) if m.display_ticket == Some(b.0)));
+        stage.stage_state(true, false, false).await;
+        tokio::time::sleep(Duration::from_millis(220)).await;
+        assert!(stage.inner.state.lock().await.is_active(b));
+        while let Ok(event) = rx.try_recv() {
+            assert!(matches!(event, RelayEvent::MediaExpired(id) if id == a.0));
+        }
+        assert!(
+            matches!(tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.unwrap(),
+            Ok(RelayEvent::MediaExpired(id)) if id == b.0)
+        );
+    }
+}

@@ -1730,6 +1730,18 @@ fn page_log_does_not_repeat_arbitrary_client_text() {
 
 #[tokio::test]
 async fn late_page_has_to_discard_its_unclaimed_video_before_the_next_one() {
+    check_late_page_revocation(MediaKind::Video).await;
+}
+
+#[tokio::test]
+async fn late_pages_discard_unclaimed_images_and_gifs() {
+    tokio::join!(
+        check_late_page_revocation(MediaKind::Image),
+        check_late_page_revocation(MediaKind::Gif)
+    );
+}
+
+async fn check_late_page_revocation(kind: MediaKind) {
     use crate::stage_scheduler::StageLane;
     let (_dir, core, port, secret) = start_test_server().await;
     let (mut delayed, _) = tokio_tungstenite::connect_async(format!(
@@ -1741,11 +1753,10 @@ async fn late_page_has_to_discard_its_unclaimed_video_before_the_next_one() {
     let first = core
         .register_stage_output(1, "100", 0, StageLane::Media)
         .await;
-    core.complete_media(first, test_media(MediaKind::Video, "100"))
-        .await;
+    core.complete_media(first, test_media(kind, "100")).await;
     let first_event = next_test_event(&mut delayed, "media").await;
     assert_eq!(first_event["payload"]["displayTicket"], first.0);
-    // A second output connects while the first has not acknowledged the video.
+    // A second output connects before the first acknowledges this item.
     let mut fresh = connect_test_output(port, &secret, "visual").await;
     let second = core
         .register_stage_output(2, "101", 0, StageLane::Media)

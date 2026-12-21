@@ -1325,8 +1325,7 @@ impl StageScheduler {
                 .map(crate::clock::discord_timestamp_ms);
                 let deadline = stamp_deadline(&mut event, ticket, duration);
                 let revocable = matches!(&event, RelayEvent::Media(media)
-                    if media.display_ticket == Some(ticket.0)
-                    && matches!(media.kind, crate::model::MediaKind::Video | crate::model::MediaKind::Audio));
+                    if media.display_ticket == Some(ticket.0));
                 let lane = entry.lane;
                 let pending = discord_posted_at_ms.map(|posted_at_ms| {
                     let dispatched_at_ms = now_ms();
